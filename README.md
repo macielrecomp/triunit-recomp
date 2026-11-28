@@ -134,6 +134,24 @@ Windows executable on your machine. The board's hardware (TMS34010 video, DCS
 ADSP-2105 / 6809 sound, CMOS, inputs) is modelled in the project's own C++.
 No emulator runs the game.
 
+### Less work per frame
+
+The arcade shows a frame every 18.3 ms, and the game's thread has to finish
+each one in that time, with the Remastered layers, the widescreen picture and
+the studio master on top of the game itself. Since v0.12.0 that work takes
+about 20 to 35% less time in the three Remastered editions with widescreen on
+(measured without a window; Mortal Kombat II gains the most), which leaves
+more room before a frame is late or the sound stutters.
+
+- **The sound DSP's idle wait is skipped exactly (Mortal Kombat II, Mortal
+  Kombat 3).** Its clocks and counts come out as if every instruction had run.
+- **Interrupts leave the generated code by a plain return (Mortal Kombat).**
+  They used to leave it through a C++ exception, hundreds of times a frame.
+- **Colours come from tables**, and the page clear and the wide frame are
+  handled in runs instead of pixel by pixel.
+- **Nothing else changes.** Each of these was accepted only with the same
+  frames and the same sound samples as before, compared frame by frame.
+
 ### Widescreen 16:9 (Remastered)
 
 Mortal Kombat, Mortal Kombat II and Mortal Kombat 3 can fill a 16:9 screen
@@ -151,6 +169,23 @@ which keeps the arcade's 4:3).
   arena's art, so the sides stay full; far backdrops stop at their own ends.
   In Mortal Kombat 3 a far backdrop the size of the 4:3 screen (a skyline, a
   sky) gets soft sides in the colours of its own edge.
+- **Narrow layers go on to the edges.** A far layer whose art is narrower than
+  the wide picture (a sky, a wall) has each of its lines continued to the
+  screen's edge in the line's own colours, under whatever passes in front of
+  it. Bars on a plane that stands still (the subway's rails in Mortal Kombat 3)
+  go on to the edge too.
+- **Far planes move at an even pace (Mortal Kombat, Mortal Kombat II).** Each
+  far plane scrolls steadily from one wall of the arena to the other: at a wall
+  the wide picture is the arcade's picture at that wall with more arena beside
+  it, and no plane stops early or runs out of art on the way.
+- **The floor stays under the fighters (Mortal Kombat II).** At an arena's end
+  the floor, its stains and the fighters' shadows keep their place under the
+  wide picture.
+- **Flying objects cross the whole picture (Mortal Kombat II).** Objects that
+  fly across a far plane (the dragons of the red-sky arena) go from one edge of
+  the wide picture to the other, instead of appearing or stopping inside it.
+- **The ring of clouds (Mortal Kombat).** The clouds over the pit go around in
+  the sides too: none pops up or vanishes there.
 - **The sky stays the sky.** Where an arena's sky is the page's own background,
   it goes on into the sides whatever happens on screen: diagonal jumps from
   wall to wall, the life bars, a roof.
@@ -164,7 +199,11 @@ which keeps the arcade's 4:3).
   the arena away, are built by the game for its 4:3 screen only. Those moments
   get the same soft sides: no black block, no leftover piece of art.
 - **The match's end.** The picture stays where the fight ended while the next
-  screen is drawn over it, also at an arena's end.
+  screen is drawn over it, also at an arena's end. Mortal Kombat's continue
+  screen keeps the fight's last picture; Mortal Kombat II's is centred.
+- **A scene the game cuts short.** When the game ends a scene before its
+  picture is complete (the end of a demonstration shot in Mortal Kombat II),
+  the sides go with it: no leftover art beside the next picture.
 
 How it works, its rules and its tests: [`docs/WIDESCREEN.md`](docs/WIDESCREEN.md).
 
@@ -422,15 +461,20 @@ run with one command:
 python tools/widescreen/acceptance.py
 ```
 
+It also lists, as an advisory, the frames whose sides flash alone for one
+frame while the arcade's columns do not.
+
 ## Roadmap
 
 | Planned | Status |
 |---------|--------|
 | **Linux and macOS versions** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). Today the video, input and build are Windows-only. |
 
-Already shipped, most recent first: studio sound in stereo for the three
-Remastered editions and a shorter audio queue (60 ms), widescreen 16:9 for
-Mortal Kombat 3,
+Already shipped, most recent first: less work per frame in the three
+Remastered editions and widescreen scenery that reaches the screen's edges
+everywhere (narrow layers, far planes, flying objects), studio sound in stereo
+for the three Remastered editions and a shorter audio queue (60 ms),
+widescreen 16:9 for Mortal Kombat 3,
 widescreen 16:9 for Mortal Kombat and Mortal Kombat II, training mode, run-ahead, save states, controller and arcade
 stick remapping with SOCD, the CRT television frame, HDR10, floor blood that
 stays in all three games, RecompLauncher support.
