@@ -5,10 +5,16 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 namespace {
-uint32_t expand_rgb(uint16_t color){
-    auto expand=[](unsigned v){return (v<<3)|(v>>2);};
-    return (expand((color>>10)&31)<<16)|(expand((color>>5)&31)<<8)|expand(color&31);
-}
+// Each 5-bit channel v as (v<<3)|(v>>2). Asked several times per shown pixel: a table of the 32768 colours.
+constexpr std::array<uint32_t,32768> kRgb555=[]{
+    std::array<uint32_t,32768> table{};
+    for(unsigned color=0;color<32768;++color){
+        const auto expand=[](unsigned v){return (v<<3)|(v>>2);};
+        table[color]=(expand((color>>10)&31)<<16)|(expand((color>>5)&31)<<8)|expand(color&31);
+    }
+    return table;
+}();
+inline uint32_t expand_rgb(uint16_t color){return kRgb555[color&0x7fff];}
 }
 Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buffers,const Mk5LiveVideo* video)
     :irq(controller),memory(buffers),presentation(video){
@@ -125,22 +131,27 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
 void Mk5Scanout::ComposeWide()const{
     const size_t n=size_t(kWideWidth)*height_;const int move=int(kWideWidth-width_)/2-wide_shift_;
     const bool backdrop=!backdrop_complete.empty(),fighters=fighter_complete.serial!=0,fighter_backdrop=fighters && !fighter_complete.backdrop.empty();
-    wide_presentation_.resize(n);wide_backdrop_.assign(backdrop?n:0,0);
+    // Every pixel of each layer is written below: sized, not cleared.
+    wide_presentation_.resize(n);wide_backdrop_.resize(backdrop?n:0);
     auto& f=wide_fighters_;f.serial=fighter_complete.serial;f.layers.clear();
-    f.underlay.assign(fighters?n:0,0);f.backdrop.assign(fighter_backdrop?n:0,0);f.opaque_order.assign(fighters?n:0,0);f.covered.assign(fighters?n:0,0);
-    for(size_t i=0;i<n;++i){
-        const int source=wide_source[i];const uint32_t raw=wide_complete[i];
-        if(source>=0){
-            const size_t a=i/kWideWidth*width_+size_t(source);
-            wide_presentation_[i]=complete[a];if(backdrop)wide_backdrop_[i]=backdrop_complete[a];
-            if(fighters){f.underlay[i]=fighter_complete.underlay[a];f.opaque_order[i]=fighter_complete.opaque_order[a];f.covered[i]=fighter_complete.covered[a];
-                if(fighter_backdrop)f.backdrop[i]=fighter_complete.backdrop[a];}
-            continue;
+    f.underlay.resize(fighters?n:0);f.backdrop.resize(fighter_backdrop?n:0);f.opaque_order.resize(fighters?n:0);f.covered.resize(fighters?n:0);
+    const int16_t* sources=wide_source.data();
+    for(size_t y=0;y<height_;++y)for(size_t x=0,line=y*width_;x<kWideWidth;){   // line: the arcade frame's
+        const size_t i=y*kWideWidth+x;const int source=sources[i];
+        if(source>=0){   // arcade columns in a row (a frame's whole centre, most of the time) are copied as one run
+            size_t run=1;while(x+run<kWideWidth && sources[i+run]==source+int(run))++run;
+            const size_t a=line+size_t(source);
+            std::copy_n(complete.data()+a,run,wide_presentation_.data()+i);if(backdrop)std::copy_n(backdrop_complete.data()+a,run,wide_backdrop_.data()+i);
+            if(fighters){std::copy_n(fighter_complete.underlay.data()+a,run,f.underlay.data()+i);std::copy_n(fighter_complete.opaque_order.data()+a,run,f.opaque_order.data()+i);
+                std::copy_n(fighter_complete.covered.data()+a,run,f.covered.data()+i);
+                if(fighter_backdrop)std::copy_n(fighter_complete.backdrop.data()+a,run,f.backdrop.data()+i);}
+            x+=run;continue;
         }
-        const uint32_t blood=wide_blood[i]?frame_shade.Apply(wide_blood[i]):0,shown=blood?blood:raw;
+        const uint32_t raw=wide_complete[i],blood=wide_blood[i]?frame_shade.Apply(wide_blood[i]):0,shown=blood?blood:raw;
         const uint32_t scenery=source==kRaw && !blood?(raw&0xffffff)|mk5stage::scenery:0;
         wide_presentation_[i]=shown;if(backdrop)wide_backdrop_[i]=scenery;
-        if(fighters){f.underlay[i]=shown&0xffffff;f.opaque_order[i]=UINT64_MAX;if(fighter_backdrop)f.backdrop[i]=scenery;}
+        if(fighters){f.underlay[i]=shown&0xffffff;f.opaque_order[i]=UINT64_MAX;f.covered[i]=0;if(fighter_backdrop)f.backdrop[i]=scenery;}
+        ++x;
     }
     if(fighters)for(auto layer:fighter_complete.layers){layer.x+=move;f.layers.push_back(std::move(layer));}
 }
