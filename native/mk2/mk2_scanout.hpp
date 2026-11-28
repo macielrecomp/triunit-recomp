@@ -49,19 +49,21 @@ class Scanout {
         const uint64_t* order_from=fighters_.opaque_order.data();const uint8_t* covered_from=fighters_.covered.data();
         uint32_t *shown_to=wide_presentation_.data(),*backdrop_to=wide_backdrop_.data(),*underlay_to=f.underlay.data(),*fighter_backdrop_to=f.backdrop.data();
         uint64_t* order_to=f.opaque_order.data();uint8_t* covered_to=f.covered.data();
-        for(size_t i=0,y=0;y<height_;++y)for(size_t x=0,line=y*width_;x<kWideWidth;++x,++i){   // line: the arcade frame's
-            const int source=sources[i];const uint32_t raw=raws[i];
-            if(source>=0){
+        for(size_t y=0;y<height_;++y)for(size_t x=0,line=y*width_;x<kWideWidth;){   // line: the arcade frame's
+            const size_t i=y*kWideWidth+x;const int source=sources[i];
+            if(source>=0){   // arcade columns in a row (a frame's whole centre, most of the time) are copied as one run
+                size_t run=1;while(x+run<kWideWidth&&sources[i+run]==source+int(run))++run;
                 const size_t a=line+size_t(source);
-                shown_to[i]=shown_from[a];if(backdrop)backdrop_to[i]=backdrop_from[a];
-                if(fighters){underlay_to[i]=underlay_from[a];order_to[i]=order_from[a];covered_to[i]=covered_from[a];
-                    if(fighter_backdrop)fighter_backdrop_to[i]=fighter_backdrop_from[a];}
-                continue;
+                std::copy_n(shown_from+a,run,shown_to+i);if(backdrop)std::copy_n(backdrop_from+a,run,backdrop_to+i);
+                if(fighters){std::copy_n(underlay_from+a,run,underlay_to+i);std::copy_n(order_from+a,run,order_to+i);std::copy_n(covered_from+a,run,covered_to+i);
+                    if(fighter_backdrop)std::copy_n(fighter_backdrop_from+a,run,fighter_backdrop_to+i);}
+                x+=run;continue;
             }
-            const uint32_t blood=bloods[i]?frame_shade_.Apply(bloods[i]):0,shown=blood?blood:raw;
+            const uint32_t raw=raws[i],blood=bloods[i]?frame_shade_.Apply(bloods[i]):0,shown=blood?blood:raw;
             const uint32_t scenery=source==kRaw&&!blood?(raw&0xffffff)|mk5stage::scenery:0;
             shown_to[i]=shown;if(backdrop)backdrop_to[i]=scenery;
             if(fighters){underlay_to[i]=shown&0xffffff;order_to[i]=UINT64_MAX;covered_to[i]=0;if(fighter_backdrop)fighter_backdrop_to[i]=scenery;}
+            ++x;
         }
         if(fighters)for(auto layer:fighters_.layers){layer.x+=move;f.layers.push_back(std::move(layer));}   // the fighters are world
     }
@@ -180,27 +182,29 @@ public:
         const unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00);
         const unsigned column=(((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1;
         const bool enabled=(io[8]&0x8000)!=0;
-        for (unsigned x=0;x<width_;++x) {
-            const auto index=row+((column+x)&511);
-            uint32_t rgb=0xff000000;
-            if (enabled) {
-                const auto color=video.palette_ram[video.vram[index]&0x7fff];
-                rgb=ExpandRgb555(color);
-            }
-            const auto dest=size_t(rows_)*width_+x;
-            work_[dest]=rgb;
-            if(remastered_) {
-                const auto blood=enabled?video.BloodPixel(index):0;
-                blood_work_[dest]=blood?blood:work_[dest];
-                if(blood){blood_cover_.push_back(dest);shade_.Cover(video.BloodPen(index),video.BloodFloor(index),video.palette_ram.data());}
-                if(!backdrop_work_.empty()) {
-                    const uint16_t pen=enabled?video.BackdropPixel(index):0;
+        {   // The line as plain pointers (a stain's push_back in the loop would make every vector be read again).
+            const size_t first=size_t(rows_)*width_;
+            const uint16_t* pens=video.vram.data()+row;const uint16_t* palette=video.palette_ram.data();
+            uint32_t* out=work_.data()+first;uint32_t* shown=remastered_?blood_work_.data()+first:nullptr;
+            uint32_t* behind=remastered_&&!backdrop_work_.empty()?backdrop_work_.data()+first:nullptr;
+            bool scenery_seen=false;
+            for (unsigned x=0;x<width_;++x) {
+                const unsigned at=(column+x)&511;
+                const uint32_t rgb=enabled?ExpandRgb555(palette[pens[at]&0x7fff]):0xff000000;
+                out[x]=rgb;
+                if(!shown)continue;
+                const auto blood=enabled?video.BloodPixel(row+at):0;
+                shown[x]=blood?blood:rgb;
+                if(blood){blood_cover_.push_back(first+x);shade_.Cover(video.BloodPen(row+at),video.BloodFloor(row+at),palette);}
+                if(behind) {
+                    const uint16_t pen=enabled?video.BackdropPixel(row+at):0;
                     const bool scenery=(pen&BootVideo::backdrop_owner) && !blood;
-                    const uint32_t bg=enabled?ExpandRgb555(video.palette_ram[pen&0x7fff])&0xffffff:0;
-                    backdrop_work_[dest]=bg|(scenery?mk5stage::scenery:0);
-                    scenery_visible_|=scenery;
+                    const uint32_t bg=enabled?ExpandRgb555(palette[pen&0x7fff])&0xffffff:0;
+                    behind[x]=bg|(scenery?mk5stage::scenery:0);
+                    scenery_seen|=scenery;
                 }
             }
+            scenery_visible_|=scenery_seen;
         }
         if(wide_on_){
             const unsigned margin=(kWideWidth-width_)/2;
@@ -218,10 +222,13 @@ public:
             const uint16_t* pens=layer?video.wide.pens.data()+base:nullptr;
             const uint16_t* stains=layer&&!video.wide.blood.empty()?video.wide.blood.data()+base:nullptr;
             const uint8_t* marks=layer?video.wide.fixed.data()+base:nullptr;
+            const auto* written=layer?video.wide.written.data()+base:nullptr;   // Layer::Shown, column by column
+            static_assert(kWideWidth<=mk5wide::kLayerWidth);
             for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){
                 const uint16_t own=vram[(column+dest_x-margin)&511];
                 const uint16_t pen=layer?pens[dest_x]:own;
-                const bool side=dest_x<margin||dest_x>=margin+width_,shown=!layer||video.wide.Shown(base+dest_x);
+                const bool side=dest_x<margin||dest_x>=margin+width_;
+                const bool shown=!layer||mk5wide::ArcadeColumn(int(dest_x))||(written[dest_x]&&!(marks[dest_x]&mk5wide::Layer<uint16_t>::kMask));
                 // The pixel's arcade column: the HUD's (screen space) or, with a window offset, the world's.
                 const int hud=int(dest_x)-int(margin),at=!shift||(marks[dest_x]&mk5wide::Layer<uint16_t>::kFixed)?hud:hud+shift;
                 const bool same=at>=0&&at<int(width_)&&pen==vram[(column+unsigned(at))&511];

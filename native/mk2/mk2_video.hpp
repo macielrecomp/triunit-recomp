@@ -13,10 +13,17 @@
 #include <vector>
 
 namespace mk2 {
-[[gnu::always_inline]] inline uint32_t ExpandRgb555(uint16_t color) {   // each 5-bit channel v as (v<<3)|(v>>2); per pixel, so always inline
-    const unsigned r=(color>>10)&31,g=(color>>5)&31,b=color&31;
-    return 0xff000000|(((r<<3)|(r>>2))<<16)|(((g<<3)|(g>>2))<<8)|((b<<3)|(b>>2));
-}
+// Each 5-bit channel v as (v<<3)|(v>>2), opaque. Asked several times per shown pixel: a table of the 32768 colours (a
+// frame uses a few hundred of them), where the shifts took 7% of the game thread.
+inline constexpr std::array<uint32_t,32768> kRgb555=[]{
+    std::array<uint32_t,32768> table{};
+    for(unsigned color=0;color<32768;++color){
+        const unsigned r=(color>>10)&31,g=(color>>5)&31,b=color&31;
+        table[color]=0xff000000|(((r<<3)|(r>>2))<<16)|(((g<<3)|(g>>2))<<8)|((b<<3)|(b>>2));
+    }
+    return table;
+}();
+[[gnu::always_inline]] inline uint32_t ExpandRgb555(uint16_t color) { return kRgb555[color&0x7fff]; }
 struct BootVideo {
     std::vector<uint16_t> palette_ram = std::vector<uint16_t>(32768);
     std::vector<uint16_t> vram = std::vector<uint16_t>(524288);
