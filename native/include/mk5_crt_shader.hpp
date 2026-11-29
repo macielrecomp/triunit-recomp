@@ -28,6 +28,7 @@ struct V {float4 pos:SV_Position;float2 uv:TEXCOORD0;};
 V vs(uint id:SV_VertexID){V o;o.uv=float2((id<<1)&2,id&2);o.pos=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;}
 Texture2D image:register(t0);SamplerState imageSampler:register(s0);
 Texture2D backdrop:register(t1);
+Texture2D large:register(t2); // the fighters at 8x (mk5_fighter_8x.hpp); read only where large_visible
 // A session keeps its preset and sampler fixed. Compile away unused kernels.
 static const int crtMode=MK5_CRT_MODE,sample_mode=MK5_SAMPLE_MODE;
 cbuffer Settings:register(b0){
@@ -38,7 +39,7 @@ cbuffer Settings:register(b0){
  float horizontal_sharpness,color_mode,brightness,sample_scale;
  float viewport_x,viewport_y,viewport_width,viewport_height;
  float decode_phosphor,cas_strength,bilateral_strength,stage_visible;
- float fighters_visible;
+ float fighters_visible,large_visible;
 };
 int2 sampleSize(){return int2(sourceWidth,sourceHeight)*(int)max(1,sample_scale);}
 float3 loadPixel(int2 p,int2 size){return image.Load(int3(clamp(p,int2(0,0),size-1),0)).rgb;}
@@ -46,11 +47,29 @@ float3 loadPixel(int2 p,int2 size){return image.Load(int3(clamp(p,int2(0,0),size
 float3 samplePoint(float2 at,int2 size){
  return loadPixel(int2(floor(at+1.0/512.0)),size);
 }
+float3 decodeSrgb(float3 rgb){
+ return lerp(rgb/12.92,pow((rgb+.055)/1.055,2.4),step(.04045,rgb));
+}
+float3 encodeSrgb(float3 rgb){
+ rgb=saturate(rgb);
+ return lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-.055,step(.0031308,rgb));
+}
 float4 stagePixel(float2 uv){
  if(stage_visible==0)return 0;
  int2 size=int2(sourceWidth,sourceHeight)*4;
  int2 p=int2(floor(uv*size+1.0/512.0));
- return backdrop.Load(int3(clamp(p,int2(0,0),size-1),0));
+ float4 stage=backdrop.Load(int3(clamp(p,int2(0,0),size-1),0));
+ if(large_visible!=0){
+  // A fighter at 8x (colour times coverage, coverage) over the 4x picture, in encoded values as the 4x fighters are laid.
+  int2 q=int2(floor(uv*(size*2)+1.0/512.0));
+  float4 fighter=large.Load(int3(clamp(q,int2(0,0),size*2-1),0));
+  if(fighter.a>0){
+   bool decoded=crtMode==4&&decode_phosphor==0; // there the 4x picture is read through an sRGB view
+   float3 rgb=fighter.rgb+(decoded?encodeSrgb(stage.rgb):stage.rgb)*(1-fighter.a);
+   return float4(decoded?decodeSrgb(rgb):rgb,1);
+  }
+ }
+ return stage;
 }
 float4 beamStage(float u,float v,float fine_v){
  float4 stage=stagePixel(float2(u,v));
@@ -59,13 +78,6 @@ float4 beamStage(float u,float v,float fine_v){
   if(fine.a>.75 || stage.a>.75)return fine;
  }
  return stage;
-}
-float3 decodeSrgb(float3 rgb){
- return lerp(rgb/12.92,pow((rgb+.055)/1.055,2.4),step(.04045,rgb));
-}
-float3 encodeSrgb(float3 rgb){
- rgb=saturate(rgb);
- return lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-.055,step(.0031308,rgb));
 }
 float3 reconstruct(float2 uv){
  float2 size=sampleSize();

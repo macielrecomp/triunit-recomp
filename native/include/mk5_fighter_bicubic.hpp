@@ -75,9 +75,10 @@ inline std::vector<uint32_t> ScaleFighter4x(const FighterLayer& pose){
     return result;
 }
 
+// `large`: per layer, not zero where it is drawn at 8x instead (mk5_fighter_8x.hpp) and left out here.
 inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsigned height,
                               const std::vector<FighterLayer>& layers,
-                              const std::vector<uint64_t>& opaque_order={}){
+                              const std::vector<uint64_t>& opaque_order={},const std::vector<uint8_t>& large={}){
     constexpr int scale=mk5stage::scale;
     const int w=int(width)*scale,h=int(height)*scale;
     if(!width || !height || image.size()!=size_t(w)*h ||
@@ -86,6 +87,7 @@ inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsign
     for(const auto& layer:layers){
         if(!layer.width || !layer.height || layer.pixels.size()!=size_t(layer.width)*layer.height)
             throw std::logic_error("MK5 fighter layer geometry");
+        if(const size_t at=size_t(&layer-layers.data());at<large.size()&&large[at])continue;
         const int margin=layer.smooth?fighter_margin:0;
         const int left=(layer.x-margin)*scale,top=(layer.y-margin)*scale;
         const int stride=(int(layer.width)+2*margin)*scale;
@@ -114,7 +116,8 @@ inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsign
 }
 
 // Into result (every pixel written; mk5stage::Bicubic4x keeps a same-sized result's memory).
-inline void ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsigned height,std::vector<uint32_t>& result){
+inline void ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsigned height,std::vector<uint32_t>& result,
+                                  const std::vector<uint8_t>& large={}){
     constexpr unsigned scale=mk5stage::scale;
     const size_t area=size_t(width)*height;
     if(!frame.serial || frame.underlay.size()!=area || frame.covered.size()!=area ||
@@ -131,7 +134,7 @@ inline void ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsig
                 for(unsigned dx=0;dx<scale;++dx)tile[dx]|=0xff000000;
         }
     });
-    ComposeFighters4x(result,width,height,frame.layers,frame.opaque_order);
+    ComposeFighters4x(result,width,height,frame.layers,frame.opaque_order,large);
 }
 inline std::vector<uint32_t> ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsigned height){
     std::vector<uint32_t> result;ComposeFighterFrame4x(frame,width,height,result);return result;

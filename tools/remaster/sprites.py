@@ -4,12 +4,20 @@ The sprite never sees the scenery it will stand on. Each network draws it over b
 its coverage and the picture over black is its colour times that coverage (no division). Coverage is free only within
 2 pixels of the original cut-out: deeper inside it stays 1, farther outside it stays 0. Colours keep the range rule
 against the sprite's own colours everywhere and the mean rule deeper than 2 pixels inside.
+
+The game's side (native/include/mk5_fighter_8x.hpp): with MK1_FIGHTERS_8X=<folder> a Remastered game leaves each fighter
+layer it has no 8x version of in <folder>/pending and draws it from <folder>/<key>.png once that exists.
+
+    python -m tools.remaster.sprites <folder> <folder with the two weight files>     (also needs networks.py's packages)
 """
+from pathlib import Path
 import numpy as np
 from scipy import ndimage
 from .faithful import STEP, down, hold, near
 
 MARGIN = 8   # original pixels of empty border kept around the sprite, in which its outline may move
+KEEP = 2     # of them, the ones the game reads (mk5presentation::fighter_margin): coverage is 0 beyond 2 pixels
+MAGIC = int.from_bytes(b'L8X1', 'little')
 
 
 def matte(rgb, alpha, large, light):
@@ -32,3 +40,28 @@ def matte(rgb, alpha, large, light):
     part, cover = stage(4, body * alpha[:, :, None], alpha[:, :, None].astype(np.float32), large)
     part, cover = stage(8, part, cover, lambda x: down(light(x), 2))
     return part, cover[:, :, 0]
+
+
+def convert(folder, large, light):
+    """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
+    <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
+    PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw."""
+    from PIL import Image
+    done = 0
+    for path in sorted((Path(folder) / 'pending').glob('*.layer')):
+        raw = path.read_bytes(); data = np.frombuffer(raw[:len(raw) & ~3], '<u4')
+        if len(data) < 4 or data[0] != MAGIC or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): continue   # not a whole layer
+        argb = data[3:].reshape(int(data[2]), int(data[1]))
+        rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
+        part, cover = matte(rgb, argb >> 24 != 0, large, light)
+        cut = (MARGIN - KEEP) * 8
+        rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
+        target = Path(folder) / (path.stem + '.png'); partial = target.with_suffix('.tmp')   # whole or absent for the game
+        Image.fromarray(rgba).save(partial, 'PNG'); partial.replace(target); path.unlink(); done += 1
+    return done
+
+
+if __name__ == '__main__':
+    import sys
+    from .networks import nets
+    print(convert(sys.argv[1], *nets(sys.argv[2])), 'layers')

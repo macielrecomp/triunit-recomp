@@ -1,0 +1,98 @@
+#pragma once
+// The Remastered fighters at 8x. A fighter layer whose upscaled version exists is drawn from it, over the 4x picture; the
+// others stay 4x bicubic. The versions are made outside the game (tools/remaster/sprites.py), never by the game.
+#include "mk5_fighter_bicubic.hpp"
+#include <memory>
+
+namespace mk5presentation {
+inline constexpr unsigned large_scale=8;
+// A layer's 8x version: colour times coverage and coverage (BGRA), fighter_margin pixels of border on every side.
+struct LargeFighter {unsigned width=0,height=0;std::vector<uint32_t> pixels;};
+using LargeFighters=std::vector<std::shared_ptr<const LargeFighter>>;   // one per layer of a frame; empty: none
+struct LargeTile {int x=0,y=0;unsigned width=0,height=0;std::vector<uint32_t> pixels;};   // a rectangle of the 8x frame
+
+// What names a layer's 8x version: its size and pixels (FNV-1a), wherever it is on the screen.
+// shortcut: 64 bits and the pixels are not compared; a clash would draw another pose's picture, take a longer key if one is ever seen.
+inline uint64_t LayerKey(const FighterLayer& layer){
+    uint64_t hash=14695981039346656037ull;
+    const auto mix=[&hash](uint32_t value){hash=(hash^value)*1099511628211ull;};
+    mix(layer.width);mix(layer.height);
+    for(const auto pixel:layer.pixels)mix(pixel);
+    return hash;
+}
+
+// The layers drawn at 8x: the smooth ones with a version of their size, but for one that a later layer left at 4x
+// overlaps (the 8x picture lies over the whole 4x one, so it would come out on top of that layer).
+inline std::vector<uint8_t> LargeLayers(const std::vector<FighterLayer>& layers,const LargeFighters& large){
+    std::vector<uint8_t> chosen(layers.size());
+    if(large.size()!=layers.size())return chosen;
+    constexpr int border=2*fighter_margin;
+    for(size_t i=layers.size();i--;){
+        const auto& a=layers[i];const auto* art=large[i].get();
+        const unsigned w=(a.width+border)*large_scale,h=(a.height+border)*large_scale;
+        chosen[i]=a.smooth&&art&&art->width==w&&art->height==h&&art->pixels.size()==size_t(w)*h;
+        for(size_t j=i+1;chosen[i]&&j<layers.size();++j){
+            const auto& b=layers[j];
+            if(!chosen[j]&&a.x<b.x+int(b.width)+border&&b.x<a.x+int(a.width)+border&&
+               a.y<b.y+int(b.height)+border&&b.y<a.y+int(a.height)+border)chosen[i]=0;
+        }
+    }
+    return chosen;
+}
+
+// The chosen layers' 8x picture, one tile per layer: its rectangle of the frame with every chosen layer that reaches it,
+// in the layers' order, behind the scenery the game drew in front of each (opaque_order, per original pixel as at 4x).
+// Tiles that overlap hold the same pixels there.
+inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned height,const LargeFighters& large,
+                              const std::vector<uint8_t>& chosen,std::vector<LargeTile>& tiles){
+    constexpr int scale=large_scale,margin=fighter_margin;
+    if(chosen.size()!=frame.layers.size()||large.size()!=frame.layers.size()||frame.opaque_order.size()!=size_t(width)*height)
+        throw std::logic_error("MK5 8x fighter frame geometry");
+    size_t count=0;
+    for(size_t i=0;i<frame.layers.size();++i){
+        if(!chosen[i])continue;
+        const auto& own=frame.layers[i];
+        const int left=std::max(0,(own.x-margin)*scale),top=std::max(0,(own.y-margin)*scale);
+        const int right=std::min(int(width)*scale,(own.x+int(own.width)+margin)*scale);
+        const int bottom=std::min(int(height)*scale,(own.y+int(own.height)+margin)*scale);
+        if(left>=right||top>=bottom)continue;
+        if(tiles.size()==count)tiles.emplace_back();
+        auto& tile=tiles[count++];
+        tile.x=left;tile.y=top;tile.width=unsigned(right-left);tile.height=unsigned(bottom-top);
+        tile.pixels.assign(size_t(tile.width)*tile.height,0);
+        for(size_t j=0;j<frame.layers.size();++j){
+            if(!chosen[j])continue;
+            const auto& layer=frame.layers[j];const auto& art=*large[j];
+            const int x0=(layer.x-margin)*scale,y0=(layer.y-margin)*scale;
+            const int from=std::max(left,x0),to=std::min(right,x0+int(art.width));
+            const int first=std::max(top,y0),last=std::min(bottom,y0+int(art.height));
+            if(from>=to||first>=last)continue;
+            mk5stage::ForRows(unsigned(last-first),[&](unsigned row){
+                const int y=first+int(row);
+                const auto* source=art.pixels.data()+size_t(y-y0)*art.width;
+                const auto* order=frame.opaque_order.data()+size_t(y/scale)*width;
+                auto* dest=tile.pixels.data()+size_t(y-top)*tile.width;
+                for(int x=from;x<to;++x){
+                    const auto pixel=source[x-x0];const auto alpha=pixel>>24;
+                    if(!alpha||order[x/scale]>=layer.order)continue;
+                    auto& under=dest[x-left];
+                    if(alpha==255||!under){under=pixel;continue;}
+                    uint32_t result=0;
+                    for(unsigned shift=0;shift<32;shift+=8)
+                        result|=std::min(255u,((pixel>>shift)&255)+(((under>>shift)&255)*(255-alpha)+127)/255)<<shift;
+                    under=result;
+                }
+            });
+        }
+    }
+    tiles.resize(count);
+}
+
+// The tiles' pixel at a place of the 8x frame, 0 where no tile reaches (the window's reference and the tests).
+inline uint32_t LargePixel(const std::vector<LargeTile>& tiles,int x,int y){
+    for(const auto& tile:tiles)
+        if(x>=tile.x&&y>=tile.y&&x<tile.x+int(tile.width)&&y<tile.y+int(tile.height))
+            return tile.pixels[size_t(y-tile.y)*tile.width+unsigned(x-tile.x)];
+    return 0;
+}
+}

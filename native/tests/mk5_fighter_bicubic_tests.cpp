@@ -1,4 +1,5 @@
 #include "mk5_fighter_bicubic.hpp"
+#include "mk5_fighter_8x.hpp"
 #include "mk5_fighter_video.hpp"
 #include <iostream>
 #include <utility>
@@ -97,6 +98,57 @@ static void check_capture(){
         throw std::runtime_error("Fighter capture retained a pose behind an opaque cover");
 }
 
+// The 8x fighters (mk5_fighter_8x.hpp): a layer with a version leaves the 4x picture and comes back as a tile, behind the
+// scenery drawn in front of it; a layer under one left at 4x stays 4x; without versions the frame is the 4x one.
+static void check_large(){
+    using namespace mk5presentation;
+    const unsigned W=24,H=16;
+    FighterFrame frame;frame.serial=1;
+    frame.underlay.assign(W*H,0x203040);frame.covered.assign(W*H,0);frame.opaque_order.assign(W*H,1);
+    frame.layers={{4,3,6,5,true,std::vector<uint32_t>(30,0xff905010),2},{8,5,5,6,true,std::vector<uint32_t>(30,0xff1060c0),3}};
+    frame.opaque_order[6*W+9]=3;   // scenery in front of both layers at one original pixel
+    const auto art=[](const FighterLayer& layer,uint32_t pixel){
+        auto large=std::make_shared<LargeFighter>();
+        large->width=(layer.width+4)*8;large->height=(layer.height+4)*8;large->pixels.assign(size_t(large->width)*large->height,pixel);
+        return large;
+    };
+    const auto compose=[&](const LargeFighters& large,std::vector<LargeTile>& tiles){
+        const auto chosen=LargeLayers(frame.layers,large);
+        std::vector<uint32_t> small;ComposeFighterFrame4x(frame,W,H,small,chosen);
+        ComposeFighters8x(frame,W,H,large,chosen,tiles);
+        return std::make_pair(chosen,small);
+    };
+    const auto without=[&](size_t layer){auto less=frame;less.layers.erase(less.layers.begin()+layer);return ComposeFighterFrame4x(less,W,H);};
+    const auto plain=ComposeFighterFrame4x(frame,W,H);
+    std::vector<LargeTile> tiles;
+    const auto back=art(frame.layers[0],0xff905010),front=art(frame.layers[1],0x80103060);
+    if(compose({nullptr,nullptr},tiles)!=std::make_pair(std::vector<uint8_t>{0,0},plain)||!tiles.empty())
+        throw std::runtime_error("A frame without 8x versions is not the 4x frame");
+    if(compose({back,nullptr},tiles)!=std::make_pair(std::vector<uint8_t>{0,0},plain)||!tiles.empty())
+        throw std::runtime_error("An 8x layer went over a later 4x layer");
+    auto wrong=art(frame.layers[1],0xffffffff);wrong=std::make_shared<LargeFighter>(LargeFighter{wrong->width,wrong->height-8,wrong->pixels});
+    auto rough=frame.layers;rough[1].smooth=false;
+    if(compose({nullptr,wrong},tiles).first[1]||LargeLayers(rough,{nullptr,front})[1])
+        throw std::runtime_error("A version of another size or a layer that is not smooth was drawn at 8x");
+    if(compose({nullptr,front},tiles)!=std::make_pair(std::vector<uint8_t>{0,1},without(1))||tiles.size()!=1||
+       tiles[0].x!=48||tiles[0].y!=24||tiles[0].width!=72||tiles[0].height!=80||
+       LargePixel(tiles,48,24)!=0x80103060||LargePixel(tiles,119,103)!=0x80103060||LargePixel(tiles,47,24)||
+       LargePixel(tiles,9*8+3,6*8+5)||LargePixel(tiles,9*8-1,6*8)!=0x80103060)
+        throw std::runtime_error("The 8x layer lost its place, its 4x twin stayed or the scenery in front was covered");
+    // Both at 8x: where they overlap, the later one over the earlier one, the same in both tiles.
+    const uint32_t over=0x80103060+((0xff*127+127)/255<<24|(0x90*127+127)/255<<16|(0x50*127+127)/255<<8|(0x10*127+127)/255);
+    if(compose({back,front},tiles)!=std::make_pair(std::vector<uint8_t>{1,1},std::vector<uint32_t>(size_t(W)*H*16,0x203040))||tiles.size()!=2||
+       tiles[0].x!=16||tiles[0].y!=8||LargePixel(tiles,16,8)!=0xff905010||LargePixel(tiles,60,40)!=over||
+       tiles[0].pixels[size_t(40-8)*tiles[0].width+60-16]!=over||tiles[1].pixels[size_t(40-24)*tiles[1].width+60-48]!=over)
+        throw std::runtime_error("Two 8x layers lost their order");
+    frame.layers[0].x=-2;frame.layers[0].y=0;
+    compose({back,front},tiles);
+    if(tiles[0].x||tiles[0].y||tiles[0].width!=48||tiles[0].height!=56)throw std::runtime_error("An 8x tile left the frame");
+    auto moved=frame.layers[1];moved.x+=7;auto turned=moved;std::swap(turned.width,turned.height);
+    if(LayerKey(moved)!=LayerKey(frame.layers[1])||LayerKey(turned)==LayerKey(moved))
+        throw std::runtime_error("A layer's key follows its place or misses its size");
+}
+
 int main(int argc,char**){
     try{
         using namespace mk5presentation;
@@ -124,13 +176,14 @@ int main(int argc,char**){
         ComposeFighters4x(composed,10,8,{first,between,second,front});
         check(0xdfd0b849637f1b32ull,composed);
         check_capture();
+        check_large();
         if(argc>1){
             std::cout<<std::hex;
             for(const auto* pixels:{&first_scaled,&second_scaled,&std::as_const(composed)}){
                 for(auto pixel:*pixels)std::cout<<pixel<<' ';
                 std::cout<<'\n';
             }
-        }else std::cout<<"PASS bicubic RGBA, flip, transparent margin and draw order\n";
+        }else std::cout<<"PASS bicubic RGBA, flip, transparent margin, draw order and 8x layers\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

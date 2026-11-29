@@ -17,6 +17,7 @@
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
 #include "mk5_training.hpp"
+#include "mk5_fighter_8x.hpp"
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -34,8 +35,11 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
+#include <fstream>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -59,9 +63,9 @@ void arm_pace_timer(HANDLE timer,LONGLONG ticks,LONGLONG frequency){
 }
 constexpr UINT kFrontier=WM_APP+2;
 constexpr DWORD kOccludedRetryMs=100;
-constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7;
+constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8;
 constexpr auto kHdrSpace=DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-constexpr UINT kShaderConstants=29;
+constexpr UINT kShaderConstants=30;
 // The game's area in the television frame: the 4:3 glass, or the Phosphor raster that fits inside it.
 mk5crt::Viewport bezel_area(const mk5bezel::Tv& tv,unsigned source_height,const mk5crt::Settings& crt){
     const float w=float(tv.right-tv.left),h=float(tv.bottom-tv.top);
@@ -100,6 +104,92 @@ std::vector<uint32_t> load_bezel(const mk5bezel::Tv& tv){
     for(auto& thread:threads)thread.join();
     return pixels;
 }
+// MK1_FIGHTERS_8X: the fighters' 8x versions (mk5_fighter_8x.hpp), read on a thread of its own so that no frame waits for
+// the disk: a layer is drawn at 4x until its picture is in memory. <folder>/<key>.png is the picture, made outside the game
+// (tools/remaster/sprites.py); a layer without one is left in <folder>/pending for that tool.
+// shortcut: a picture made while the game runs is seen on the next start, until the folder is watched.
+class LargeStore {
+    using Art=std::shared_ptr<const mk5presentation::LargeFighter>;
+    struct Entry{Art art;uint64_t used=0;};
+    static constexpr size_t kBudget=size_t(512)<<20;   // bytes of pictures kept: the least recently drawn leave first
+    static constexpr unsigned kPending=4096;           // layers left for the tool at most (about 150 MB)
+    const std::filesystem::path folder;
+    std::mutex mutex;std::condition_variable wake;
+    std::map<uint64_t,Entry> known;   // every layer asked for; without art: not read yet, or it has no picture
+    std::deque<std::pair<uint64_t,mk5presentation::FighterLayer>> asked;
+    size_t bytes=0;uint64_t clock=0;unsigned pending=0;bool stop=false;
+    std::thread worker;
+    static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const mk5presentation::FighterLayer& layer){
+        if(!std::filesystem::exists(path))return nullptr;
+        ComPtr<IWICBitmapDecoder> decoder;checked(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder),"8x fighter image");
+        ComPtr<IWICBitmapFrameDecode> frame;checked(decoder->GetFrame(0,&frame),"8x fighter image frame");
+        UINT w=0,h=0;checked(frame->GetSize(&w,&h),"8x fighter image size");
+        constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale;
+        if(w!=(layer.width+border)*scale||h!=(layer.height+border)*scale)return nullptr;
+        ComPtr<IWICFormatConverter> convert;checked(factory->CreateFormatConverter(&convert),"WIC converter");
+        checked(convert->Initialize(frame.Get(),GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom),"8x fighter BGRA");
+        auto art=std::make_shared<mk5presentation::LargeFighter>();art->width=w;art->height=h;art->pixels.resize(size_t(w)*h);
+        checked(convert->CopyPixels(nullptr,w*4,UINT(art->pixels.size()*4),reinterpret_cast<BYTE*>(art->pixels.data())),"8x fighter pixels");
+        for(auto& pixel:art->pixels){   // colour times coverage: a file with more colour than coverage is cut to it
+            const uint32_t alpha=pixel>>24;uint32_t cut=alpha<<24;
+            for(unsigned shift=0;shift<24;shift+=8)cut|=std::min((pixel>>shift)&255,alpha)<<shift;
+            pixel=cut;
+        }
+        return art;
+    }
+    // The layer as the tool reads it: 32-bit words "L8X1", width, height, then the ARGB pixels. Whole or absent.
+    void Leave(const std::wstring& name,const mk5presentation::FighterLayer& layer){
+        const auto directory=folder/L"pending",path=directory/(name+L".layer"),partial=directory/(name+L".tmp");
+        if(pending>=kPending||std::filesystem::exists(path))return;
+        std::filesystem::create_directories(directory);
+        {std::ofstream file(partial,std::ios::binary);
+         const uint32_t head[3]={0x3158384c,layer.width,layer.height};
+         file.write(reinterpret_cast<const char*>(head),sizeof head);
+         file.write(reinterpret_cast<const char*>(layer.pixels.data()),std::streamsize(layer.pixels.size()*4));
+         file.close();
+         if(!file){std::error_code ignored;std::filesystem::remove(partial,ignored);return;}}
+        std::filesystem::rename(partial,path);++pending;
+    }
+    void Work(){
+        const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        ComPtr<IWICImagingFactory> factory;CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory));
+        std::error_code failed;
+        for(std::filesystem::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))++pending;
+        std::unique_lock<std::mutex> lock(mutex);
+        while(wake.wait(lock,[&]{return stop||!asked.empty();}),!stop){
+            const auto [key,layer]=std::move(asked.front());asked.pop_front();
+            lock.unlock();
+            wchar_t name[17];swprintf(name,17,L"%016llx",static_cast<unsigned long long>(key));
+            Art art;
+            // An unreadable picture or a full disk leaves the layer at 4x.
+            try{if(factory)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),layer);if(!art)Leave(name,layer);}catch(...){}
+            lock.lock();
+            if(!art)continue;
+            known[key].art=art;bytes+=art->pixels.size()*4;
+            while(bytes>kBudget){
+                auto oldest=known.end();
+                for(auto entry=known.begin();entry!=known.end();++entry)
+                    if(entry->second.art&&entry->first!=key&&(oldest==known.end()||entry->second.used<oldest->second.used))oldest=entry;
+                if(oldest==known.end())break;
+                bytes-=oldest->second.art->pixels.size()*4;known.erase(oldest);   // asked for again when drawn again
+            }
+        }
+        lock.unlock();factory.Reset();
+        if(SUCCEEDED(com))CoUninitialize();
+    }
+public:
+    explicit LargeStore(std::filesystem::path where):folder(std::move(where)),worker([this]{Work();}){}
+    ~LargeStore(){{std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();}
+    // The layer's picture if it is in memory. The first call for a layer asks the worker for it.
+    Art Find(const mk5presentation::FighterLayer& layer){
+        const auto key=mk5presentation::LayerKey(layer);
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto [entry,fresh]=known.try_emplace(key);
+        if(fresh){asked.emplace_back(key,layer);wake.notify_one();}
+        entry->second.used=++clock;
+        return entry->second.art;
+    }
+};
 // The user's own frame (custom_bezel/<game>/bezel.png, never shipped): scaled to fit the output, transparent where the
 // screen is. The game takes the largest centred 4:3 rectangle inside the transparent area; `tv` receives that rectangle.
 std::vector<uint32_t> load_user_bezel(const std::wstring& path,mk5bezel::Tv& tv){
@@ -186,6 +276,7 @@ struct Mk5Window::Impl {
     struct Frame {
         std::vector<uint32_t> pixels,backdrop,scaled,overlay;
         mk5presentation::FighterFrame fighters;
+        std::vector<mk5presentation::LargeTile> tiles;   // the fighters drawn at 8x (prepare_frame)
         unsigned width=0,height=0;
         bool ready=false,scenery=false,actors=false;
     } pending,prepared,staged;
@@ -205,6 +296,13 @@ struct Mk5Window::Impl {
     std::vector<uint32_t> bezel_pixels;mk5bezel::Tv tv;bool bezel_dirty=false;std::wstring bezel_image;
     ComPtr<ID3D12Resource> overlay_texture,overlay_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT overlay_layout{};
     bool overlay_ready=false,overlay_pending=false,overlay_shown=false;mk5training::History history;
+    // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' tiles. large_boxes: the tiles in
+    // the upload buffer; large_copies: the boxes the texture has not received yet (emptied tiles and new ones).
+    std::unique_ptr<LargeStore> large_store;
+    ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
+    std::vector<D3D12_BOX> large_boxes,large_copies;bool large_ready=false,large_shown=false;
+    std::vector<mk5presentation::LargeTile> validation_large;
+    std::atomic<uint64_t> large_frames{0},large_validation_frames{0};
     std::vector<uint32_t> validation_overlay;   // the training overlay of the validated frame, blended by the reference
     ComPtr<ID3D12CommandAllocator> allocator;ComPtr<ID3D12GraphicsCommandList> commands;
     ComPtr<ID3D12RootSignature> root;ComPtr<ID3D12PipelineState> pipeline;
@@ -280,6 +378,9 @@ struct Mk5Window::Impl {
         validate_graphics=validation=="1";
         std::wstring image(32768,L'\0');image.resize(GetEnvironmentVariableW(L"MK1_BEZEL_IMAGE",image.data(),DWORD(image.size())));
         bezel_image=image.size()<32768?image:std::wstring();
+        // MK1_FIGHTERS_8X: the folder of the fighters' 8x versions (LargeStore); absent: every fighter is drawn at 4x.
+        image.assign(32768,L'\0');image.resize(GetEnvironmentVariableW(L"MK1_FIGHTERS_8X",image.data(),DWORD(image.size())));
+        if(!image.empty()&&image.size()<32768)large_store=std::make_unique<LargeStore>(image);
         // MK1_CONTROLS: the launcher's player controls (mk5controls::format); absent: the original layout.
         std::string text(4096,'\0');text.resize(GetEnvironmentVariableA("MK1_CONTROLS",text.data(),DWORD(text.size())));
         if(!text.empty()&&(text.size()>=4096||!mk5controls::parse(text,controls)))throw std::runtime_error("MK1_CONTROLS is invalid");
@@ -383,7 +484,7 @@ struct Mk5Window::Impl {
             for(auto& target:targets)hold(target.Get());
             for(auto& target:prefiltered)hold(target.Get());
             hold(texture.Get());hold(upload_buffer.Get());hold(readback.Get());hold(allocator.Get());hold(commands.Get());hold(root.Get());hold(pipeline.Get());
-            hold(stage_texture.Get());hold(stage_upload.Get());
+            hold(stage_texture.Get());hold(stage_upload.Get());hold(large_texture.Get());hold(large_upload.Get());
             hold(bezel_texture.Get());hold(bezel_upload.Get());hold(bezel_pipeline.Get());hold(overlay_texture.Get());hold(overlay_upload.Get());hold(overlay_pipeline.Get());hold(prefilter_pipeline.Get());hold(source_capture.memory.Get());
             auto retained_device=device;auto retained_queue=queue;auto retained_fence=fence;
             auto retained_scalefx=scalefx;auto retained_smaa=smaa;
@@ -405,7 +506,7 @@ struct Mk5Window::Impl {
             for(auto& target:targets)target.Detach();
             for(auto& target:prefiltered)target.Detach();
             texture.Detach();upload_buffer.Detach();readback.Detach();bezel_texture.Detach();bezel_upload.Detach();overlay_texture.Detach();overlay_upload.Detach();overlay_pipeline.Detach();
-            stage_texture.Detach();stage_upload.Detach();
+            stage_texture.Detach();stage_upload.Detach();large_texture.Detach();large_upload.Detach();
             allocator.Detach();commands.Detach();root.Detach();pipeline.Detach();bezel_pipeline.Detach();prefilter_pipeline.Detach();fence.Detach();device.Detach();
         }
     }
@@ -442,16 +543,17 @@ struct Mk5Window::Impl {
         checked(factory->MakeWindowAssociation(hwnd.load(),DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_WINDOW_CHANGES),"DXGI window association");
         D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=UINT(targets.size())+prefilter_passes()+1;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtv_heap)),"D3D12 RTV heap");rtv_stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kOverlaySrv+1;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kLargeSrv+1;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&srv_heap)),"D3D12 SRV heap");
-        D3D12_DESCRIPTOR_RANGE ranges[2]{};ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=1;
-        ranges[1]=ranges[0];ranges[1].BaseShaderRegister=1;
-        D3D12_ROOT_PARAMETER params[3]{};params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[0].DescriptorTable.NumDescriptorRanges=1;params[0].DescriptorTable.pDescriptorRanges=&ranges[0];params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_DESCRIPTOR_RANGE ranges[3]{};ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=1;
+        ranges[1]=ranges[0];ranges[1].BaseShaderRegister=1;ranges[2]=ranges[0];ranges[2].BaseShaderRegister=2;
+        D3D12_ROOT_PARAMETER params[4]{};params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[0].DescriptorTable.NumDescriptorRanges=1;params[0].DescriptorTable.pDescriptorRanges=&ranges[0];params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[1].Constants.Num32BitValues=kShaderConstants;params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         params[2]=params[0];params[2].DescriptorTable.pDescriptorRanges=&ranges[1];
+        params[3]=params[0];params[3].DescriptorTable.pDescriptorRanges=&ranges[2];   // the 8x fighters
         D3D12_STATIC_SAMPLER_DESC sampler{};sampler.Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;sampler.ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;sampler.MaxLOD=D3D12_FLOAT32_MAX;sampler.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_ROOT_SIGNATURE_DESC signature{};signature.NumParameters=3;signature.pParameters=params;signature.NumStaticSamplers=1;signature.pStaticSamplers=&sampler;
+        D3D12_ROOT_SIGNATURE_DESC signature{};signature.NumParameters=4;signature.pParameters=params;signature.NumStaticSamplers=1;signature.pStaticSamplers=&sampler;
         ComPtr<ID3DBlob> serialized,errors;checked(D3D12SerializeRootSignature(&signature,D3D_ROOT_SIGNATURE_VERSION_1,&serialized,&errors),"D3D12 root signature serialization");
         checked(device->CreateRootSignature(0,serialized->GetBufferPointer(),serialized->GetBufferSize(),IID_PPV_ARGS(&root)),"D3D12 root signature");
         ComPtr<ID3DBlob> vs,ps;
@@ -677,9 +779,18 @@ struct Mk5Window::Impl {
         LARGE_INTEGER before{};QueryPerformanceCounter(&before);
         frame.actors=!frame.fighters.layers.empty();
         frame.scenery=frame.actors?!frame.fighters.backdrop.empty():!frame.backdrop.empty();
-        if(frame.actors)mk5presentation::ComposeFighterFrame4x(frame.fighters,frame.width,frame.height,frame.scaled);
+        // A layer whose 8x version is in memory leaves the 4x picture and is drawn from that version.
+        mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
+        if(frame.actors&&large_store){
+            for(const auto& layer:frame.fighters.layers)large.push_back(layer.smooth?large_store->Find(layer):nullptr);
+            chosen=mk5presentation::LargeLayers(frame.fighters.layers,large);
+        }
+        if(frame.actors)mk5presentation::ComposeFighterFrame4x(frame.fighters,frame.width,frame.height,frame.scaled,chosen);
         else if(frame.scenery)mk5stage::Bicubic4x(frame.pixels,frame.backdrop,frame.width,frame.height,frame.scaled);
         else frame.scaled.clear();
+        if(std::find(chosen.begin(),chosen.end(),1)!=chosen.end())
+            mk5presentation::ComposeFighters8x(frame.fighters,frame.width,frame.height,large,chosen,frame.tiles);
+        else frame.tiles.clear();
         LARGE_INTEGER after{};QueryPerformanceCounter(&after);
         std::lock_guard<std::mutex> lock(stats_mutex);
         if(frames>=60)prepare_timing.duration(after.QuadPart-before.QuadPart,frequency);
@@ -720,6 +831,7 @@ struct Mk5Window::Impl {
         if(w!=image_width || h!=image_height){
             texture.Reset();upload_buffer.Reset();texture_ready=false;scaled_ready=false;
             stage_texture.Reset();stage_upload.Reset();stage_texture_ready=false;
+            large_texture.Reset();large_upload.Reset();large_boxes.clear();large_copies.clear();
             D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;
             if(hardware_srgb)d.Format=DXGI_FORMAT_B8G8R8A8_TYPELESS;
             texture=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);
@@ -752,6 +864,34 @@ struct Mk5Window::Impl {
             }
             write_upload(stage_upload.Get(),stage_layout,staged.scaled,stage_w,stage_h);
         }
+        // The 8x fighters: last frame's tiles are emptied in the upload buffer and this frame's written; draw() copies both.
+        large_shown=!staged.tiles.empty();
+        if(large_shown||!large_boxes.empty()){
+            const UINT large_w=w*mk5presentation::large_scale,large_h=h*mk5presentation::large_scale;
+            const bool created=!large_texture;
+            if(created){
+                D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=large_w;d.Height=large_h;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;
+                large_texture=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);large_ready=false;
+                UINT64 bytes=0;device->GetCopyableFootprints(&d,0,1,0,&large_layout,nullptr,nullptr,&bytes);
+                large_upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(bytes),D3D12_RESOURCE_STATE_GENERIC_READ);
+                set_srv(kLargeSrv,large_texture.Get(),d.Format);
+            }
+            void* mapped=nullptr;D3D12_RANGE none{0,0};checked(large_upload->Map(0,&none,&mapped),"D3D12 8x fighter upload map");
+            const auto row=[&](UINT x,UINT y){return static_cast<unsigned char*>(mapped)+large_layout.Offset+size_t(y)*large_layout.Footprint.RowPitch+size_t(x)*4;};
+            if(created||large_copies.size()>64)large_copies.assign(1,D3D12_BOX{0,0,0,large_w,large_h,1});   // the whole texture, once
+            if(created)for(UINT y=0;y<large_h;++y)std::memset(row(0,y),0,size_t(large_w)*4);
+            for(const auto& box:large_boxes){
+                for(UINT y=box.top;y<box.bottom;++y)std::memset(row(box.left,y),0,size_t(box.right-box.left)*4);
+                large_copies.push_back(box);
+            }
+            large_boxes.clear();
+            for(const auto& tile:staged.tiles){
+                for(unsigned y=0;y<tile.height;++y)std::memcpy(row(UINT(tile.x),UINT(tile.y)+y),tile.pixels.data()+size_t(y)*tile.width,size_t(tile.width)*4);
+                large_boxes.push_back({UINT(tile.x),UINT(tile.y),0,UINT(tile.x)+tile.width,UINT(tile.y)+tile.height,1});
+                large_copies.push_back(large_boxes.back());
+            }
+            large_upload->Unmap(0,nullptr);
+        }
         overlay_shown=!staged.overlay.empty();
         if(overlay_shown){
             if(!overlay_texture || overlay_layout.Footprint.Width!=w || overlay_layout.Footprint.Height!=h){
@@ -764,9 +904,10 @@ struct Mk5Window::Impl {
             write_upload(overlay_upload.Get(),overlay_layout,staged.overlay,w,h);overlay_pending=true;
         }
         upload_pending=true;
-        if(validate_graphics && (fighters_scaled?!fighter_validation_frames:
+        if(validate_graphics && (large_shown?!large_validation_frames:fighters_scaled?!fighter_validation_frames:
                                  scenery_scaled?!stage_validation_frames:!plain_validated)){
             validation_source=image;validation_overlay=overlay_shown?staged.overlay:std::vector<uint32_t>{};
+            validation_large=staged.tiles;
             validation_stage.swap(staged.scaled);
         }
         return true;
@@ -876,16 +1017,30 @@ struct Mk5Window::Impl {
         const auto sample=[&](float u,float v){
             return mk5video::reconstruct(filter,u,v,sample_width,sample_height,viewport.Width,viewport.Height,encoded_pixel);
         };
-        const auto stage_texel=[&](float u,float v)->uint32_t{
-            if(validation_stage.empty())return 0;
+        // The 8x fighters' pixel at a place of the frame (the shader's point sample of their texture).
+        const auto large_texel=[&](float u,float v)->uint32_t{
+            if(validation_large.empty())return 0;
+            const int w=int(image_width*mk5presentation::large_scale),h=int(image_height*mk5presentation::large_scale);
+            return mk5presentation::LargePixel(validation_large,std::clamp(mk5crt::sample_index(u*w),0,w-1),std::clamp(mk5crt::sample_index(v*h),0,h-1));
+        };
+        // The shader's stagePixel: the 4x picture, under the 8x fighters where they have a pixel.
+        struct StageTexel{std::array<float,3> rgb{};unsigned alpha=0;};
+        const auto stage_texel=[&](float u,float v)->StageTexel{
+            if(validation_stage.empty())return {};
             const int w=int(image_width*mk5stage::scale),h=int(image_height*mk5stage::scale);
             const int x=std::clamp(mk5crt::sample_index(u*w),0,w-1);
             const int y=std::clamp(mk5crt::sample_index(v*h),0,h-1);
-            return validation_stage[size_t(y)*w+x];
+            const uint32_t pixel=validation_stage[size_t(y)*w+x];
+            StageTexel texel{{float((pixel>>16)&255)/255,float((pixel>>8)&255)/255,float(pixel&255)/255},pixel>>24};
+            if(const uint32_t over=large_texel(u,v);over>>24){
+                for(unsigned c=0;c<3;++c)texel.rgb[c]=float((over>>(16-8*c))&255)/255+texel.rgb[c]*(1-float(over>>24)/255);
+                texel.alpha=255;
+            }
+            return texel;
         };
-        const auto stage_rgb=[](uint32_t pixel,std::array<float,3>& rgb){
-            if(!(pixel&mk5stage::scenery))return false;
-            rgb={float((pixel>>16)&255)/255,float((pixel>>8)&255)/255,float(pixel&255)/255};
+        const auto stage_rgb=[](const StageTexel& texel,std::array<float,3>& rgb){
+            if(!(texel.alpha&0x80))return false;   // mk5stage::scenery
+            rgb=texel.rgb;
             return true;
         };
         const auto stage_sample=[&](float u,float v,std::array<float,3>& rgb){
@@ -895,7 +1050,7 @@ struct Mk5Window::Impl {
             auto pixel=stage_texel(u,v);
             if(fighters_scaled){
                 const auto fine=stage_texel(u,fine_v);
-                if((pixel>>24)>191 || (fine>>24)>191)pixel=fine;
+                if(pixel.alpha>191 || fine.alpha>191)pixel=fine;
             }
             if(!stage_rgb(pixel,rgb))return false;
             for(float& value:rgb)value=crt.phosphor()?mk5crt::srgb_decode(value):std::pow(value,crt.gamma_in);
@@ -958,7 +1113,8 @@ struct Mk5Window::Impl {
                     const unsigned ox=std::min(unsigned(std::max(u,0.f)*float(image_width)),image_width-1),oy=std::min(unsigned(std::max(v,0.f)*float(image_height)),image_height-1);
                     return unsigned(validation_overlay[size_t(oy)*image_width+ox]>>24);
                 }();
-                const bool blended=overlay_alpha>0&&overlay_alpha<255;
+                const unsigned large_alpha=large_texel(u,v)>>24;   // a fighter's edge at 8x is blended too
+                const bool blended=(overlay_alpha>0&&overlay_alpha<255)||(large_alpha>0&&large_alpha<255);
                 const auto expected_at=[&](float su,float sv){
                     std::array<float,3> rgb{};
                     if(crt.phosphor())rgb=phosphor_row[x-unsigned(viewport.TopLeftX)];
@@ -1002,8 +1158,9 @@ struct Mk5Window::Impl {
                             if(n&&std::abs(at-edge)<1.f/256){out.push_back((edge-1.f/256)/float(n));out.push_back((edge+1.f/256)/float(n));}}
                         return out;
                     };
-                    const auto us=nudges(u,{sample_width,image_width*mk5stage::scale});
-                    auto vs=nudges(v,{sample_height,image_height*mk5stage::scale});
+                    const unsigned large_grid=validation_large.empty()?0:mk5presentation::large_scale;
+                    const auto us=nudges(u,{sample_width,image_width*mk5stage::scale,image_width*large_grid});
+                    auto vs=nudges(v,{sample_height,image_height*mk5stage::scale,image_height*large_grid});
                     // The scanline row is shader arithmetic, and GPU division is within 2.5 ulp: a row edge closer than 1e-4
                     // (a viewport height near a whole multiple of the source) may round to either row.
                     const float row_at=v*float(image_height)+1.f/512,row_edge=std::round(row_at);
@@ -1043,7 +1200,7 @@ struct Mk5Window::Impl {
                     details<<" ["<<x<<","<<y<<" rgb="<<std::hex<<row[x]<<" expected="<<want<<std::dec<<" uv="<<u<<","<<v<<"]";}++mismatches;}
             }
         }
-        D3D12_RANGE none{0,0};readback->Unmap(0,&none);readback.Reset();validation_source.clear();validation_stage.clear();validation_overlay.clear();
+        D3D12_RANGE none{0,0};readback->Unmap(0,&none);readback.Reset();validation_source.clear();validation_stage.clear();validation_overlay.clear();validation_large.clear();
         validation_mismatches=mismatches;validation_max_error=max_error;validation_bezel_pixels=visible_bezel;validation_subtexel_pixels=subtexel_pixels;validation_image_hash=hash;++validation_frames;
         if(mismatches)throw std::runtime_error("D3D12 GPU pixel validation mismatches="+std::to_string(mismatches)+" max_error="+std::to_string(max_error)+details.str());
     }
@@ -1057,6 +1214,13 @@ struct Mk5Window::Impl {
             copy_upload(texture.Get(),upload_buffer.Get(),upload_layout,texture_ready);
             if(stage_scaled)copy_upload(stage_texture.Get(),stage_upload.Get(),stage_layout,stage_texture_ready);
             if(overlay_pending){copy_upload(overlay_texture.Get(),overlay_upload.Get(),overlay_layout,overlay_ready);overlay_pending=false;}
+            if(!large_copies.empty()){
+                if(large_ready)barrier(large_texture.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
+                D3D12_TEXTURE_COPY_LOCATION dest{};dest.pResource=large_texture.Get();dest.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                D3D12_TEXTURE_COPY_LOCATION source{};source.pResource=large_upload.Get();source.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;source.PlacedFootprint=large_layout;
+                for(const auto& box:large_copies)commands->CopyTextureRegion(&dest,box.left,box.top,0,&source,&box);
+                barrier(large_texture.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);large_ready=true;large_copies.clear();
+            }
             upload_pending=false;
         }
         const bool validation=validate_graphics && !validation_source.empty();
@@ -1100,10 +1264,11 @@ struct Mk5Window::Impl {
         auto* heap=srv_heap.Get();commands->SetDescriptorHeaps(1,&heap);
         commands->SetGraphicsRootDescriptorTable(0,srv_at(prefilter_passes()?kPrefilterSrv+prefilter_passes()-1:input));
         commands->SetGraphicsRootDescriptorTable(2,srv_at(stage_scaled?kStageSrv:kSourceSrv));
+        commands->SetGraphicsRootDescriptorTable(3,srv_at(large_shown?kLargeSrv:kSourceSrv));
         const float settings[kShaderConstants]={float(image_height),scanlines,float(image_width),0,
             crt.scanline_strength,crt.beam_min,crt.beam_max,crt.mask_strength,crt.mask_scale,crt.horizontal_blend,crt.halation,crt.gamma_in,
              crt.gamma_out,crt.gain,crt.curvature,viewport.Height/image_height,crt.horizontal_sharpness,float(color_mode),float(brightness)/100,scalefx?3.f:0.f,
-             viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled)};
+             viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown)};
         commands->SetGraphicsRoot32BitConstants(1,kShaderConstants,settings,0);commands->DrawInstanced(3,1,0,0);
         if(overlay_shown && overlay_pipeline){
             commands->SetPipelineState(overlay_pipeline.Get());commands->SetGraphicsRootDescriptorTable(0,srv_at(kOverlaySrv));
@@ -1135,7 +1300,8 @@ struct Mk5Window::Impl {
             if(hdr)validate_hdr();
             validate_pixels(viewport);
             if(scenery_scaled)++stage_validation_frames;
-            if(fighters_scaled)++fighter_validation_frames;
+            if(large_shown)++large_validation_frames;
+            else if(fighters_scaled)++fighter_validation_frames;
             if(!stage_scaled)plain_validated=true;
         }
         const bool adaptive=sync_mode!=0&&tearing&&!exclusive;
@@ -1145,6 +1311,7 @@ struct Mk5Window::Impl {
         checked(hr,"DXGI Present");++displayed;if(repeat)++repeats;
         if(scenery_scaled&&source_changed)++stage_frames;
         if(fighters_scaled&&source_changed)++fighter_frames;
+        if(large_shown&&source_changed)++large_frames;
         repaint=false;occluded_retry=0;
         LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(stats_mutex);if(displayed>=60)display_timing.observe(stamp.QuadPart,frequency);}repeat_clock.presented(stamp.QuadPart);
     }
@@ -1334,6 +1501,7 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_stage_frames\":"<<impl->stage_frames<<",\"bicubic_stage_validation_frames\":"<<impl->stage_validation_frames
       <<",\"bicubic_fighter_frames\":"<<impl->fighter_frames
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
+      <<",\"large_fighter_frames\":"<<impl->large_frames<<",\"large_fighter_validation_frames\":"<<impl->large_validation_frames
       <<",\"gpu_validation_image_hash\":"<<impl->validation_image_hash
       <<",\"hdr\":\""<<std::array<const char*,4>{"off","hdr10","windows-sdr","unsupported"}[size_t(impl->hdr_state.load())]<<"\""
       <<",\"hdr_paper_nits\":"<<impl->hdr_settings.paper<<",\"hdr_peak_nits\":"<<impl->hdr_settings.peak<<",\"hdr_highlights\":"<<impl->hdr_settings.highlights

@@ -5,6 +5,7 @@
 #include "mk5_audio_link.hpp"
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_fighter_bicubic.hpp"
+#include "mk5_fighter_8x.hpp"
 #include "mk5_crt.hpp"
 #include "mk5_wide.hpp"
 #include "mk5_hdr.hpp"
@@ -12,8 +13,21 @@
 #include <wrl/client.h>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
+// A BGRA picture as a PNG file, written with WIC.
+static void write_png(const std::filesystem::path& path,unsigned w,unsigned h,std::vector<uint32_t> art){
+ using Microsoft::WRL::ComPtr;
+ const auto ok=[](HRESULT hr,const char* what){if(FAILED(hr))throw std::runtime_error(what);};
+ ok(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"COM");
+ ComPtr<IWICImagingFactory> wic;ok(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)),"WIC");
+ ComPtr<IWICStream> stream;ok(wic->CreateStream(&stream),"WIC stream");ok(stream->InitializeFromFilename(path.c_str(),GENERIC_WRITE),"PNG file");
+ ComPtr<IWICBitmapEncoder> encoder;ok(wic->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder),"PNG encoder");ok(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache),"PNG init");
+ ComPtr<IWICBitmapFrameEncode> frame;ok(encoder->CreateNewFrame(&frame,nullptr),"PNG frame");ok(frame->Initialize(nullptr),"PNG frame init");
+ ok(frame->SetSize(w,h),"PNG size");WICPixelFormatGUID format=GUID_WICPixelFormat32bppBGRA;ok(frame->SetPixelFormat(&format),"PNG format");
+ ok(frame->WritePixels(h,w*4,UINT(art.size()*4),reinterpret_cast<BYTE*>(art.data())),"PNG pixels");ok(frame->Commit(),"PNG commit");ok(encoder->Commit(),"PNG written");
+}
 int main(int argc,char** argv){try{
  const std::string group=argc==2?argv[1]:"";
  if(group!="effects"&&group!="crt"&&group!="stage"&&group!="fighter"&&group!="hdr"&&group!="frame"&&group!="training"&&group!="wide")
@@ -26,19 +40,11 @@ int main(int argc,char** argv){try{
  const auto original=image;
  if(group=="frame"){
   // The user's own frame: a PNG, opaque gray with a transparent 4:3 screen, written here with WIC.
-  using Microsoft::WRL::ComPtr;
-  const auto ok=[](HRESULT hr,const char* what){if(FAILED(hr))throw std::runtime_error(what);};
-  ok(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"COM");
   const auto path=std::filesystem::temp_directory_path()/("mk5-frame-"+std::to_string(GetCurrentProcessId())+".png");
   {
-   ComPtr<IWICImagingFactory> wic;ok(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)),"WIC");
-   ComPtr<IWICStream> stream;ok(wic->CreateStream(&stream),"WIC stream");ok(stream->InitializeFromFilename(path.c_str(),GENERIC_WRITE),"frame file");
-   ComPtr<IWICBitmapEncoder> encoder;ok(wic->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder),"PNG encoder");ok(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache),"PNG init");
-   ComPtr<IWICBitmapFrameEncode> frame;ok(encoder->CreateNewFrame(&frame,nullptr),"PNG frame");ok(frame->Initialize(nullptr),"PNG frame init");
-   ok(frame->SetSize(160,90),"PNG size");WICPixelFormatGUID format=GUID_WICPixelFormat32bppBGRA;ok(frame->SetPixelFormat(&format),"PNG format");
    std::vector<uint32_t> art(160*90);
    for(unsigned y=0;y<90;++y)for(unsigned x=0;x<160;++x)art[y*160+x]=x>=40&&x<120&&y>=15&&y<75?0:0xff808080u-((x+y)%9)*0x10101;
-   ok(frame->WritePixels(90,160*4,UINT(art.size()*4),reinterpret_cast<BYTE*>(art.data())),"PNG pixels");ok(frame->Commit(),"PNG commit");ok(encoder->Commit(),"PNG file");
+   write_png(path,160,90,art);
   }
   SetEnvironmentVariableW(L"MK1_BEZEL_IMAGE",path.c_str());
   std::string report;
@@ -146,8 +152,7 @@ int main(int argc,char** argv){try{
    }while(GetTickCount64()<deadline);
    throw std::runtime_error("Fighter DX12 validation incomplete: "+report);
   };
-  {
-   Mk5Window window;
+  const auto sized=[]{   // this process's window, its client area 1600x1016
    HWND hwnd=nullptr;
    EnumWindows([](HWND h,LPARAM output)->BOOL{
     DWORD pid=0;GetWindowThreadProcessId(h,&pid);wchar_t cls[64]{};GetClassNameW(h,cls,64);
@@ -159,6 +164,11 @@ int main(int argc,char** argv){try{
       !SetWindowPos(hwnd,nullptr,0,0,1600+(outer.right-outer.left)-client.right,
                     1016+(outer.bottom-outer.top)-client.bottom,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))
     throw std::runtime_error("Fighter 4x contract window resize failed");
+   return hwnd;
+  };
+  {
+   Mk5Window window;
+   const HWND hwnd=sized();
    window.Present(image,400,254,{},frame);
    const auto report=wait_for(window,"\"bicubic_fighter_frames\":1");
    for(const auto* field:{"\"bicubic_stage_frames\":0","\"bicubic_stage_validation_frames\":0",
@@ -203,7 +213,70 @@ int main(int argc,char** argv){try{
       report.find("\"physical_aspect\":\"4:3\"")==std::string::npos)
     throw std::runtime_error("Fighter and stage were not composed together: "+report);
   }
-  std::cout<<"PASS DX12 fighter at native 4x, layer removal and effects with scenery\n";
+  // The fighter's 8x version (MK1_FIGHTERS_8X). Without one the frame is the 4x one and the layer is left for the tool.
+  // With one, the window shows that version over the 4x picture, behind the scenery the game drew in front, in a plain
+  // window (every pixel exact, one code where the version's edge is blended), under a beam preset, under Phosphor and under
+  // the effects of the window above.
+  const auto folder=std::filesystem::temp_directory_path()/("mk5-fighters-8x-"+std::to_string(GetCurrentProcessId()));
+  struct Remove{std::filesystem::path path;~Remove(){std::error_code ignored;std::filesystem::remove_all(path,ignored);}} remove{folder};
+  SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",folder.c_str());
+  wchar_t key[17];swprintf(key,17,L"%016llx",static_cast<unsigned long long>(LayerKey(frame.layers.front())));
+  const auto pending=folder/L"pending"/(std::wstring(key)+L".layer");
+  const auto shown_large=[&](bool plain,bool version){
+   Mk5Window window;
+   if(plain)sized();
+   const auto deadline=GetTickCount64()+8000;std::string report;
+   const auto done=[&]{return version?report.find("\"large_fighter_validation_frames\":1")!=std::string::npos:
+                              report.find("\"bicubic_fighter_validation_frames\":1")!=std::string::npos&&std::filesystem::exists(pending);};
+   do{   // the version is read, and the layer left, on a thread of the window's own: the frame is offered until it shows
+    window.Present(image,400,254,{},frame);
+    const auto until=GetTickCount64()+100;
+    do{window.Pump();report=window.presentation_json();Sleep(5);}while(GetTickCount64()<until);
+   }while(!done()&&GetTickCount64()<deadline);
+   return report;
+  };
+  SetEnvironmentVariableA("MK1_FULLSCREEN","0");SetEnvironmentVariableA("MK1_SCALE_MODE","4");
+  SetEnvironmentVariableA("MK1_CRT_PRESET","off");SetEnvironmentVariableA("MK1_SCALEFX","0");
+  SetEnvironmentVariableA("MK1_CAS","0");SetEnvironmentVariableA("MK1_BILATERAL","0");SetEnvironmentVariableA("MK1_SMAA","0");
+  frame.backdrop.clear();
+  {
+   const auto report=shown_large(true,false);
+   std::ifstream file(pending,std::ios::binary);
+   std::vector<uint32_t> words(3+frame.layers.front().pixels.size()+1);
+   file.read(reinterpret_cast<char*>(words.data()),std::streamsize(words.size()*4));
+   if(file.gcount()!=std::streamsize((words.size()-1)*4)||words[0]!=0x3158384c||words[1]!=3||words[2]!=2||
+      !std::equal(frame.layers.front().pixels.begin(),frame.layers.front().pixels.end(),words.begin()+3)||
+      report.find("\"large_fighter_frames\":0")==std::string::npos||report.find("\"bicubic_fighter_validation_frames\":1")==std::string::npos||
+      report.find("\"gpu_validation_mismatches\":0")==std::string::npos)
+    throw std::runtime_error("A fighter without an 8x version was not shown at 4x and left for the tool: "+report);
+  }
+  std::vector<uint32_t> art(56*48);   // (3+4)x(2+4) original pixels at 8x: opaque over the layer's own pixels, a ramp around
+  for(unsigned y=0;y<48;++y)for(unsigned x=0;x<56;++x){
+   const bool inside=x>=16&&x<40&&y>=16&&y<32;
+   const uint32_t alpha=inside?255:(x*9+y*5)&255,rgb[3]={40+x*3,200-y*2,90+((x^y)&63)};
+   art[y*56+x]=alpha<<24|(rgb[0]*alpha/255)<<16|(rgb[1]*alpha/255)<<8|(rgb[2]*alpha/255);
+  }
+  write_png(folder/(std::wstring(key)+L".png"),56,48,art);
+  frame.opaque_order[171*400+186]=2;   // scenery in front of the fighter (its order) at one original pixel
+  struct Look{const char* name;const char* preset;bool effects;};   // phosphor alone reads the 4x picture through an sRGB view
+  for(const Look& each:{Look{"a plain window","off",false},Look{"a beam preset","bvm-4k",false},Look{"the phosphor preset","phosphor",false},
+                        Look{"the effects","phosphor",true}}){
+   const char* const look=each.name;const bool plain=each.preset[0]=='o',effects=each.effects;
+   SetEnvironmentVariableA("MK1_CRT_PRESET",each.preset);
+   if(effects){
+    SetEnvironmentVariableA("MK1_FULLSCREEN","1");SetEnvironmentVariableA("MK1_SCALE_MODE","5");
+    SetEnvironmentVariableA("MK1_SCALEFX","37");SetEnvironmentVariableA("MK1_CAS","28");
+    SetEnvironmentVariableA("MK1_BILATERAL","35");SetEnvironmentVariableA("MK1_SMAA","1");
+    frame.backdrop=frame.underlay;
+    for(unsigned y=80;y<190;++y)for(unsigned x=80;x<250;++x)frame.backdrop[y*400+x]|=mk5stage::scenery;
+   }
+   const auto report=shown_large(!effects,true);
+   if(report.find("\"large_fighter_validation_frames\":1")==std::string::npos||report.find("\"gpu_validation_mismatches\":0")==std::string::npos||
+      report.find("\"large_fighter_frames\":0")!=std::string::npos||(plain&&report.find("\"gpu_validation_tolerance\":0")==std::string::npos))
+    throw std::runtime_error(std::string("The fighter's 8x version was not shown with ")+look+": "+report);
+  }
+  SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",nullptr);
+  std::cout<<"PASS DX12 fighter at native 4x, layer removal, effects with scenery and the 8x version\n";
   return 0;
  }
  if(group=="stage"){
