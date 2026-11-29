@@ -49,6 +49,9 @@ custom_audio/**
 # The user's own game frame image stays local.
 custom_bezel/
 
+# The 8x fighter pictures made on this machine and the network files the user provides stay local.
+fighters_8x/
+
 # Save states are tied to the user's own ROM.
 saves/
 

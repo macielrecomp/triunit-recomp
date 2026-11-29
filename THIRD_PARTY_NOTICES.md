@@ -117,6 +117,25 @@ packaging as `native/runtime/LICENSE-audio.txt`) and
 - MAME files that no project tool reads or compiles (copies formerly kept in
   `tools/audio_reference_20261024/resampler_upstream/`), BSD-3-Clause: removed,
   listed by former path, size and SHA-256 in `docs/third_party/mame/sources.json`.
+- Real-ESRGAN weight files `RealESRGAN_x4plus.pth` and
+  `realesr-general-x4v3.pth` (Xintao Wang and contributors), used by the
+  optional 8x fighters of the Remastered editions. The upstream repository
+  licenses its code under BSD-3-Clause ("Copyright (c) 2021, Xintao Wang") and
+  states no license for the weight files. They are not in this repository or
+  its releases: `python tools/setup/setup.py --fighters-8x`
+  (`tools/remaster/provide.py`) fetches them on the user's machine, after the
+  user accepts, from the author's release pages
+  (`github.com/xinntao/Real-ESRGAN`, releases v0.1.0 and v0.2.5.0) and keeps a
+  file only when its SHA-256 is the expected one. `tools/remaster/networks.py`
+  is project code: it reads the weights with an unpickler that runs no code
+  from the file and builds the two network graphs from them; no upstream
+  source is incorporated. The pictures made with them stay in the user's
+  `fighters_8x/` folder.
+- Python packages of that optional step, installed from PyPI into the user's
+  own environment (`fighters_8x/python`) and not distributed here: NumPy and
+  SciPy (BSD-3-Clause), Pillow (MIT-CMU), ONNX (Apache-2.0) and ONNX Runtime
+  with DirectML (MIT; the DirectML library it carries has Microsoft's own
+  terms). Their licenses apply to those installations.
 
 ## Toolchain and Python
 

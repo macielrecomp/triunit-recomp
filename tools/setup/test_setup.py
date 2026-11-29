@@ -241,6 +241,29 @@ class VersionTests(unittest.TestCase):
         self.assertEqual((setup.SETUP_VERSION,launcher),(manifest,manifest))
 
 
+class FightersTests(unittest.TestCase):
+    def test_the_8x_fighter_files_are_fetched_only_after_a_yes_and_kept_only_with_their_sha(self):
+        # No network and no pip: the installer and the download are stand-ins.
+        from tools.remaster import provide
+        good=b'network weights';ran=[];asked=[]
+        def fetch(url):asked.append(url);return io.BytesIO(good if 'large' not in asked else b'another file')
+        weights={'large':('large.pth',hashlib.sha256(good).hexdigest()),'light':('light.pth',hashlib.sha256(good).hexdigest())}
+        with tempfile.TemporaryDirectory() as d,mock.patch.object(provide,'WEIGHTS',weights),contextlib.redirect_stdout(io.StringIO()) as said:
+            folder=Path(d)/'fighters_8x'
+            self.assertEqual(provide.provide(folder,lambda _:'yes',ran.append,fetch),1)          # only YES is a yes
+            self.assertEqual((ran,asked,folder.exists()),([],[],False))
+            self.assertIn(provide.ORIGIN+'v0.1.0/large.pth',said.getvalue());self.assertIn('onnxruntime-directml',said.getvalue())
+            self.assertEqual(provide.provide(folder,lambda _:'YES',lambda command,check:ran.append(command),fetch),0)
+            self.assertEqual([c[1:3] for c in ran],[['-m','venv'],['-m','pip']]);self.assertEqual(ran[1][0],str(folder/'python'/'Scripts'/'python.exe'))
+            self.assertEqual(sorted(p.name for p in folder.iterdir()),['large.pth','light.pth']);self.assertEqual(len(asked),2)
+            self.assertEqual(provide.provide(folder,lambda _:'YES',lambda command,check:None,fetch),0)
+            self.assertEqual(len(asked),2)                                                       # files with the right SHA-256 are not fetched again
+            (folder/'large.pth').write_bytes(b'damaged');asked.append('large')
+            with self.assertRaises(SystemExit):provide.provide(folder,lambda _:'YES',lambda command,check:None,fetch)
+            self.assertEqual(sorted(p.name for p in folder.iterdir()),['large.pth','light.pth'])   # a wrong download is not kept, nor its partial file
+            self.assertEqual((folder/'large.pth').read_bytes(),b'damaged')
+
+
 class RequirementsTests(unittest.TestCase):
     def test_compiler_is_found_beyond_the_validated_location(self):
         # Issues #9 and #13: g++ in MSYS2 UCRT64 or anywhere on PATH; only a 64-bit MinGW-w64 g++ counts.

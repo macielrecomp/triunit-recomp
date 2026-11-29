@@ -195,6 +195,40 @@ int wmain(int argc,wchar_t** argv){
   verify(stored.keys[0][mk5controls::HighPunch]==81&&stored.socd==1&&stored.runAhead==1&&stored.training==1,"controls saved and reloaded");
   app.act(211);app.act(210);verify(mk5controls::format(app.backend.loadControls())==mk5controls::format(mk5controls::Config{}),"original controls restored");
   app.act(212);
-  std::cout<<"PASS: cabinet selection and rollback; 608 individual video values and 404 combined INI round trips across both games and editions; controls tab\n";return 0;
+  // 8x fighters: an option of the Remastered video profile of MK1 and native MK2 on UTILITIES, off by default; the Original
+  // profile never has it. MK3 offers it too.
+  for(int game:{1,0}){
+   app.act(3);app.act(game+1);app.openSettings();app.key('6');
+   const auto utilities=app.actions();
+   verify(std::find(utilities.begin(),utilities.end(),fightersControl)!=utilities.end(),"8x fighters are offered for MK1 and native MK2");
+   verify(!app.draft.video(true).fighters8x,"8x fighters are off by default");
+   app.act(fightersControl);verify(app.draft.video(true).fighters8x,"the control turns them on");
+   app.act(212);
+  }
+  {const int chosen=app.selected;app.selected=2;verify(app.fightersAvailable(),"MK3 offers the 8x fighters");app.selected=chosen;}
+  app.openSettings();app.act(fightersControl);app.draft.video(false).fighters8x=true;app.backend.config=app.draft;
+  verify(app.backend.save()&&app.backend.load()&&app.backend.config.video(true).fighters8x&&!app.backend.config.video(false).fighters8x,
+         "8x fighters are saved in the Remastered profile and refused in the Original one");
+  verify(app.backend.fightersNote().find(L"RealESRGAN_x4plus.pth")!=std::wstring::npos,"without the network files the note names them");
+  fs::create_directories(root/L"fighters_8x");for(const auto* name:{L"RealESRGAN_x4plus.pth",L"realesr-general-x4v3.pth"})std::ofstream(root/L"fighters_8x"/name)<<"fixture";
+  verify(app.backend.fightersNote().find(L"RealESRGAN")==std::wstring::npos,"with both network files the note stops asking for them");
+  app.act(212);
+  // The poses two games left pending are drawn one folder after the other (the tool is a stand-in that empties the folder
+  // and, for MK2, ends as a full folder does); closing meanwhile asks first, and a full folder is said in that game's note.
+  {fs::create_directories(root/L"tools/remaster");std::ofstream(root/L"tools/__init__.py");std::ofstream(root/L"tools/remaster/__init__.py");
+   std::ofstream(root/L"tools/remaster/sprites.py")<<"import sys,pathlib,time\nfolder=pathlib.Path(sys.argv[1]);time.sleep(.3)\nfor p in (folder/'pending').iterdir():p.unlink()\nsys.exit(2 if folder.name=='mk2' else 0)\n";
+   for(const auto* game:{L"mk1",L"mk2"}){fs::create_directories(root/L"fighters_8x"/game/L"pending");std::ofstream(root/L"fighters_8x"/game/L"pending/a.layer")<<"x";}
+   app.backend.drawFighters();
+   if(!app.backend.drawingFighters())std::cout<<"SKIP: no Python on PATH for the 8x fighter queue\n";
+   else{
+    verify(app.backend.fightersNote().find(L"2 left")!=std::wstring::npos,"the note counts the poses left in every game");
+    app.close();verify(app.finishing==1,"closing while poses are drawn asks first");
+    app.key(VK_RETURN);verify(app.finishing==2,"Enter chooses to finish them");app.finishing=0;
+    for(int wait=0;wait<400&&app.backend.drawingFighters();++wait){Sleep(50);app.backend.poll();}
+    verify(!app.backend.drawingFighters()&&fs::is_empty(root/L"fighters_8x/mk1/pending")&&fs::is_empty(root/L"fighters_8x/mk2/pending"),"both folders were drawn, one run after the other");
+    verify(app.backend.fightersNote().empty(),"MK1's note has nothing to say");
+    app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(L"2 GB")!=std::wstring::npos,"MK2's note says its folder is full");app.backend.selectGame(0,false);
+   }}
+  std::cout<<"PASS: cabinet selection and rollback; 8x fighters option; 608 individual video values and 404 combined INI round trips across both games and editions; controls tab\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

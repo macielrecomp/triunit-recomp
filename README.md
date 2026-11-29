@@ -135,6 +135,7 @@ The digests that the generated output must reproduce are in
 | Arcade Original and Remastered editions | ✅ | ✅ | ✅ |
 | Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
 | Floor blood that stays (Remastered) | ✅ | ✅ | ✅ |
+| Fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
 | Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
 | Video filters, CRT presets, TV frame, VRR, HDR10 | ✅ | ✅ | ✅ |
 | Save states, run-ahead, training mode | ✅ | ✅ | ✅ |
@@ -235,6 +236,40 @@ stay on the arena floor for the whole fight and are cleared when a new fight
 starts (in Mortal Kombat 3 also when the fight moves to another arena). The
 stains dim with the arena when it fades or darkens. It is a presentation
 layer: the game's state, rules and timing do not change.
+
+### Fighters at 8x (Remastered, optional)
+
+In the Remastered edition the fighters can be drawn from pictures eight times
+the arcade's size, made on your machine from the poses the game shows
+(*Settings > Utilities > 8X Fighters*; off by default). Two image networks
+enlarge each pose and the result is then held to two rules against the
+arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
+value leaves the range of that pixel's neighbourhood. The networks only choose
+where an outline passes inside each original pixel; they cannot add a shape or
+a colour. It is a presentation layer: the game's state, rules and timing do
+not change.
+
+- **The game never runs a network.** A pose without a picture is drawn as
+  before and left in `fighters_8x/<game>/pending`. While no game is running,
+  the app draws the pending poses in the background (about 2 seconds a pose
+  on the GPU it was measured on, far longer without one); the game shows a
+  pose at 8x from the next session on.
+- **The work is paused, never lost.** Starting a game or closing the app
+  pauses it, and the app takes it up again when it opens. The option's line
+  shows how many poses are left and the time estimated. Closing the app while
+  poses are being drawn asks whether to finish them first: the app then waits
+  minimized and closes by itself.
+- **Disk and memory are bounded.** Each game's pictures take at most 2 GB
+  (about 200 KB a pose); at that limit no more are drawn and nothing is
+  deleted. A game keeps at most 512 MB of pictures in memory.
+- **It needs files that are not part of this project.** Run
+  `python tools/setup/setup.py --fighters-8x`: it lists what it will fetch
+  and, only after you type `YES`, puts the Python packages of the tool (from
+  PyPI) in an environment of its own, `fighters_8x/python`, and fetches the
+  two Real-ESRGAN weight files from their author's release pages, kept only if
+  their SHA-256 is the expected one. See
+  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The folder
+  `fighters_8x/` stays on your machine.
 
 ### Video filters and scaling
 

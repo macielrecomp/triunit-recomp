@@ -22,6 +22,14 @@ class Exchange(unittest.TestCase):
             self.assertEqual(sprites.convert(folder, enlarge, enlarge), 1)
             self.assertEqual(sorted(p.name for p in pending.iterdir()), ['cut.layer'])   # a layer not whole is left alone
             rgba = np.asarray(Image.open(Path(folder) / '00000000000000ab.png'))
+            (pending / '00000000000000ab.layer').write_bytes(np.array([sprites.MAGIC, w, h], '<u4').tobytes() + argb.tobytes())
+            self.assertEqual(sprites.convert(folder), 1)                              # no networks: plain bicubic, same size
+            self.assertEqual(np.asarray(Image.open(Path(folder) / '00000000000000ab.png')).shape, rgba.shape)
+            (pending / '00000000000000cd.layer').write_bytes(np.array([sprites.MAGIC, w, h], '<u4').tobytes() + argb.tobytes())
+            self.assertEqual(sprites.convert(folder, limit=sprites.used(folder)), 0)   # a full folder: nothing drawn, nothing deleted
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ['00000000000000ab.png', 'pending'])
+            self.assertEqual(len(list(pending.iterdir())), 2)
+            self.assertEqual(sprites.convert(folder, limit=sprites.used(folder) + 1), 1)   # room for one: it is drawn, then the folder is full
         k = sprites.KEEP
         self.assertEqual(rgba.shape, ((h + 2 * k) * 8, (w + 2 * k) * 8, 4))
         self.assertTrue((rgba[:, :, :3] <= rgba[:, :, 3:]).all())                    # colour times coverage

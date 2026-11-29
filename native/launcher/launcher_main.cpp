@@ -115,6 +115,8 @@ enum VideoControl {videoProfile=274,videoPage,videoScale,videoCas,videoSmaa,vide
 enum MenuAudioControl {menuVolume=281,menuMute};
 enum DisplayControl {displayPage=290,hdrMode,hdrPaper,hdrPeak,hdrHighlights};
 constexpr int launcherTab=3,controlsTab=6,tabCount=7;
+constexpr int fightersControl=295; // UTILITIES of MK1, native MK2 and MK3: fighters drawn at 8x in the Remastered edition (Backend::fightersNote)
+constexpr int finishControl=296,leaveControl=297; // closing while 8x poses are being drawn: finish them and then close, or close now (App::finishing)
 // CONTROLS tab cells: 300 + player*50 + column*25 + action (column 0 keyboard, 1 controller); 390 SOCD.
 constexpr int controlCell=300,socdControl=390,runAheadControl=391,trainingControl=392;
 constexpr Rect menuVolumeBox{969,700,166,54},menuMuteBox{1145,700,84,54};
@@ -131,7 +133,10 @@ struct App {
     LauncherPreferences launcher{},draftLauncher{};
     bool editingGame=false,resetScoresPending=false,videoRemastered=false,displayHdr=false;
     mk5controls::Config draftControls;int capture=-1;uint32_t captureHeld=0;
-    RECT placement{};std::wstring notice;
+    RECT placement{};std::wstring notice,fightersNote;
+    // Closing while the 8x fighter tool runs asks once (1) whether to finish its poses first; with yes (2) the launcher waits
+    // minimized and closes by itself. Closing again, at either point, closes now: the poses left stay pending.
+    int finishing=0;ULONGLONG fightersDue=0;
     std::array<float,3> glows{};float mx=-1,my=-1;const uint64_t started=frameTicks();bool receivedInput=false;
     WORD gamepadButtons=0;ULONGLONG nextPad=0,nextPoll=0,availabilityDue=0;
     bool mk1Available=false,mk2Available=false,mk3Available=false,musicAvailable=false,mk1Remastered=false,mk2Remastered=false;
@@ -219,6 +224,9 @@ struct App {
     bool scaleFxActive()const{return nativeVideo()&&video().scalefx;}
     // Widescreen: the Remastered profile of MK1, of the native MK2 and of MK3 (DISPLAY > SCREEN: TV FRAME, 4:3, WIDESCREEN, WIDE STRETCHED).
     bool widescreenAvailable()const{return (selected==0||(selected==1&&backend.nativeMk2Installed())||selected==2)&&videoRemastered;}
+    // The games with the shared presenter. MK3's fighter layers also hold blood, fire and fade steps, drawn at 8x like the
+    // fighters (the user saw them and asked for the option on 29/11/2026).
+    bool fightersAvailable()const{return nativeVideo();}
     bool gameVolumeEnabled()const{return nativeVideo();}
     int menuMusicLevel()const{
         const auto& preferences=settings&&category==launcherTab?draftLauncher:launcher;
@@ -393,6 +401,8 @@ struct App {
         // Input follows current state immediately, including multiple messages
         // delivered before the next GPU frame completes.
         controls.clear();
+        if(finishing){const float w=layoutWidth();controls.push_back({12,{w-92,0,44,34},true});controls.push_back({13,{w-46,0,44,34},true});
+            if(finishing==1){controls.push_back({finishControl,finishBox(false),true});controls.push_back({leaveControl,finishBox(true),true});}return;}
         if(!settings&&!details&&page==pagePlay){for(int i=0;i<3;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,680},!backend.running()});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});}
         if(!settings&&page!=pagePlay)for(const auto& button:pageButtons())controls.push_back({button.id,button.box,button.enabled});
         if(settings){
@@ -402,7 +412,7 @@ struct App {
             if(category==1){controls.push_back({245,{969,350,260,54},selected==2||musicAvailable||draft.remastered});controls.push_back({205,{969,420,260,54},true});controls.push_back({243,{969,490,260,54},false});controls.push_back({244,{969,560,260,54},false});}
             if(category==2){float y=350;for(int id:displayControls()){controls.push_back({id,{969,y,260,54},videoControlEnabled(id)});y+=60;}}
             if(category==4){for(int i=0;i<5;++i)controls.push_back({260+i,{969,350+float(i)*70,260,54},i<3?backend.adjustmentsAvailable():backend.dipSwitchesAvailable()});}
-            if(category==5){controls.push_back({270,{969,350,260,54},gameVolumeEnabled()});controls.push_back({271,{969,420,260,54},backend.adjustmentsAvailable()});if(resetScoresPending){controls.push_back({272,{969,520,125,54},true});controls.push_back({273,{1104,520,125,54},true});}}
+            if(category==5){controls.push_back({270,{969,350,260,54},gameVolumeEnabled()});controls.push_back({271,{969,420,260,54},backend.adjustmentsAvailable()});if(resetScoresPending){controls.push_back({272,{969,520,125,54},true});controls.push_back({273,{1104,520,125,54},true});}if(fightersAvailable())controls.push_back({fightersControl,{969,610,260,54},true});}
             if(category==launcherTab){
                 std::array<int,5> ids{202,203,204,206,230};
                 for(int i=0;i<5;++i)controls.push_back({ids[size_t(i)],{969,350+float(i)*70,260,54},true});
@@ -418,7 +428,7 @@ struct App {
         if(!settingsEnabled())return;
         editingGame=gameSelected()&&backend.selectGame(selected);
         if(editingGame){
-            backend.load();musicAvailable=backend.remasteredAvailable();
+            backend.load();musicAvailable=backend.remasteredAvailable();fightersNote=backend.fightersNote();
             draft=backend.config;draftAdjustments=backend.adjustments;videoRemastered=selected==2?draft.mk3Engine==2:draft.remastered;
         }else category=launcherTab;
         draftLauncher=launcher;draftControls=backend.loadControls();capture=-1;
@@ -440,7 +450,12 @@ struct App {
         for(int n=0;n<6;++n){k=(k+step+6)%6;if(navIds[size_t(k)]!=11||settingsEnabled())break;}
         act(navIds[size_t(k)]);
     }
-    void close(){if(backend.running()){closing=true;backend.requestStop();notice=L"Closing the game and saving the profile...";ShowWindow(window,SW_RESTORE);}else DestroyWindow(window);}
+    void close(){
+        if(backend.running()){closing=true;backend.requestStop();notice=L"Closing the game and saving the profile...";ShowWindow(window,SW_RESTORE);}
+        else if(backend.drawingFighters()&&!finishing){finishing=1;fightersNote=backend.fightersNote();invalidate();}
+        else DestroyWindow(window);
+    }
+    Rect finishBox(bool leave)const{return {layoutWidth()/2+(leave?10:-330),560,320,54};}
     void borderless(bool on){
         if(on==fullscreen)return;
         if(on){GetWindowRect(window,&placement);MONITORINFO m{};m.cbSize=sizeof(m);GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&m);SetWindowLongPtrW(window,GWL_STYLE,WS_POPUP|WS_VISIBLE);SetWindowPos(window,HWND_TOP,m.rcMonitor.left,m.rcMonitor.top,m.rcMonitor.right-m.rcMonitor.left,m.rcMonitor.bottom-m.rcMonitor.top,SWP_FRAMECHANGED);}
@@ -491,6 +506,8 @@ struct App {
         if(id==10){showPage(pagePlay);draft=backend.config;}
         if(id==11)openSettings();
         if(id==12)ShowWindow(window,SW_MINIMIZE);
+        if(id==finishControl&&finishing==1){finishing=2;ShowWindow(window,SW_MINIMIZE);return;}
+        if(id==leaveControl&&finishing){DestroyWindow(window);return;}
         if(id==13)close();
         if(id==20&&!settings&&gameSelected()){
             if(menuMusic)menuMusic->pause();
@@ -524,6 +541,7 @@ struct App {
         if(id==videoBilateral&&nativeVideo())video().bilateral=video().bilateral>=100?0:std::min(video().bilateral+25,100);
         if(id==250)video().sync=nativeVideo()?(video().sync+1)%3:(video().sync==0?2:0);
         if(id==251&&nativeVideo())video().highRefresh=!video().highRefresh;
+        if(id==fightersControl&&fightersAvailable())draft.video(true).fighters8x=!draft.video(true).fighters8x;
         if(id==videoFullscreen&&nativeVideo())video().fullscreen=!video().fullscreen;
         if(id==displayPage&&nativeVideo())displayHdr=!displayHdr;
         if(id==hdrMode&&nativeVideo())video().hdr=!video().hdr;
@@ -603,12 +621,14 @@ struct App {
             if(gameVolumeEnabled())a.push_back(270);
             if(backend.adjustmentsAvailable())a.push_back(271);
             if(resetScoresPending){a.push_back(272);a.push_back(273);}
+            if(fightersAvailable())a.push_back(fightersControl);
         }else if(category==controlsTab){a=controlCells();a.push_back(socdControl);a.push_back(runAheadControl);a.push_back(trainingControl);}
         else a={202,203,204,206,230,menuVolume,menuMute};
         a.insert(a.end(),{210,211,212});return a;
     }
     void key(WPARAM key){
         invalidate();
+        if(finishing){if(finishing==1&&(key==VK_RETURN||key==VK_SPACE))act(finishControl);else if(key==VK_ESCAPE)close();return;}
         if(capture>=0){ // the next key binds the cell, Esc cancels; a controller cell takes only Esc here
             const auto [player,column,action]=cell(capture);
             if(key==VK_ESCAPE)notice=L"Unchanged.";
@@ -641,7 +661,7 @@ struct App {
             if(settings&&a[size_t(focus)]==menuVolume&&(key==VK_LEFT||key==VK_RIGHT)){draftLauncher.musicVolume=std::clamp(draftLauncher.musicVolume+(key==VK_LEFT?-5:5),0,100);return;}
             if(settings&&category==4&&(key==VK_LEFT||key==VK_RIGHT)&&a[size_t(focus)]>=260&&a[size_t(focus)]<=264){changeAdjustment(a[size_t(focus)],key==VK_LEFT?-1:1);return;}
             if(details&&(key==VK_LEFT||key==VK_RIGHT)){focus=(focus+1)%int(a.size());}
-            const int id=a[size_t(focus)];const bool editable=(id>=200&&id<=209)||id==245||id==250||id==251||id==255||(id>=videoProfile&&id<=videoFullscreen)||(id>=displayPage&&id<=hdrHighlights);
+            const int id=a[size_t(focus)];const bool editable=(id>=200&&id<=209)||id==245||id==250||id==251||id==255||(id>=videoProfile&&id<=videoFullscreen)||(id>=displayPage&&id<=hdrHighlights)||id==fightersControl;
             if(key==VK_RETURN||key==VK_SPACE||((key==VK_LEFT||key==VK_RIGHT)&&editable))act(id);
             if(key>='1'&&key<'1'+tabCount)selectTab(int(key-'1'));
         }
@@ -653,7 +673,7 @@ struct App {
         const WORD edge=buttons&~gamepadButtons;gamepadButtons=buttons;return edge;
     }
     void padActions(WORD edge){
-        if(edge&XINPUT_GAMEPAD_B){if(settings)closeSettings();else if(details){details=false;notice.clear();}return;}
+        if(edge&XINPUT_GAMEPAD_B){if(finishing)close();else if(settings)closeSettings();else if(details){details=false;notice.clear();}return;}
         for(auto pair:{std::pair<WORD,int>{XINPUT_GAMEPAD_DPAD_LEFT,VK_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,VK_RIGHT},{XINPUT_GAMEPAD_DPAD_UP,VK_UP},{XINPUT_GAMEPAD_DPAD_DOWN,VK_DOWN},{WORD(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START),VK_RETURN},{XINPUT_GAMEPAD_Y,'S'}})if(edge&pair.first)key(WPARAM(pair.second));
         if(edge&(XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER)){const bool right=(edge&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;if(settings)selectTab((category+(right?1:tabCount-1))%tabCount);else cyclePage(right?1:-1);}
     }
@@ -677,6 +697,8 @@ struct App {
         const auto now=GetTickCount64();
         if(now<nextPoll)return;
         nextPoll=now+200;bool was=backend.running();backend.poll();
+        if(now>=fightersDue){fightersDue=now+2000;if(auto note=backend.fightersNote();note!=fightersNote){fightersNote=std::move(note);invalidate();}}   // the 8x poses left
+        if(finishing&&!backend.drawingFighters()){DestroyWindow(window);return;}
         // Setup queue: advance it, show its status, and re-check the games once a run ends.
         const bool busy=backend.setupRunning();refreshRecords();
         if(backend.status()!=seenStatus){seenStatus=backend.status();if(busy||setupBusy)notice=seenStatus;}
@@ -1141,6 +1163,7 @@ struct App {
             g.rounded({969+shift,408,260,4},2,{.14f,.13f,.15f,1});g.rounded({969+shift,408,260.f*draft.gameVolume/100,4},2,red);
             row(271,420,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",L"RESET RANKING",backend.adjustmentsAvailable());
             if(resetScoresPending){g.text(L"Erase this game's saved ranking?",306+shift,535,16,gold,.2f);control(272,{969+shift,520,125,54},L"CONFIRM",true,false,12);control(273,{1104+shift,520,125,54},L"CANCEL",true,false,12);}
+            if(fightersAvailable())row(fightersControl,610,L"8X FIGHTERS",fightersNote.empty()?L"Remastered: a pose is drawn at 8x from the second session it appears in.":fightersNote,draft.video(true).fighters8x?L"ON":L"OFF");
             g.text(L"Clearing the ranking is separate from SAVE and RESTORE DEFAULTS.",306+shift,723,13,muted,.2f);
         }else if(category==controlsTab){
             // Every game: keyboard keys and controller buttons per player. Controller directions: D-pad, left stick or hat.
@@ -1198,6 +1221,14 @@ struct App {
         titleBar();header();sidebar();footer();
         controls.push_back({12,{width-92,0,44,34},true});controls.push_back({13,{width-46,0,44,34},true});
         if(closing){g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,.65f});center(L"CLOSING THE GAME AND SAVING THE PROFILE...",width/2,480,22,white,1);}
+        if(finishing){   // over everything but the title bar's two buttons
+            controls.clear();controls.push_back({12,{width-92,0,44,34},true});controls.push_back({13,{width-46,0,44,34},true});
+            g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,.8f});
+            center(finishing==1?L"NEW FIGHTER POSES ARE STILL BEING DRAWN AT 8X":L"FINISHING THE 8X POSES, THEN CLOSING",width/2,440,22,white,1);
+            center(fightersNote,width/2,490,15,muted,.2f);
+            if(finishing==1){control(finishControl,finishBox(false),L"FINISH, THEN CLOSE",true,true,14);control(leaveControl,finishBox(true),L"CLOSE NOW",true,false,14);}
+            else center(L"Close again to stop: the poses left are kept for the next time.",width/2,575,15,muted,.2f);
+        }
         g.end(launcher.vsync);
     }
     static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
@@ -1322,7 +1353,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
         if(!capture.empty()){
             SetWindowPos(window,nullptr,0,0,1536,1024,SWP_NOZORDER|SWP_NOACTIVATE);app.launcher.reducedMotion=true;app.settings=captureSettings;app.category=captureTab;app.notice.clear();if(capturePage>=0)app.page=capturePage;app.draw(1,true);eventLog(root,"capture-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));app.graphics->saveCapture(capture);return 0;
         }
-        eventLog(root,"launcher-start DX12");app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
+        eventLog(root,"launcher-start DX12");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
         try{
             const auto track=root/L"custom_audio/launcher/menu.wav";rejectLinks(track); // optional user file; silence without it
             app.menuMusic=std::make_unique<MenuMusic>(track);

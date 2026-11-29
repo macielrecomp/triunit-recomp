@@ -29,6 +29,7 @@ struct VideoConfig {
  bool scalefx=false,bezel=true,highRefresh=false,smaa=false,fullscreen=true;
  bool widescreen=false; // [Video.Remastered] only: the arena beyond the arcade's 4:3 (MK1_/MK2_/MK3_WIDESCREEN), no TV frame
  bool fill=false;       // with widescreen: the 16:9 frame stretched over a screen of another shape (MK1_FILL)
+ bool fighters8x=false; // [Video.Remastered] of MK1, native MK2 and MK3: fighters drawn from 8x pictures (MK1_FIGHTERS_8X=fighters_8x/<game>)
 };
 // MK3 native Remastered defaults ([Video.Remastered] of the MK3 profile): BVM / 1080p (preset 4) and ScaleFX 100. The MK3
 // Original defaults are VideoConfig{}: no effect, the arcade image.
@@ -110,6 +111,13 @@ public:
  std::wstring setupReport(int index)const;         // Copy report: versions, step, code, detail, log tail; %USERPROFILE% hidden
  std::filesystem::path setupOutput(int index)const; // generated/<game>/<sha>/ of the finished record, empty without one
  bool launchNativeExperiment(const std::filesystem::path& manifest,const std::filesystem::path& settings={});
+ // 8x fighters (MK1, native MK2 and MK3, Remastered, VideoConfig::fighters8x): the game leaves each pose it has no 8x picture
+ // of in fighters_8x/<game>/pending; while no game runs (drawFighters: when the launcher opens and when a game closes)
+ // tools/remaster/sprites.py draws them in the background, one game's folder after another, with fighters_8x/python
+ // (tools/setup/setup.py --fighters-8x) or else the user's Python on PATH, and the two network files in fighters_8x/ (never
+ // shipped). Starting a game or closing the launcher ends that run; what is left stays pending. fightersNote: the run's
+ // progress, or why new poses cannot be drawn; empty with nothing to say.
+ std::wstring fightersNote()const;bool drawingFighters()const{return fightersProcess_!=nullptr;}void drawFighters();
  bool launch(unsigned frames=0);void poll();bool running() const;
  void requestStop();
  const std::wstring& status() const;const std::filesystem::path& root() const;DWORD exitCode() const;
@@ -121,7 +129,12 @@ private:
  std::filesystem::path root_;
  std::filesystem::path gameExecutable_;
  std::wstring status_;
- HANDLE process_=nullptr,setupProcess_=nullptr,setupJob_=nullptr;
+ HANDLE process_=nullptr,setupProcess_=nullptr,setupJob_=nullptr,fightersProcess_=nullptr,fightersJob_=nullptr;
+ std::filesystem::path fighters_;bool fightersFailed_=false; // this session's 8x fighter folder (empty: off); the last run of the tool failed
+ // The tool's run: its game, the poses it started with and when. fightersEnd_, per game until a game closes: 1 the folder's
+ // run ended, 2 it ended at the tool's limit (tools/remaster/sprites.py LIMIT, exit code 2).
+ int fightersGame_=0;size_t fightersPoses_=0;ULONGLONG fightersStarted_=0;std::array<int,3> fightersEnd_{};
+ void stopFighters();
  struct SetupJob {int game;bool verify;}; // game -1: --requirements
  std::deque<SetupJob> setupQueue_;SetupJob activeSetup_{-1,false};
  std::array<SetupGame,3> setupGames_{};SetupRequirements requirements_;

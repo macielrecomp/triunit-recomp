@@ -4,6 +4,7 @@
     python tools/setup/setup.py --game mk3 --roms <folder> --no-compile      # authenticate and generate only
     python tools/setup/setup.py --game mk3 --roms <folder> --verify-only     # per-file check report, nothing written
     python tools/setup/setup.py --requirements                               # Windows, Python and compiler found here
+    python tools/setup/setup.py --fighters-8x                                # optional: what the 8x fighters need, fetched after a YES
     --progress <file>   keeps <file> (JSON, replaced atomically) at the current step; the launcher reads it
 
 Steps (plan 2026-11-15-conformidade-legal.md, Fase 2):
@@ -451,7 +452,11 @@ def main(argv=None):
     ap.add_argument('--verify-only',action='store_true',help='check every ROM file and report; nothing is written')
     ap.add_argument('--requirements',action='store_true',help='report the Windows, Python and compiler found')
     ap.add_argument('--progress',type=Path,help='JSON file kept at the current step (read by the launcher)')
+    ap.add_argument('--fighters-8x',action='store_true',help='optional: fetch, after asking, the Python packages and network files of the 8x fighters (tools/remaster/provide.py)')
     a=ap.parse_args(argv)
+    if a.fighters_8x:
+        from tools.remaster import provide
+        return provide.provide(ROOT/'fighters_8x')
     if a.requirements:
         found=requirements();print(json.dumps(found,indent=1));return 0 if found['ok'] else 1
     if not a.game or not a.roms:ap.error('--game and --roms are required')

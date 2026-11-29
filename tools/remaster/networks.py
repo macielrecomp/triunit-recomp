@@ -1,6 +1,6 @@
 """The two 4x super-resolution networks of the Remastered picture, run through ONNX Runtime.
 
-Weights are the upstream Real-ESRGAN release files, which the user provides (they are not in this repository):
+Weights are the upstream Real-ESRGAN release files, which the user provides (they are not in this repository; provide.py):
 `RealESRGAN_x4plus.pth` (large) and `realesr-general-x4v3.pth` (light), checked by SHA-256. A weight file is a pickle
 inside a zip: it is read by an unpickler that accepts only tensors and ordered dictionaries, so no code from the file
 runs. The graph is built here from the weights; float32 only (float16 moved the result by up to 3/255).
@@ -11,9 +11,7 @@ import hashlib, io, pickle, zipfile
 from pathlib import Path
 from collections import OrderedDict
 import numpy as np
-
-WEIGHTS = {'large': ('RealESRGAN_x4plus.pth', '4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1'),
-           'light': ('realesr-general-x4v3.pth', '8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292')}
+from .provide import WEIGHTS
 PAD = 8   # original pixels of edge repeated around a picture, so that its border is not the network's border
 
 

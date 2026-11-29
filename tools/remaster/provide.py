@@ -1,0 +1,58 @@
+"""What the 8x fighter tool (sprites.py) needs on a machine, fetched with the user's consent.
+
+    python tools/setup/setup.py --fighters-8x
+
+None of it is in this repository or its releases. The command says what it will fetch and from where, and fetches only
+after the user types YES:
+  fighters_8x/python/   a virtual environment of this Python with PACKAGES, from PyPI; the launcher runs the tool with it
+  fighters_8x/<file>    the two Real-ESRGAN weight files, from their author's release pages (ORIGIN); a file is kept only
+                        when its SHA-256 is the one in WEIGHTS, and one already there with it is not fetched again
+The author's repository gives a licence for the code (BSD 3-Clause) and none for the weight files: THIRD_PARTY_NOTICES.md.
+Standard library only: this runs before the packages exist.
+"""
+import hashlib, subprocess, sys, urllib.request
+from pathlib import Path
+
+WEIGHTS = {'large': ('RealESRGAN_x4plus.pth', '4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1'),
+           'light': ('realesr-general-x4v3.pth', '8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292')}
+ORIGIN = 'https://github.com/xinntao/Real-ESRGAN/releases/download/'
+RELEASE = {'large': 'v0.1.0', 'light': 'v0.2.5.0'}
+# The versions the pictures were approved with (29/11/2026, Python 3.13); onnxruntime-directml runs the networks on the GPU.
+PACKAGES = ('numpy==2.2.3', 'scipy==1.18.1', 'pillow==11.1.0', 'onnx==1.23.2', 'onnxruntime-directml==1.24.4')
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as file:
+        for block in iter(lambda: file.read(1 << 20), b''): digest.update(block)
+    return digest.hexdigest()
+
+
+def provide(folder, accept=input, run=subprocess.run, fetch=urllib.request.urlopen):
+    """Make <folder>/python and fetch the weight files <folder> lacks, after `accept` (the prompt) answers YES.
+    Returns 0 when everything is there, 1 when the user did not accept; a failed step raises and keeps no partial file."""
+    folder = Path(folder); python = folder / 'python'
+    for path in (folder, python):
+        if path.is_symlink() or path.is_junction(): raise SystemExit(f'{path} is a link; the 8x fighter files are not written through one.')
+    missing = [(name, sha, ORIGIN + RELEASE[kind] + '/' + name) for kind, (name, sha) in WEIGHTS.items()
+               if not ((folder / name).is_file() and sha256(folder / name) == sha)]
+    print('The 8x fighters (Remastered) need files that are not part of TriUnit Recomp. This will fetch, into', folder, ':')
+    print('  from PyPI (pypi.org), into a Python environment of its own (about 400 MB on disk):', ', '.join(PACKAGES))
+    for name, _, url in missing: print('  from the Real-ESRGAN releases, a network weight file:', url)
+    if missing: print('  The weight files (72 MB) come from their author, who states no licence for them (the code is BSD 3-Clause).')
+    try: answer = accept('Type YES to fetch them: ')
+    except EOFError: answer = ''
+    if answer.strip() != 'YES': print('Nothing was fetched.'); return 1
+    folder.mkdir(parents=True, exist_ok=True)
+    run([sys.executable, '-m', 'venv', str(python)], check=True)
+    run([str(python / 'Scripts' / 'python.exe'), '-m', 'pip', 'install', '--disable-pip-version-check', *PACKAGES], check=True)
+    for name, sha, url in missing:
+        partial = folder / (name + '.tmp'); digest = hashlib.sha256()
+        try:
+            with fetch(url) as source, open(partial, 'wb') as out:
+                for block in iter(lambda: source.read(1 << 20), b''): digest.update(block); out.write(block)
+            if digest.hexdigest() != sha: raise SystemExit(f'{name}: the file fetched is not the expected one (SHA-256 differs); it was not kept.')
+            partial.replace(folder / name)
+        finally: partial.unlink(missing_ok=True)
+    print('Ready. In the app: SETTINGS > UTILITIES > 8X FIGHTERS, Remastered edition.')
+    return 0

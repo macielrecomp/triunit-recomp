@@ -12,6 +12,7 @@ layer it has no 8x version of in <folder>/pending and draws it from <folder>/<ke
 
 `strength` (0 to 1, default STRENGTH) mixes the networks' picture with the sprite enlarged by bicubic alone, the picture the
 game draws without a version, and brings the mix under the two rules again: 1 is the networks' picture.
+A folder holds LIMIT bytes of pictures at most: at it no more are drawn (the layers stay pending) and the command exits 2.
 """
 from pathlib import Path
 import numpy as np
@@ -23,6 +24,12 @@ MARGIN = 8   # original pixels of empty border kept around the sprite, in which 
 KEEP = 2     # of them, the ones the game reads (mk5presentation::fighter_margin): coverage is 0 beyond 2 pixels
 MAGIC = int.from_bytes(b'L8X1', 'little')
 STRENGTH = .55   # the command line's default: the mix the user chose by eye on 29/11/2026, over .75 and 1
+LIMIT = 2 << 30  # bytes of pictures a game's folder holds (the user's choice, 29/11/2026): nothing is deleted to make room,
+                 # because only the game knows which pictures it draws and the oldest are the commonest poses
+
+
+def used(folder):
+    return sum(p.stat().st_size for p in Path(folder).glob('*.png'))
 
 
 def plain(rgb, alpha):
@@ -63,27 +70,31 @@ def matte(rgb, alpha, large, light, strength=1.0):
     return part, cover[:, :, 0]
 
 
-def convert(folder, large, light, strength=1.0):
+def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT):
     """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
     <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
     PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw.
-    `strength`: see matte."""
+    `strength`: see matte. Without networks the picture is plain bicubic: the stand-in of tools/remaster/acceptance.py,
+    which needs no weight file. It stops, leaving the rest pending, once the folder's pictures reach `limit` bytes."""
     if not 0 <= strength <= 1: raise ValueError('strength must be from 0 to 1')
-    done = 0
+    done = 0; held = used(folder)
     for path in sorted((Path(folder) / 'pending').glob('*.layer')):
+        if held >= limit: break
         raw = path.read_bytes(); data = np.frombuffer(raw[:len(raw) & ~3], '<u4')
         if len(data) < 4 or data[0] != MAGIC or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): continue   # not a whole layer
         argb = data[3:].reshape(int(data[2]), int(data[1]))
         rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
-        part, cover = matte(rgb, argb >> 24 != 0, large, light, strength)
+        part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
         cut = (MARGIN - KEEP) * 8
         rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
         target = Path(folder) / (path.stem + '.png'); partial = target.with_suffix('.tmp')   # whole or absent for the game
-        Image.fromarray(rgba).save(partial, 'PNG'); partial.replace(target); path.unlink(); done += 1
+        Image.fromarray(rgba).save(partial, 'PNG'); partial.replace(target); path.unlink(); done += 1; held += target.stat().st_size
     return done
 
 
 if __name__ == '__main__':
     import sys
     from .networks import nets
-    print(convert(sys.argv[1], *nets(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH), 'layers')
+    if used(sys.argv[1]) < LIMIT:   # a full folder is told before the networks are loaded
+        print(convert(sys.argv[1], *nets(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH), 'layers')
+    sys.exit(2 if used(sys.argv[1]) >= LIMIT else 0)   # 2: the folder is full (the launcher's note says so)

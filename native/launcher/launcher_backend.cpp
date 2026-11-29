@@ -70,7 +70,7 @@ constexpr VideoNumber videoNumbers[]={
 constexpr VideoToggle videoToggles[]={
  {"scalefx",&VideoConfig::scalefx},{"bezel",&VideoConfig::bezel},{"highrefresh",&VideoConfig::highRefresh},
  {"smaa",&VideoConfig::smaa},{"fullscreen",&VideoConfig::fullscreen},{"widescreen",&VideoConfig::widescreen},
- {"fill",&VideoConfig::fill}
+ {"fill",&VideoConfig::fill},{"fighters8x",&VideoConfig::fighters8x}
 };
 constexpr VideoConfig videoDefaults;
 constexpr const wchar_t* filters[]={L"nearest",L"linear",L"sharp-bilinear",L"bicubic"};
@@ -100,7 +100,7 @@ void validate(mklauncher::Config& c,int game=0){
  if(c.gameVolume<0||c.gameVolume>100)c.gameVolume=100;
  if(!validFps(c.fps))c.fps=60;
  c.videos[0].hdrHighlights=0; // the Original edition keeps the SDR image at paper white
- c.videos[0].widescreen=c.videos[0].fill=false; // and the arcade's 4:3
+ c.videos[0].widescreen=c.videos[0].fill=c.videos[0].fighters8x=false; // and the arcade's 4:3 and fighters
  if(c.audioLatency<1||c.audioLatency>2)c.audioLatency=1;
  c.uiVolume=0; // Legacy key; coin feedback follows the Windows output volume.
  // MK2 v1 (authenticated core) has neither the remastered music nor the native presenter options; MK3 has the native
@@ -238,13 +238,25 @@ fs::path customBezel(const fs::path& root,size_t game){
  std::error_code error;const auto image=root/L"custom_bezel"/mklauncher::compatibleGames.at(game).setupId/L"bezel.png";
  return fs::is_regular_file(image,error)?image:fs::path{};
 }
+// 8x fighters: a folder beside custom_bezel/ (local, ignored by Git) with the two network files the user provides (the
+// names of tools/remaster/networks.py) and, in <game>/, the 8x pictures and the game's pending poses.
+fs::path fightersFolder(const fs::path& root){return root/L"fighters_8x";}
+constexpr const wchar_t* fighterNetworks[]={L"RealESRGAN_x4plus.pth",L"realesr-general-x4v3.pth"};
+constexpr const wchar_t* fighterGames[]={L"mk1",L"mk2",L"mk3"};   // by Backend's game index
+bool fighterNetworksPresent(const fs::path& root){
+ try{for(const auto* name:fighterNetworks)if(!ordinary(fightersFolder(root)/name))return false;return true;}catch(...){return false;}
+}
+size_t pendingPoses(const fs::path& folder){
+ size_t poses=0;std::error_code failed;
+ for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))++poses;
+ return poses;
+}
 std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoConfig& v,const fs::path& music,bool modernVideo,bool validateGraphics,
-                                      const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr){
+                                      const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr,const fs::path& fighters={}){
  std::map<std::wstring,std::wstring,EnvironmentLess> values;auto* original=GetEnvironmentStringsW();if(!original)throw std::runtime_error("native process environment");
  for(const auto* cursor=original;*cursor;cursor+=wcslen(cursor)+1){
   const std::wstring row=cursor;const auto eq=row.find(L'=',row[0]==L'='?1:0);
-  // MK1_FIGHTERS_8X alone is kept as inherited: no setting sets it yet, whoever starts the launcher with it tries the 8x fighters.
-  if(eq!=std::wstring::npos&&(_wcsnicmp(row.c_str(),L"MK1_",4)!=0||_wcsnicmp(row.c_str(),L"MK1_FIGHTERS_8X=",16)==0)&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
+  if(eq!=std::wstring::npos&&_wcsnicmp(row.c_str(),L"MK1_",4)!=0&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
  }FreeEnvironmentStringsW(original);
  const auto& preset=mk5video::presets[size_t(v.scanlines)];
  values[L"MK1_SCANLINES"]=preset.scanlines;values[L"MK1_CRT_PRESET"]=preset.crt;
@@ -266,6 +278,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  if(c.remastered)values[L"MK1_MUSIC_DIRECTORY"]=music.wstring();
  values[L"MK1_FILL"]=widescreen&&v.fill?L"1":L"0";
  if(widescreen)values[widescreen]=L"1";   // MK1_WIDESCREEN, MK2_WIDESCREEN or MK3_WIDESCREEN: the game's Remastered launch only
+ if(!fighters.empty())values[L"MK1_FIGHTERS_8X"]=fighters.wstring();
  std::vector<wchar_t> block;for(const auto& value:values){const auto row=value.first+L"="+value.second;block.insert(block.end(),row.begin(),row.end());block.push_back(0);}block.push_back(0);return block;
 }
 std::wstring nativeError(const char* error){
@@ -349,6 +362,13 @@ std::vector<std::wstring> interpreters(){
  }
  return out;
 }
+// The 8x fighter tool's Python: the one tools/setup/setup.py --fighters-8x made with the tool's packages, else the first on
+// PATH, which may lack them (the run then fails and the note says so).
+std::wstring fightersPython(const fs::path& root){
+ const auto own=fightersFolder(root)/L"python/Scripts/python.exe";
+ try{if(ordinary(own))return quote(own.wstring());}catch(...){}
+ const auto found=interpreters();return found.empty()?std::wstring():found.front();
+}
 // Progress and requirement files: shared for delete, so setup.py can replace them atomically while the launcher reads.
 bool readObject(const fs::path& path,tinyjson::Value& value){
  if(tinyjson::Linked(path))return false;
@@ -390,7 +410,38 @@ Backend::Backend(const fs::path& root):root_(fs::absolute(root).lexically_normal
  try{loadSetupFolders();}catch(...){/* unreadable setup.cfg: folders are chosen again */}
  for(int i=0;i<3;++i)refreshSetupEstimate(i);
 }
-Backend::~Backend(){if(process_)CloseHandle(process_);if(setupProcess_)CloseHandle(setupProcess_);if(setupJob_)CloseHandle(setupJob_);}
+Backend::~Backend(){if(process_)CloseHandle(process_);if(setupProcess_)CloseHandle(setupProcess_);if(setupJob_)CloseHandle(setupJob_);stopFighters();}
+// Closing the job ends a run still going (kill on close); the poses it did not reach stay pending.
+void Backend::stopFighters(){for(HANDLE* handle:{&fightersProcess_,&fightersJob_})if(*handle){CloseHandle(*handle);*handle=nullptr;}}
+std::wstring Backend::fightersNote()const{
+ if(!fighterNetworksPresent(root_))return L"Needs RealESRGAN_x4plus.pth and realesr-general-x4v3.pth in fighters_8x/.";
+ if(fightersPython(root_).empty())return L"Needs Python on PATH to draw new poses; until then they stay at 4x.";
+ if(fightersProcess_){
+  size_t left=0,here=0;
+  for(int game=0;game<3;++game)if(!fightersEnd_[size_t(game)]){const size_t poses=pendingPoses(fightersFolder(root_)/fighterGames[game]);left+=poses;if(game==fightersGame_)here=poses;}
+  // The time left, from this run's own pace; nothing is said before its first pose is done.
+  const size_t done=fightersPoses_>here?fightersPoses_-here:0;const ULONGLONG spent=GetTickCount64()-fightersStarted_;
+  return L"Drawing new poses at 8x: "+std::to_wstring(left)+L" left"+(done?L", about "+std::to_wstring(left*spent/done/60000+1)+L" min":L"")+L". A game or closing the launcher pauses it.";
+ }
+ if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (Python packages?).";
+ return fightersEnd_[size_t(gameIndex_)]==2?L"This game's 8x pictures reached 2 GB: new poses stay at 4x.":L"";
+}
+// The first game's folder with poses pending and no run ended since a game closed. A run that failed is tried again; without
+// the files or a Python none starts.
+// shortcut: a game whose option was turned off still has its leftover poses drawn, read each game's settings if that bothers.
+void Backend::drawFighters(){
+ try{
+  if(fightersProcess_||process_)return;
+  fightersFailed_=false;const auto python=fightersPython(root_);if(python.empty()||!fighterNetworksPresent(root_))return;
+  for(int game=0;game<3;++game){
+   const auto folder=fightersFolder(root_)/fighterGames[game];const size_t poses=fightersEnd_[size_t(game)]?0:pendingPoses(folder);
+   if(!poses)continue;
+   const auto log=root_/L"logs/fighters-8x.log";
+   fightersProcess_=spawnSetup(root_,python+L" -B -m tools.remaster.sprites "+quote(folder.wstring())+L" "+quote(fightersFolder(root_).wstring()),log,log,fightersJob_);
+   fightersGame_=game;fightersPoses_=poses;fightersStarted_=GetTickCount64();return;
+  }
+ }catch(const std::exception& error){std::clog<<"8x fighters not started: "<<error.what()<<'\n';fightersFailed_=true;}
+}
 bool Backend::setupFinished(int index)const{
  if(index<0||index>2)return false;
  try{return readSetup(root_,compatibleGames[size_t(index)].setupId).finished;}catch(...){return false;}
@@ -810,7 +861,8 @@ bool Backend::launchMk3(){
  try{
   const auto spec=mk3Spec(root_,true);const bool remastered=mk3Engine_==2;auto selected=config;validate(selected,2);
   // The edition's video profile (presentation only: the canonical state is the same in both), game volume and audio queue.
-  auto environment=nativeEnvironment(selected,selected.video(remastered),{},true,false,customBezel(root_,2),loadControls(),remastered&&selected.video(remastered).widescreen?L"MK3_WIDESCREEN":nullptr);auto expectedPath=spec.executable;expectedPath.make_preferred();
+  fighters_=remastered&&selected.video(remastered).fighters8x?fightersFolder(root_)/L"mk3":fs::path{};
+  auto environment=nativeEnvironment(selected,selected.video(remastered),{},true,false,customBezel(root_,2),loadControls(),remastered&&selected.video(remastered).widescreen?L"MK3_WIDESCREEN":nullptr,fighters_);auto expectedPath=spec.executable;expectedPath.make_preferred();
   fs::create_directories(spec.profile);unlinked(spec.profile);
   const auto log=root_/coreLogs(2)/L"launcher-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;
@@ -851,8 +903,9 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
   if(!spec.modernVideo&&needsModernVideo(selected.video()))throw std::runtime_error("Atualize o pacote nativo do MK2 para usar os novos filtros e modos de escala.");
   const auto music=customAudio(root_,L"mk2");
   if(selected.remastered&&!spec.playable)throw std::runtime_error("native experiment supports original audio only");
+  fighters_=selected.remastered&&selected.video().fighters8x?fightersFolder(root_)/L"mk2":fs::path{};
   auto environment=nativeEnvironment(selected,selected.video(),music,spec.modernVideo,diagnostics||!spec.liveWithoutPixelCheck,customBezel(root_,1),loadControls(),
-                                     selected.remastered&&selected.video().widescreen?L"MK2_WIDESCREEN":nullptr);auto expectedPath=spec.executable;expectedPath.make_preferred();
+                                     selected.remastered&&selected.video().widescreen?L"MK2_WIDESCREEN":nullptr,fighters_);auto expectedPath=spec.executable;expectedPath.make_preferred();
   std::wstring started=std::wstring(compatibleGames[1].name)+L" nativo iniciado.";
   mk2::PrepareCmosProfile(spec.profile,spec.seed);
   const auto log=spec.root/L"logs/native-experiment-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
@@ -877,7 +930,8 @@ bool Backend::launch(unsigned frames){
  poll();if(process_){status_=L"A game is still running.";return false;}
  if(setupRunning()){status_=L"Wait for the build to finish before playing.";return false;}
  if(gameIndex_==1&&publicNativePresent(root_)!=selectedNative_){status_=L"The installation changed. Reopen Settings before playing.";return false;}
- gameExecutable_.clear();nativeExperiment_=false;nativeLiveExperiment_=false;nativePlayable_=false;mk3Native_=false;
+ gameExecutable_.clear();nativeExperiment_=false;nativeLiveExperiment_=false;nativePlayable_=false;mk3Native_=false;fighters_.clear();
+ stopFighters();   // the game has the GPU to itself
  if(frames>500000){status_=L"Invalid diagnostic frame limit.";return false;}
  if(gameIndex_==2){
   if(frames){status_=L"Close MK3 from its own window.";return false;}
@@ -918,8 +972,10 @@ bool Backend::launch(unsigned frames){
   STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;si.wShowWindow=SW_HIDE;si.hStdInput=input.h;si.hStdOutput=output.h;si.hStdError=output.h;
   PROCESS_INFORMATION pi{};
   // MK1: session.ps1 sets the other MK1_* values itself; HDR and the custom frame reach the game only through this environment.
+  fighters_=gameIndex_==0&&config.remastered&&v.fighters8x?fightersFolder(root_)/L"mk1":fs::path{};
   auto environment=gameIndex_==0?nativeEnvironment(config,v,{},modernVideo,false,customBezel(root_,0),loadControls(),
-                                                   config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr):std::vector<wchar_t>{};
+                                                   config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr,
+                                                   fighters_):std::vector<wchar_t>{};
   if(!CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|(environment.empty()?0:CREATE_UNICODE_ENVIRONMENT),
                      environment.empty()?nullptr:environment.data(),root_.c_str(),&si,&pi))throw std::runtime_error("start session");
   CloseHandle(pi.hThread);process_=pi.hProcess;processId_=pi.dwProcessId;exitCode_=STILL_ACTIVE;stopping_=false;gameWindow_=nullptr;gamePid_=0;nextDiscovery_=0;
@@ -949,10 +1005,17 @@ void Backend::inspectGame(){
  }
 }
 void Backend::poll(){
+ if(fightersProcess_&&WaitForSingleObject(fightersProcess_,0)==WAIT_OBJECT_0){
+  DWORD code=1;GetExitCodeProcess(fightersProcess_,&code);stopFighters();
+  if(code==0||code==2){fightersEnd_[size_t(fightersGame_)]=code?2:1;drawFighters();}else fightersFailed_=true;   // then the next game's folder
+ }
  if(!process_)return;
  const DWORD wait=WaitForSingleObject(process_,0);
  if(wait==WAIT_OBJECT_0){DWORD code=ERROR_GEN_FAILURE;if(!GetExitCodeProcess(process_,&code))code=ERROR_GEN_FAILURE;CloseHandle(process_);process_=nullptr;processId_=0;gameWindow_=nullptr;gameExecutable_.clear();stopping_=false;exitCode_=code;
-  status_=mk3Native_?(code==0?L"MK3 closed.":L"MK3 closed with an error; the Logs button opens its log."):nativePlayable_?(code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log."):nativeExperiment_?(code==0?(nativeLiveExperiment_?L"Native live test closed.":L"Native test closed."):L"Native test closed with an error; see logs/native-experiment-latest.log."):code==0?L"Game closed.":gameIndex_?L"The game closed with an error; details in "+std::wstring(coreLogs(gameIndex_))+L"/launcher-latest.log.":std::wstring(L"The game closed with an error; the Logs button opens its log.");return;}
+  status_=mk3Native_?(code==0?L"MK3 closed.":L"MK3 closed with an error; the Logs button opens its log."):nativePlayable_?(code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log."):nativeExperiment_?(code==0?(nativeLiveExperiment_?L"Native live test closed.":L"Native test closed."):L"Native test closed with an error; see logs/native-experiment-latest.log."):code==0?L"Game closed.":gameIndex_?L"The game closed with an error; details in "+std::wstring(coreLogs(gameIndex_))+L"/launcher-latest.log.":std::wstring(L"The game closed with an error; the Logs button opens its log.");
+  fightersEnd_={};drawFighters();   // the session may have left new poses
+  if(fightersProcess_)status_+=L" Drawing "+std::to_wstring(fightersPoses_)+L" new fighter poses at 8x in the background.";
+  return;}
  inspectGame();if(stopping_)status_=L"Closing the game and saving its records and CMOS...";else if(gameWindow_)status_=mk3Native_?(mk3Engine_==2?L"MK3 (Remastered) running.":L"MK3 (Original) running."):nativePlayable_?std::wstring(compatibleGames[1].name)+L" running.":nativeExperiment_?(nativeLiveExperiment_?L"Native live test running.":L"Native test running."):std::wstring(compatibleGames[size_t(gameIndex_)].name)+L" running.";
 }
 bool Backend::running()const{return process_!=nullptr;}
