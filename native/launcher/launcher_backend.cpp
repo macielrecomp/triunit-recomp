@@ -243,7 +243,8 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  std::map<std::wstring,std::wstring,EnvironmentLess> values;auto* original=GetEnvironmentStringsW();if(!original)throw std::runtime_error("native process environment");
  for(const auto* cursor=original;*cursor;cursor+=wcslen(cursor)+1){
   const std::wstring row=cursor;const auto eq=row.find(L'=',row[0]==L'='?1:0);
-  if(eq!=std::wstring::npos&&_wcsnicmp(row.c_str(),L"MK1_",4)!=0&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
+  // MK1_FIGHTERS_8X alone is kept as inherited: no setting sets it yet, whoever starts the launcher with it tries the 8x fighters.
+  if(eq!=std::wstring::npos&&(_wcsnicmp(row.c_str(),L"MK1_",4)!=0||_wcsnicmp(row.c_str(),L"MK1_FIGHTERS_8X=",16)==0)&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
  }FreeEnvironmentStringsW(original);
  const auto& preset=mk5video::presets[size_t(v.scanlines)];
  values[L"MK1_SCANLINES"]=preset.scanlines;values[L"MK1_CRT_PRESET"]=preset.crt;
