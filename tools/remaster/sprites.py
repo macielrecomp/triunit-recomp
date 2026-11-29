@@ -8,52 +8,74 @@ against the sprite's own colours everywhere and the mean rule deeper than 2 pixe
 The game's side (native/include/mk5_fighter_8x.hpp): with MK1_FIGHTERS_8X=<folder> a Remastered game leaves each fighter
 layer it has no 8x version of in <folder>/pending and draws it from <folder>/<key>.png once that exists.
 
-    python -m tools.remaster.sprites <folder> <folder with the two weight files>     (also needs networks.py's packages)
+    python -m tools.remaster.sprites <folder> <folder with the two weight files> [strength]     (also needs networks.py's packages)
+
+`strength` (0 to 1, default STRENGTH) mixes the networks' picture with the sprite enlarged by bicubic alone, the picture the
+game draws without a version, and brings the mix under the two rules again: 1 is the networks' picture.
 """
 from pathlib import Path
 import numpy as np
+from PIL import Image
 from scipy import ndimage
 from .faithful import STEP, down, hold, near
 
 MARGIN = 8   # original pixels of empty border kept around the sprite, in which its outline may move
 KEEP = 2     # of them, the ones the game reads (mk5presentation::fighter_margin): coverage is 0 beyond 2 pixels
 MAGIC = int.from_bytes(b'L8X1', 'little')
+STRENGTH = .55   # the command line's default: the mix the user chose by eye on 29/11/2026, over .75 and 1
 
 
-def matte(rgb, alpha, large, light):
-    """rgb: h x w x 3 float32; alpha: h x w bool; large, light: 4x networks (networks.Net).
+def plain(rgb, alpha):
+    """The sprite at 8x by bicubic alone, in matte's form (colour times coverage, coverage; MARGIN pixels of border)."""
+    cover = np.pad(alpha, MARGIN).astype(np.float32)
+    small = np.dstack([np.pad(rgb, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0))) * cover[:, :, None], cover])
+    size = (cover.shape[1] * 8, cover.shape[0] * 8)
+    big = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(small[:, :, c])).resize(size, Image.BICUBIC)) for c in range(4)], 2)
+    cover = np.clip(big[:, :, 3], 0, 1)
+    return np.clip(big[:, :, :3], 0, cover[:, :, None]), cover
+
+
+def matte(rgb, alpha, large, light, strength=1.0):
+    """rgb: h x w x 3 float32; alpha: h x w bool; large, light: 4x networks (networks.Net); strength: 1 for the networks'
+    picture, less to mix it with the bicubic one (plain) before the rules are applied a last time.
     Returns (colour times coverage, coverage) at 8x, of a picture MARGIN pixels larger on every side."""
+    flat = plain(rgb, alpha) if strength < 1 else None
     rgb = np.pad(rgb, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0))); alpha = np.pad(alpha, MARGIN)
     index = ndimage.distance_transform_edt(~alpha, return_indices=True)[1]
     body = rgb[index[0], index[1]]   # the sprite's colours carried outward: nothing but the sprite is in its picture
     deep, far = ndimage.binary_erosion(alpha, iterations=2), ~ndimage.binary_dilation(alpha, iterations=2)
     tolerance = np.where(deep, STEP, 1.0)[:, :, None].astype(np.float32)
 
-    def stage(s, part, cover, run):
-        black, white = run(part), run(part + 1 - cover)
-        a = np.clip(1 - (white - black).mean(2), 0, 1)
+    def settle(s, black, a):
+        """A picture over black and its coverage, with the coverage kept to the cut-out and the two rules applied."""
         a = np.where(near(deep[:, :, None], s)[:, :, 0], 1, np.where(near(far[:, :, None], s)[:, :, 0], 0, a))[:, :, None].astype(np.float32)
         carried = near(body, s)   # laid under the sprite so the rules apply to a whole picture, then taken back out
         whole = hold(np.clip(black, 0, a) + (1 - a) * carried, body, s, tolerance)
         return np.clip(whole - (1 - a) * carried, 0, a), a
 
+    def stage(s, part, cover, run):
+        black, white = run(part), run(part + 1 - cover)
+        return settle(s, black, np.clip(1 - (white - black).mean(2), 0, 1))
+
     part, cover = stage(4, body * alpha[:, :, None], alpha[:, :, None].astype(np.float32), large)
     part, cover = stage(8, part, cover, lambda x: down(light(x), 2))
+    if flat: part, cover = settle(8, strength * part + (1 - strength) * flat[0], strength * cover[:, :, 0] + (1 - strength) * flat[1])
     return part, cover[:, :, 0]
 
 
-def convert(folder, large, light):
+def convert(folder, large, light, strength=1.0):
     """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
     <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
-    PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw."""
-    from PIL import Image
+    PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw.
+    `strength`: see matte."""
+    if not 0 <= strength <= 1: raise ValueError('strength must be from 0 to 1')
     done = 0
     for path in sorted((Path(folder) / 'pending').glob('*.layer')):
         raw = path.read_bytes(); data = np.frombuffer(raw[:len(raw) & ~3], '<u4')
         if len(data) < 4 or data[0] != MAGIC or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): continue   # not a whole layer
         argb = data[3:].reshape(int(data[2]), int(data[1]))
         rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
-        part, cover = matte(rgb, argb >> 24 != 0, large, light)
+        part, cover = matte(rgb, argb >> 24 != 0, large, light, strength)
         cut = (MARGIN - KEEP) * 8
         rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
         target = Path(folder) / (path.stem + '.png'); partial = target.with_suffix('.tmp')   # whole or absent for the game
@@ -64,4 +86,4 @@ def convert(folder, large, light):
 if __name__ == '__main__':
     import sys
     from .networks import nets
-    print(convert(sys.argv[1], *nets(sys.argv[2])), 'layers')
+    print(convert(sys.argv[1], *nets(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH), 'layers')

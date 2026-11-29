@@ -6,6 +6,7 @@ import tempfile, unittest
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from scipy import ndimage
 from tools.remaster import faithful, sprites
 
 
@@ -29,6 +30,25 @@ class Exchange(unittest.TestCase):
         self.assertTrue((cover[inside] == 255).all() and (cover[~inside] == 0).all())   # the stand-in keeps the cut-out
         deep = rgba[(4 + k) * 8:(5 + k) * 8, (6 + k) * 8:(7 + k) * 8, :3].reshape(-1, 3).mean(0)
         self.assertTrue(np.abs(deep - (0xe0, 0xa0, 0x10)).max() <= 8, deep)          # red first: the game's ARGB word order
+
+    def test_strength_mixes_in_the_bicubic_picture_and_keeps_the_rules(self):
+        rng = np.random.default_rng(3); w, h = 20, 16
+        alpha = np.zeros((h, w), bool); alpha[2:14, 3:17] = True; alpha[2:5, 3:8] = False
+        rgb = (np.round(rng.uniform(.2, .9, (h, w, 3)) * 31) / 31).astype(np.float32) * alpha[:, :, None]
+        enlarge = lambda picture: np.clip(faithful.near(picture, 4) + rng.normal(0, .05, (picture.shape[0] * 4, picture.shape[1] * 4, 3)), 0, 1).astype(np.float32)
+        pad = lambda v: np.pad(v, ((sprites.MARGIN,) * 2,) * 2 + ((0, 0),) * (v.ndim - 2))
+        index = ndimage.distance_transform_edt(~pad(alpha), return_indices=True)[1]; body = pad(rgb)[index[0], index[1]]
+        loose = np.where(ndimage.binary_erosion(pad(alpha), iterations=2), faithful.STEP, 1.0)[:, :, None].astype(np.float32)
+        flat, edge = sprites.plain(rgb, alpha)
+        self.assertGreater(faithful.measure(flat + (1 - edge[:, :, None]) * faithful.near(body, 8), body, 8, loose)['blocks_off'], 0)   # bicubic alone breaks them
+        full, _ = sprites.matte(rgb, alpha, enlarge, enlarge)
+        for strength in (.75, 0.0):
+            part, cover = sprites.matte(rgb, alpha, enlarge, enlarge, strength)
+            after = faithful.measure(part + (1 - cover[:, :, None]) * faithful.near(body, 8), body, 8, loose)
+            self.assertEqual((after['blocks_off'], after['outside_pct']), (0, 0), after)
+            self.assertTrue((part <= cover[:, :, None] + 1e-6).all())
+            self.assertGreater(np.abs(part - full).mean(), 1e-4)                                              # and it is another picture
+        with self.assertRaises(ValueError): sprites.convert('.', enlarge, enlarge, 1.5)
 
 
 if __name__ == '__main__':
