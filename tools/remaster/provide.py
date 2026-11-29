@@ -19,6 +19,7 @@ ORIGIN = 'https://github.com/xinntao/Real-ESRGAN/releases/download/'
 RELEASE = {'large': 'v0.1.0', 'light': 'v0.2.5.0'}
 # The versions the pictures were approved with (29/11/2026, Python 3.13); onnxruntime-directml runs the networks on the GPU.
 PACKAGES = ('numpy==2.2.3', 'scipy==1.18.1', 'pillow==11.1.0', 'onnx==1.23.2', 'onnxruntime-directml==1.24.4')
+PYTHONS = ((3, 12), (3, 13))   # the Pythons PyPI has every one of those versions for (3.14 has no numpy 2.2.3)
 
 
 def sha256(path):
@@ -32,6 +33,9 @@ def provide(folder, accept=input, run=subprocess.run, fetch=urllib.request.urlop
     """Make <folder>/python and fetch the weight files <folder> lacks, after `accept` (the prompt) answers YES.
     Returns 0 when everything is there, 1 when the user did not accept; a failed step raises and keeps no partial file."""
     folder = Path(folder); python = folder / 'python'
+    if sys.version_info[:2] not in PYTHONS:
+        raise SystemExit('The 8x fighter packages are fixed versions published for Python ' + ' and '.join('%d.%d' % v for v in PYTHONS)
+                         + f'; this is Python {sys.version_info[0]}.{sys.version_info[1]}. Run this command with one of those, for example: py -3.13 tools/setup/setup.py --fighters-8x')
     for path in (folder, python):
         if path.is_symlink() or path.is_junction(): raise SystemExit(f'{path} is a link; the 8x fighter files are not written through one.')
     missing = [(name, sha, ORIGIN + RELEASE[kind] + '/' + name) for kind, (name, sha) in WEIGHTS.items()

@@ -250,6 +250,7 @@ class FightersTests(unittest.TestCase):
         weights={'large':('large.pth',hashlib.sha256(good).hexdigest()),'light':('light.pth',hashlib.sha256(good).hexdigest())}
         with tempfile.TemporaryDirectory() as d,mock.patch.object(provide,'WEIGHTS',weights),contextlib.redirect_stdout(io.StringIO()) as said:
             folder=Path(d)/'fighters_8x'
+            with mock.patch.object(provide,'PYTHONS',()),self.assertRaises(SystemExit):provide.provide(folder,lambda _:'YES',ran.append,fetch)   # a Python the fixed versions do not exist for
             self.assertEqual(provide.provide(folder,lambda _:'yes',ran.append,fetch),1)          # only YES is a yes
             self.assertEqual((ran,asked,folder.exists()),([],[],False))
             self.assertIn(provide.ORIGIN+'v0.1.0/large.pth',said.getvalue());self.assertIn('onnxruntime-directml',said.getvalue())

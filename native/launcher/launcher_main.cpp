@@ -513,7 +513,7 @@ struct App {
             if(menuMusic)menuMusic->pause();
             PlaySoundW(nullptr,nullptr,0);
             if(backend.launch()){notice=backend.status();eventLog(backend.root(),"game-start "+std::to_string(selected));}
-            else{notice=backend.status();if(selected==2)mk3Available=false;eventLog(backend.root(),"game-start-error");}
+            else{notice=backend.status();if(selected==2)mk3Available=false;eventLog(backend.root(),"game-start-error");backend.drawFighters();}   // the start ended the 8x run
         }
         if(id==21||id==230){auto logs=backend.root()/(id==230?L"logs":selected==2?L"logs/mk3-native":selected==1?L"logs/mk2-v1":L"logs/temporaria-8");rejectLinks(logs);fs::create_directories(logs);auto result=ShellExecuteW(window,L"open",logs.c_str(),nullptr,nullptr,SW_SHOWNORMAL);if(INT_PTR(result)<=32)notice=L"Could not open the logs folder.";}
         if(id==103){details=false;notice.clear();}

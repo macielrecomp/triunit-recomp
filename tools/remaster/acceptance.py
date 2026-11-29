@@ -69,18 +69,18 @@ def mk1(scratch):
 
 
 def mk2(scratch):
-    """A finishing-move replay through the widescreen acceptance's replay harness, Remastered, showing each 4:3 frame."""
+    """A finishing-move replay through the widescreen acceptance's replay harness, Remastered, showing each wide frame."""
     from tools.mk2 import package_native as package
     from tools.setup import mk2
     from tools.widescreen import mk2_acceptance
     mk2.inc_dir()
     source=SHOWN+mk2_acceptance.source()
-    source=sub(source,'mk2::Scanout scanout;if(accept_wide)','mk2::Scanout scanout(true);if(accept_wide)')
+    source=sub(source,'mk2::Scanout scanout;if(accept_wide)','mk2::Scanout scanout(true);scanout.EnableWidePresentation();if(accept_wide)')
     source=sub(source,'if(accept_wide)generated.OnVideoReady([](mk2::BootVideo& v){v.EnableWide();});',
-               'generated.OnVideoReady([&](mk2::BootVideo& v){v.EnableBlood(program);v.EnableBackdrop();v.EnableFighters();});')
+               'generated.OnVideoReady([&](mk2::BootVideo& v){v.EnableWide();v.EnableBlood(program);v.EnableBackdrop();v.EnableFighters();});')
     source=sub(source,'const auto before=scanout.frames();scanout.Line(edge,video);','const auto before=scanout.frames();scanout.Line(edge,video);'
-               'if(scanout.frames()!=before){static Accept8x shown(4,3);shown.window->Pump();'
-               'shown.window->Present(scanout.presentation(),scanout.width(),scanout.height(),scanout.backdrop_pixels(),scanout.fighter_frame());}')
+               'if(scanout.frames()!=before){static Accept8x shown(mk5wide::kAcross,mk5wide::kDown);shown.window->Pump();'
+               'shown.window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame());}')
     (scratch/'accept8x.cpp').write_text(source);exe=scratch/'accept8x.exe'
     b=q.command([q.DEFAULT_CC,*package.FLAGS,scratch/'accept8x.cpp',*[ROOT/p for p in package.SOURCES if p!='native/mk2/mk2_native_check.cpp'],
                  *package.LIBRARIES,'-o',exe],scratch,cwd=ROOT,env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']},timeout=3600)

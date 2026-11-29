@@ -263,7 +263,9 @@ not change.
   (about 200 KB a pose); at that limit no more are drawn and nothing is
   deleted. A game keeps at most 512 MB of pictures in memory.
 - **It needs files that are not part of this project.** Run
-  `python tools/setup/setup.py --fighters-8x`: it lists what it will fetch
+  `python tools/setup/setup.py --fighters-8x` with Python 3.12 or 3.13 (the
+  tool's packages are fixed versions; with a newer Python installed, use
+  `py -3.13`): it lists what it will fetch
   and, only after you type `YES`, puts the Python packages of the tool (from
   PyPI) in an environment of its own, `fighters_8x/python`, and fetches the
   two Real-ESRGAN weight files from their author's release pages, kept only if
