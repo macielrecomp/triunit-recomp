@@ -330,7 +330,12 @@ void Mk5LiveVideo::WideRing(const WideEntry& e,std::vector<WideEntry>& to){
 }
 void Mk5LiveVideo::WideStage(const WideEntry& e){wide_staged.push_back(e);}
 void Mk5LiveVideo::WidePalettes(std::array<uint32_t,64>& to)const{
-    for(unsigned slot=0;slot<mk5widescreen::kPaletteSlots;++slot)to[slot]=ram_pointer(m,mk5widescreen::kPaletteTable+slot*mk5widescreen::kPaletteEntry);
+    // A slot nobody uses (use count 0) keeps the pointer and the colours of its last palette, and the game's fades pass
+    // it by: it counts as holding none, so a shadow draw that takes it again is booked and takes the game's fade.
+    for(unsigned slot=0;slot<mk5widescreen::kPaletteSlots;++slot){
+        const uint32_t entry=mk5widescreen::kPaletteTable+slot*mk5widescreen::kPaletteEntry;
+        to[slot]=mk5widescreen::PaletteUsed(m.ram,entry)?ram_pointer(m,entry):0;
+    }
 }
 // The game's fade right now, of 256: per palette slot, its colours' light in the palette RAM against the ROM palette the
 // slot holds; the median slot (the HUD's palettes do not fade with the scene). 256 when nothing fades.
@@ -342,6 +347,7 @@ unsigned Mk5LiveVideo::WideDim()const{
     for(unsigned slot=0;slot<mk5widescreen::kPaletteSlots;++slot){
         const uint32_t pointer=ram_pointer(m,mk5widescreen::kPaletteTable+slot*mk5widescreen::kPaletteEntry);
         if(pointer<0xff800000u || size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())continue;
+        if(!mk5widescreen::PaletteUsed(m.ram,mk5widescreen::kPaletteTable+slot*mk5widescreen::kPaletteEntry))continue;   // the fades pass a free slot by
         unsigned was=0,now=0;
         for(unsigned k=0,count=std::min(rom(pointer),256u);k<count;++k){was+=light(rom(pointer+16+16*k));now+=light(m.palette[slot*256+k]);}
         if(was)slots.push_back(std::min(256u,now*256/was));
