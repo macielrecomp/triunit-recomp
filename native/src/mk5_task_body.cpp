@@ -285,7 +285,7 @@ uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign
         if(dsw_override)v=*dsw_override;else{if(!inputs.main_dsw)throw TaskBodyStop::DswInput;v=*inputs.main_dsw;}
         result.dsw_read={pc,a,uint16_t(v),(v&0x8000)?0xffff0000u|v:v};
     }
-    else if(main_mode && a>=0x01b00000 && uint64_t(a)+width<=0x01b70000 && !(a&15) && width==16){v=protection.Read();}
+    else if(main_mode && a>=0x01b00000 && uint64_t(a)+width<=0x01b70000){v=protection.Read(a,width);}
     else if(a==0x01d00000 && width==8){
         if(boot_mode){mk5audio::GameAudioSync(s.reference_cycles);v=boot_inputs.sound_status;}
         else{if(!inputs.sound_status)throw TaskBodyStop::SoundInput;mk5audio::GameAudioSync(s.reference_cycles);v=main_mode?sound_status.Read():*inputs.sound_status;}
