@@ -106,8 +106,15 @@ int wmain(int argc,wchar_t** argv){
    const auto saved=text(ini);
    need(has(saved,"GameVolume=90\r\n")&&has(saved,"AudioLatency=2\r\n")&&has(saved,"[Video.Original]\r\nscanlines=9\r\nfilter=3\r\nsync=0\r\ncolor=2\r\nbrightness=110\r\n")&&
         has(saved,"[Video.Remastered]\r\nscanlines=4\r\n")&&!has(saved,"Video.Preview"),"MK3 Settings saved per edition");
-   s.app.selectTab(0);s.app.act(videoProfile);need(s.app.videoRemastered,"profile toggle to the Remastered");
+   s.app.selectTab(0);s.app.act(videoProfile);need(s.app.videoRemastered&&s.app.draft.mk3Engine==2&&s.engine()==1,"profile toggle to the Remastered: the edition changes with SAVE");
    s.app.video().scanlines=2;s.app.video().scalefx=false;s.app.act(211);need(s.app.video().scanlines==4&&s.app.video().scalefx&&s.app.video().scalefxAmount==100,"Remastered profile reset to its own defaults");
+   // Issue #8: the profile edited is the edition saved, shown on the card and opened again by Settings.
+   s.app.act(210);need(s.engine()==2&&has(text(ini),"Engine=2\r\n")&&s.app.mk3Edition()==std::wstring(label(2)),"SAVE on the Remastered profile makes it the game's edition");
+   s.app.act(212);s.app.openSettings();need(s.app.videoRemastered,"Settings reopen on the saved edition's profile");
+   s.app.selectTab(1);s.app.hitTargets();
+   need(std::any_of(s.app.controls.begin(),s.app.controls.end(),[](const Control& v){return v.id==245&&v.enabled;}),"MK3 DEFAULT GAME VERSION enabled");
+   s.app.act(245);need(!s.app.videoRemastered&&s.app.draft.mk3Engine==1,"DEFAULT GAME VERSION switches the profile too");
+   s.app.act(210);need(s.engine()==1&&has(text(ini),"Engine=1\r\n"),"Original saved from the Audio tab");
    s.app.act(212);
    const auto original=s.launch(root);
    need(environment(original,{{"edition","original"},{"MK1_CRT_PRESET","phosphor"},{"MK1_FILTER","bicubic"},{"MK1_SCALEFX","100"},{"MK1_SCALE_MODE","2"},
@@ -128,6 +135,7 @@ int wmain(int argc,wchar_t** argv){
    s.app.act(209);need(!s.app.video().bezel&&!s.app.video().widescreen,"SCREEN: 4:3");
    s.app.act(209);need(s.app.video().widescreen&&!s.app.video().bezel,"SCREEN: widescreen");
    s.app.selectTab(0);s.app.act(videoProfile);need(!s.app.videoRemastered&&!s.app.widescreenAvailable(),"the Original profile has no widescreen");
+   s.app.act(videoProfile);need(s.app.videoRemastered&&s.app.video().widescreen,"back on the Remastered profile, widescreen kept");
    s.app.act(210);need(has(text(ini),"widescreen=1\r\n")&&s.video(true).widescreen&&!s.video(false).widescreen,"widescreen saved in [Video.Remastered] only");
    s.app.act(212);
    need(environment(s.launch(root),{{"edition","remastered"},{"MK3_WIDESCREEN","1"},{"MK1_BEZEL","0"}}),"the MK3 Remastered launch gets the widescreen");

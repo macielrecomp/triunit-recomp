@@ -24,7 +24,7 @@ pause
 exit /b 1
 
 :no_build
-echo The launcher could not be built. It needs MSYS2 MinGW-w64 g++ 16.1.0 at C:\msys64\mingw64\bin\g++.exe.
+echo The launcher could not be built. It needs a MinGW-w64 g++: install MSYS2 and, in its terminal, run pacman -S mingw-w64-x86_64-gcc.
 echo See README.md, section Requirements.
 pause
 exit /b 1

@@ -7,7 +7,8 @@
     --progress <file>   keeps <file> (JSON, replaced atomically) at the current step; the launcher reads it
 
 Steps (plan 2026-11-15-conformidade-legal.md, Fase 2):
-  1. verify    every file of the supported revision by name, size, CRC32, SHA-1 and SHA-256; then the program image
+  1. verify    every file of the supported revision by size, CRC32, SHA-1 and SHA-256; then the program image. A file
+               is looked for under its manifest name, then by content under any name and inside <set>.zip (sources)
   2. stage     link (or copy, across volumes) the verified files into roms/<game>/ (ignored by Git)
   3. decoder   compile the TMS34010 decoder from the pinned MAME sources (tools/setup/decoder.py)
   4. generate  translate the program image into C++ in generated/<game>/<program_sha256>/ (ignored by Git);
@@ -19,7 +20,7 @@ Steps (plan 2026-11-15-conformidade-legal.md, Fase 2):
 The receipt (setup.json in the output folder) keeps only identities, digests, counts and timings.
 """
 from pathlib import Path
-import argparse,hashlib,json,os,shutil,sys,threading,time,traceback
+import argparse,hashlib,json,os,shutil,sys,tempfile,threading,time,traceback,zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.setup import paths
@@ -106,26 +107,81 @@ def compiler_version():
 
 
 def requirements():
-    """What the setup needs on this machine: 64-bit Windows, this Python and the validated g++."""
+    """What the setup needs on this machine: 64-bit Windows, this Python and a MinGW-w64 g++ (the validated one, or the
+    one found: q.find_compiler)."""
     import platform
     from tools.quality import run as q
     version=compiler_version()
     found=dict(windows_64bit=sys.platform=='win32' and platform.machine().endswith('64'),python=platform.python_version(),
-               compiler=dict(path=q.DEFAULT_CC.as_posix(),version=version,validated=VALIDATED_CC))
+               python_path=Path(sys.executable).as_posix(),
+               compiler=dict(path=q.DEFAULT_CC.as_posix(),version=version,validated=VALIDATED_CC,
+                             validated_path=q.VALIDATED_CC_PATH.as_posix()))
     found['python_supported']=sys.version_info>=MIN_PYTHON
     found['ok']=found['windows_64bit'] and found['python_supported'] and version==VALIDATED_CC
     return found
 
 
+SUBFOLDERS={'mk1':('mk1','mk'),'mk2':('mk2',),'mk3':('mk3',)}   # roms/<game>/ (the staging layout), then the MAME set name
+
+
+def sources(game,folder):
+    """Where each file of the manifest is in `folder`: {manifest name: Path, or (zip Path, member name)}. A file under
+    its manifest name is taken as it is (the checks judge it). The others are looked for by content, size then SHA-256,
+    among the folder's files and the members of <set>.zip there: a current MAME set names the same chips differently
+    and comes zipped (issue #7). The content decides, never the name."""
+    folder=Path(folder);found={};wanted={}
+    for rom in json.loads(paths.manifest(game).read_text('utf-8'))['roms']:
+        path=folder/rom['path']
+        if path.is_symlink() or path.is_file():found[rom['path']]=path
+        else:wanted.setdefault(rom['size'],{})[rom['sha256']]=rom['path']
+    if not wanted or not folder.is_dir():return found
+    def take(size,read,where):
+        rows=wanted.get(size)
+        try:name=rows.get(hashlib.sha256(read()).hexdigest()) if rows else None
+        except OSError:return   # a file that cannot be read is not this game's
+        if name:found.setdefault(name,where)
+    named=set(found.values())   # a file under its own manifest name stands for that entry only
+    with os.scandir(folder) as entries:
+        for entry in sorted(entries,key=lambda e:e.name):
+            if entry.is_file(follow_symlinks=False) and Path(entry.path) not in named:take(entry.stat(follow_symlinks=False).st_size,Path(entry.path).read_bytes,Path(entry.path))
+    for stem in SUBFOLDERS[game]:
+        archive=folder/(stem+'.zip')
+        if archive.is_symlink() or not archive.is_file():continue
+        try:
+            with zipfile.ZipFile(archive) as z:
+                for info in z.infolist():   # the size is checked before a member is read, and no more than it is read
+                    if not info.is_dir():take(info.file_size,lambda:z.open(info).read(info.file_size+1),(archive,info.filename))
+        except (zipfile.BadZipFile,OSError,RuntimeError,NotImplementedError):continue
+    return found
+
+
+def place(source,target):
+    """One source of sources() under the name `target`: a hard link, a copy across volumes, or the zip member's bytes."""
+    if isinstance(source,tuple):
+        with zipfile.ZipFile(source[0]) as z:target.write_bytes(z.read(source[1]))
+        return
+    try:os.link(source,target)
+    except OSError:shutil.copy2(source,target)
+
+
+def program_check(game,folder):
+    """The game's own verify: every file by its manifest name in `folder`, then the program image."""
+    if game=='mk1':from tools.mk1.roms import verify;verify(folder)
+    elif game=='mk2':from tools.mk2.run import verify_roms;verify_roms(folder)
+    else:from tools.mk3.roms import verify;verify(folder)
+
+
 def report(game,folder):
     """Every file of the manifest checked on its own (no stop at the first error), then the program image by the game's
-    own verify. Reads only; status per file: ok, missing, link, or the first check that differs."""
+    own verify. Status per file: ok, missing, link, or the first check that differs; a file found by content under
+    another name or in a zip (sources) is ok. Nothing stays written: files found that way reach the program check
+    through a temporary folder, removed before returning."""
     from tools.mk3.roms import digests
-    manifest=json.loads(paths.manifest(game).read_text('utf-8'));folder=Path(folder);files=[]
+    manifest=json.loads(paths.manifest(game).read_text('utf-8'));folder=Path(folder);files=[];found=sources(game,folder)
     for rom in manifest['roms']:
         path=folder/rom['path'];status='ok'
         if path.is_symlink():status='link'
-        elif not path.is_file():status='missing'
+        elif not path.is_file():status='ok' if rom['path'] in found else 'missing'
         elif path.stat().st_size!=rom['size']:status='size'
         else:
             seen=digests(path.read_bytes())
@@ -135,28 +191,40 @@ def report(game,folder):
              if all(k in r for r in manifest['roms'])],files=files,program='not checked')
     if all(f['status']=='ok' for f in files):
         try:
-            if game=='mk1':from tools.mk1.roms import verify;verify(folder)
-            elif game=='mk2':from tools.mk2.run import verify_roms;verify_roms(folder)
-            else:from tools.mk3.roms import verify;verify(folder)
+            if all(source==folder/name for name,source in found.items()):program_check(game,folder)
+            else:
+                with tempfile.TemporaryDirectory(prefix='triunit-verify-') as view:
+                    for name,source in found.items():place(source,Path(view)/name)
+                    program_check(game,Path(view))
             out['program']='ok'
         except (ValueError,SystemExit,OSError) as error:out['program']=str(error)
     out['ok']=out['program']=='ok'
     return out
 
 
-SUBFOLDERS={'mk1':('mk1','mk'),'mk2':('mk2',),'mk3':('mk3',)}   # roms/<game>/ (the staging layout), then the MAME set name
-
-
 def locate(game,folder):
     """The folder that holds the game's files: `folder` itself or its subfolder named after the game, so one folder with
-    a subfolder per game serves every game. The candidate with the most manifest files wins; ties keep `folder`."""
-    folder=Path(folder);names=[r['path'] for r in json.loads(paths.manifest(game).read_text('utf-8'))['roms']]
-    best,most=folder,-1
+    a subfolder per game serves every game. The candidate with the most manifest files (sources) wins; ties keep `folder`."""
+    folder=Path(folder);best,most=folder,-1
     for candidate in (folder,*(folder/s for s in SUBFOLDERS[game])):
         if candidate.is_symlink() or getattr(candidate,'is_junction',lambda:False)() or not candidate.is_dir():continue
-        found=sum((candidate/n).is_file() for n in names)
+        found=len(sources(game,candidate))
         if found>most:best,most=candidate,found
     return best
+
+
+def stage_found(game,found):
+    """roms/<game>/ with the files sources() found by content, under their manifest names. Never overwrites a different
+    file. Returns that folder: the game's own verify and the rest of the setup read it."""
+    target=ROOT/'roms'/game;target.mkdir(parents=True,exist_ok=True)
+    for rom in json.loads(paths.manifest(game).read_text('utf-8'))['roms']:
+        dst=target/rom['path']
+        if dst.is_symlink() or dst.exists():
+            if not dst.is_symlink() and dst.stat().st_size==rom['size'] and _sha(dst)==rom['sha256']:continue
+            raise SetupError('rom_conflict',f'roms/{game}/{rom["path"]} already exists with other contents.',
+                             'Move that file out of the roms folder and build again.')
+        place(found[rom['path']],dst)
+    return target
 
 
 def units_digest(texts):
@@ -209,7 +277,8 @@ def toolchain():
     cc=q.DEFAULT_CC
     if not cc.is_file():
         raise SetupError('compiler_missing','The C++ compiler (g++) was not found.',
-                         f'Install MSYS2 and its MinGW-w64 g++ (tested: {VALIDATED_CC}); the README has the steps.',str(cc))
+                         f'Install MSYS2 and, in its terminal, run pacman -S mingw-w64-x86_64-gcc (tested: {VALIDATED_CC}); the README has the steps.',
+                         f'looked in {q.VALIDATED_CC_PATH.parent.as_posix()}, {q.VALIDATED_CC_PATH.parents[2].as_posix()}/ucrt64/bin and on PATH')
     version=subprocess.run([str(cc),'--version'],capture_output=True,text=True).stdout.splitlines()[0]
     return dict(compiler=cc.name,version=version,sha256=_sha(cc))
 
@@ -403,6 +472,10 @@ def main(argv=None):
                      hint='The list on the ROM Setup page shows each file and its result.');return 1
         from tools.quality import cpp_build,run as q
         cpp_build.on_unit=units
+        # A complete set found by content (other file names, or inside a zip) is staged under the manifest names first.
+        found=sources(a.game,a.roms)
+        if len(found)==len(json.loads(paths.manifest(a.game).read_text('utf-8'))['roms']) and any(s!=a.roms/n for n,s in found.items()):
+            a.roms=stage_found(a.game,found)
         q.WARNINGS_AS_ERRORS=False   # a newer g++ adds warnings; the code it generates is the same (CI keeps -Werror)
         receipt=SETUP[a.game](a.roms,not a.no_compile)
         receipt['setup_version']=SETUP_VERSION

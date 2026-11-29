@@ -64,6 +64,7 @@ bool Backend::saveAll(const Config& requested,const GameAdjustments& wanted){
    config=requested;
    if(repricing||wanted.freePlay!=adjustments.freePlay)config.cmosCoinage=true;
    if(!save())throw std::runtime_error("preferences atomic save failed");
+   if(gameIndex_==2)mk3Engine_=config.mk3Engine;   // the edition saved in Settings is the one the card shows and PLAY starts
   };
   if(adjustmentsAvailable_){
    const auto sha=mk2::CompareAndSwapCmosFile(adjustmentsPath_,image,adjustmentsSha_,gameIndex_==0?mk2::CmosLock::Mk1Session:mk2::CmosLock::Mk2Profile,commit);

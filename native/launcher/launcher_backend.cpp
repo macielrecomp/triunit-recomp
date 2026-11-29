@@ -313,6 +313,29 @@ namespace {
 const fs::path setupFoldersFile=L"build/native/launcher-profile/setup.cfg";
 std::string setupId(size_t game){const std::wstring id=mklauncher::compatibleGames.at(game).setupId;return {id.begin(),id.end()};}
 fs::path setupProgress(const fs::path& root,size_t game){return root/L"logs"/(L"setup-"+std::wstring(mklauncher::compatibleGames.at(game).setupId)+L".progress.json");}
+// PATH as Windows has it saved (system, then user): folders added after this process or the launcher that started it
+// began (Python or MSYS2 just installed) are appended to this process's PATH, so the lookups below and the setup see them.
+void refreshPath(){
+ const DWORD need=GetEnvironmentVariableW(L"PATH",nullptr,0);std::wstring path(need,L'\0');
+ path.resize(need?GetEnvironmentVariableW(L"PATH",path.data(),need):0);
+ const auto lower=[](std::wstring s){for(auto& c:s)c=wchar_t(towlower(c));while(!s.empty()&&(s.back()==L'\\'||s.back()==L'/'))s.pop_back();return s;};
+ std::set<std::wstring> present;
+ const auto each=[&](const std::wstring& list,const auto& visit){
+  for(size_t at=0;at<=list.size();){const auto end=std::min<size_t>(list.find(L';',at),list.size());if(end>at)visit(list.substr(at,end-at));at=end+1;}};
+ each(path,[&](const std::wstring& folder){present.insert(lower(folder));});
+ bool added=false;
+ for(const auto& [key,name]:{std::pair{HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"},std::pair{HKEY_CURRENT_USER,L"Environment"}}){
+  DWORD bytes=0;if(RegGetValueW(key,name,L"Path",RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|RRF_NOEXPAND,nullptr,nullptr,&bytes)!=ERROR_SUCCESS||bytes<2*sizeof(wchar_t))continue;
+  std::wstring raw(bytes/sizeof(wchar_t),L'\0');
+  if(RegGetValueW(key,name,L"Path",RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|RRF_NOEXPAND,nullptr,raw.data(),&bytes)!=ERROR_SUCCESS)continue;
+  raw.resize(wcsnlen(raw.c_str(),raw.size()));
+  std::wstring saved(32768,L'\0');const DWORD n=ExpandEnvironmentStringsW(raw.c_str(),saved.data(),DWORD(saved.size()));
+  if(!n||n>saved.size())continue;
+  saved.resize(n-1);
+  each(saved,[&](const std::wstring& folder){if(present.insert(lower(folder)).second){path+=(path.empty()?L"":L";")+folder;added=true;}});
+ }
+ if(added&&path.size()<32760)SetEnvironmentVariableW(L"PATH",path.c_str());
+}
 // The user's Python, looked up on PATH only (never the launcher or working folder): python.exe, then the py launcher.
 std::vector<std::wstring> interpreters(){
  std::vector<std::wstring> out;const DWORD need=GetEnvironmentVariableW(L"PATH",nullptr,0);if(!need)return out;
@@ -469,7 +492,8 @@ bool Backend::queueSetup(int index,bool verifyOnly){
 void Backend::checkRequirements(){
  if(activeSetup_.game==-1&&setupProcess_)return;
  for(const auto& job:setupQueue_)if(job.game==-1)return;
- requirements_={};interpreter_.clear();interpreterTry_=0;setupQueue_.push_front({-1,false});pollSetup();
+ refreshPath();
+ requirements_={};candidate_={};candidateInterpreter_.clear();interpreter_.clear();interpreterTry_=0;setupQueue_.push_front({-1,false});pollSetup();
 }
 void Backend::cancelSetup(){
  for(const auto& job:setupQueue_)if(job.game>=0){auto& game=setupGames_[size_t(job.game)];game.queued=false;game.state="cancelled";}
@@ -522,19 +546,24 @@ void Backend::startSetupJob(SetupJob job){
 void Backend::finishSetup(DWORD code){
  const auto job=activeSetup_;activeSetup_={-1,false};
  if(job.game<0){
-  tinyjson::Value value;
-  if(!readObject(root_/L"logs/setup-requirements.json",value)){
-   if(++interpreterTry_<interpreters().size())setupQueue_.push_front({-1,false});
-   else{requirements_={};requirements_.checked=true;status_=L"Python 3 was not found on PATH.";}
-   return;
+  tinyjson::Value value;SetupRequirements found;const auto all=interpreters();
+  if(readObject(root_/L"logs/setup-requirements.json",value)){
+   found.checked=true;found.python=text(value,"python");
+   if(const auto* windows=member(value,"windows_64bit",tinyjson::Value::Bool))found.windows64=windows->boolean;
+   if(const auto* supported=member(value,"python_supported",tinyjson::Value::Bool))found.pythonSupported=supported->boolean;
+   if(const auto* ok=member(value,"ok",tinyjson::Value::Bool))found.ok=ok->boolean;
+   if(const auto* compiler=member(value,"compiler",tinyjson::Value::Object)){
+    found.compiler=text(*compiler,"version");found.validated=text(*compiler,"validated");}
   }
-  interpreter_=interpreters().at(interpreterTry_);
-  requirements_.checked=true;requirements_.python=text(value,"python");
-  if(const auto* windows=member(value,"windows_64bit",tinyjson::Value::Bool))requirements_.windows64=windows->boolean;
-  if(const auto* supported=member(value,"python_supported",tinyjson::Value::Bool))requirements_.pythonSupported=supported->boolean;
-  if(const auto* ok=member(value,"ok",tinyjson::Value::Bool))requirements_.ok=ok->boolean;
-  if(const auto* compiler=member(value,"compiler",tinyjson::Value::Object)){
-   requirements_.compiler=text(*compiler,"version");requirements_.validated=text(*compiler,"validated");}
+  // Kept: a 64-bit Windows Python of a supported version. The python.exe first on PATH may be an old or an MSYS one while
+  // the py launcher has a current Python, so the next interpreter is tried; when none qualifies the first report is shown.
+  const bool usable=found.checked&&found.windows64&&found.pythonSupported;
+  if(found.checked&&(usable||!candidate_.checked)&&interpreterTry_<all.size()){candidate_=found;candidateInterpreter_=all[interpreterTry_];}
+  if(!usable&&++interpreterTry_<all.size()){setupQueue_.push_front({-1,false});return;}
+  if(candidate_.checked){requirements_=candidate_;interpreter_=candidateInterpreter_;}
+  else{requirements_={};requirements_.checked=true;
+   status_=all.empty()?L"Python 3 was not found on PATH.":L"Python was found on PATH, but the check of the requirements did not finish (logs/setup-requirements.log).";}
+  candidate_={};candidateInterpreter_.clear();
   return;
  }
  auto& game=setupGames_[size_t(job.game)];game.active=false;

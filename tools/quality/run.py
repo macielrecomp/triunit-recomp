@@ -24,7 +24,38 @@ backend_arguments=runpy.run_path(ROOT/'tools/launcher_backend_build.py')['argume
 STAGE = ROOT / "build/native/quality"
 CURRENT = "tools/mk1/product"
 PRODUCT = ROOT / "build/native/manual-temporary-8-20261025/product"
-DEFAULT_CC = Path("C:/msys64/mingw64/bin/g++.exe")
+VALIDATED_CC_PATH = Path("C:/msys64/mingw64/bin/g++.exe")   # the toolchain the routes were validated with
+
+
+def mingw64(path):
+    """True when `path` is a g++ for 64-bit MinGW-w64: not the MSYS or Cygwin g++, a 32-bit one or clang under that name."""
+    try:
+        return path.is_file() and subprocess.run([str(path), "-dumpmachine"], capture_output=True, text=True,
+                                                 timeout=30).stdout.strip() == "x86_64-w64-mingw32"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def compiler_candidates():
+    """Where the user's g++ is looked for, in order: TRIUNIT_CXX, MSYS2 MINGW64 (the validated toolchain), MSYS2 UCRT64
+    (what msys2.org installs by default), then every folder on PATH."""
+    explicit = os.environ.get("TRIUNIT_CXX")
+    found = [Path(explicit)] if explicit else []
+    found += [VALIDATED_CC_PATH, VALIDATED_CC_PATH.parents[2] / "ucrt64/bin/g++.exe"]
+    found += [Path(folder.strip('"')) / "g++.exe" for folder in os.environ.get("PATH", "").split(os.pathsep)
+              if Path(folder.strip('"')).is_absolute()]
+    return list(dict.fromkeys(found))
+
+
+def find_compiler():
+    """The first candidate that is a 64-bit MinGW-w64 g++. None: the validated location, reported as not found."""
+    for path in compiler_candidates():
+        if path.is_file() if path == VALIDATED_CC_PATH else mingw64(path):
+            return path
+    return VALIDATED_CC_PATH
+
+
+DEFAULT_CC = find_compiler()
 ASAN_CC = Path("C:/msys64/clang64/bin/clang++.exe")
 OUTPUT_LIMIT = 128 * 1024
 WARNINGS_AS_ERRORS = True  # tools/setup/setup.py turns it off: -Werror is dropped from every command

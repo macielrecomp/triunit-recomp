@@ -1,7 +1,7 @@
 """setup.py --verify-only, --progress and --requirements (no ROM needed; the ROM case runs only when roms/mk2 exists)."""
 from pathlib import Path
 from unittest import mock
-import contextlib,hashlib,io,json,sys,tempfile,unittest,zlib
+import contextlib,hashlib,io,json,os,sys,tempfile,unittest,zipfile,zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.setup import paths,setup
@@ -43,6 +43,40 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(setup.locate('mk1',temp),temp/'mk')         # MAME set name holds more files than mk1/
                 self.assertEqual(setup.locate('mk2',temp),temp)              # tie with nothing better: the folder itself
                 self.assertEqual(setup.locate('mk3',temp/'mk3'),temp/'mk3')  # the game folder chosen directly
+
+    def test_files_are_found_by_content_under_other_names_and_in_the_set_zip(self):
+        # Issue #7: a current MAME set names the same chips differently and comes zipped.
+        a,b,c=b'a'*64,b'b'*64,b'c'*32
+        with tempfile.TemporaryDirectory() as temp:
+            temp=Path(temp);roms=temp/'roms';roms.mkdir()
+            (temp/'manifest.json').write_text(json.dumps(dict(revision='test',roms=[row('a.bin',a),row('b.bin',b),row('c.bin',c)])))
+            (roms/'renamed.u12').write_bytes(a);(roms/'same-size.u13').write_bytes(b'x'*64)
+            with zipfile.ZipFile(roms/'mk3.zip','w') as z:z.writestr('clone/other.bin',b'y'*64);z.writestr('new_name_b.u2',b)
+            with zipfile.ZipFile(roms/'unrelated.zip','w') as z:z.writestr('c.bin',c)   # only <set>.zip is opened
+            seen=[]
+            def program(game,folder):seen.append({p.name:p.read_bytes() for p in Path(folder).iterdir()})
+            with mock.patch.object(paths,'manifest',return_value=temp/'manifest.json'),mock.patch.object(setup,'program_check',program):
+                self.assertEqual(setup.sources('mk3',roms),{'a.bin':roms/'renamed.u12','b.bin':(roms/'mk3.zip','new_name_b.u2')})
+                partial=setup.report('mk3',roms)
+                (roms/'c.bin').write_bytes(c);whole=setup.report('mk3',roms)
+                self.assertEqual(setup.locate('mk3',temp),temp)   # nothing by name anywhere: the tie keeps the folder
+                (temp/'mk3').mkdir();(temp/'mk3/x').write_bytes(a);self.assertEqual(setup.locate('mk3',temp),temp/'mk3')
+                with mock.patch.object(setup,'ROOT',temp/'project'):
+                    staged=setup.stage_found('mk3',setup.sources('mk3',roms))
+                    self.assertEqual({p.name:p.read_bytes() for p in staged.iterdir()},{'a.bin':a,'b.bin':b,'c.bin':c})
+                    self.assertEqual(setup.stage_found('mk3',setup.sources('mk3',roms)),temp/'project/roms/mk3')   # again: kept
+                    (staged/'a.bin').unlink();(staged/'a.bin').write_bytes(b'z'*64)
+                    with self.assertRaises(setup.SetupError) as conflict:setup.stage_found('mk3',setup.sources('mk3',roms))
+            self.assertEqual(conflict.exception.code,'rom_conflict')
+            self.assertEqual(sorted(p.name for p in roms.iterdir()),['c.bin','mk3.zip','renamed.u12','same-size.u13','unrelated.zip'])
+        self.assertEqual([f['status'] for f in partial['files']],['ok','ok','missing']);self.assertFalse(partial['ok'])
+        self.assertEqual(([f['status'] for f in whole['files']],whole['program'],whole['ok']),(['ok','ok','ok'],'ok',True))
+        self.assertEqual(seen,[{'a.bin':a,'b.bin':b,'c.bin':c}])   # the program check saw the manifest names, once
+
+    def test_no_two_files_of_a_manifest_share_their_content(self):
+        for game in setup.GAMES:
+            roms=json.loads(paths.manifest(game).read_text('utf-8'))['roms']
+            self.assertEqual(len({r['sha256'] for r in roms}),len(roms),game)
 
     @unittest.skipUnless((paths.ROOT/'roms/mk2').is_dir(),'needs the staged MK2 ROM files')
     def test_supported_revision_passes_with_the_program_check(self):
@@ -208,6 +242,20 @@ class VersionTests(unittest.TestCase):
 
 
 class RequirementsTests(unittest.TestCase):
+    def test_compiler_is_found_beyond_the_validated_location(self):
+        # Issues #9 and #13: g++ in MSYS2 UCRT64 or anywhere on PATH; only a 64-bit MinGW-w64 g++ counts.
+        from tools.quality import run as q
+        real=q.DEFAULT_CC
+        if not real.is_file():self.skipTest('no g++ on this machine')
+        absent=Path('Z:/absent/mingw64/bin/g++.exe')
+        with mock.patch.object(q,'VALIDATED_CC_PATH',absent):
+            with mock.patch.dict(os.environ,{'PATH':os.pathsep.join(('relative','Z:/absent',str(real.parent)))}):
+                os.environ.pop('TRIUNIT_CXX',None)
+                self.assertEqual(q.compiler_candidates()[:2],[absent,Path('Z:/absent/ucrt64/bin/g++.exe')])
+                self.assertEqual(q.find_compiler(),real)
+            with mock.patch.dict(os.environ,{'PATH':'','TRIUNIT_CXX':str(real)}):self.assertEqual(q.find_compiler(),real)
+            with mock.patch.dict(os.environ,{'PATH':'','TRIUNIT_CXX':sys.executable}):self.assertEqual(q.find_compiler(),absent)
+
     def test_missing_compiler_is_reported_not_raised(self):
         from tools.quality import run as q
         with mock.patch.object(q,'DEFAULT_CC',Path('Z:/absent/g++.exe')):found=setup.requirements()

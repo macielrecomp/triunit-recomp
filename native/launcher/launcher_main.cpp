@@ -399,7 +399,7 @@ struct App {
             for(int i=0;i<tabCount;++i)controls.push_back({220+i,{300+float(i)*134,294,134,40},tabEnabled(i)});
             if(category==controlsTab){for(int id:controlCells())controls.push_back({id,cellBox(id),true});controls.push_back({socdControl,{969,698,260,28},true});controls.push_back({runAheadControl,{969,730,260,28},true});controls.push_back({trainingControl,{969,762,260,28},true});}
             if(category==0){float y=350;for(int id:videoControls()){controls.push_back({id,{969,y,260,54},videoControlEnabled(id)});y+=60;}}
-            if(category==1){controls.push_back({245,{969,350,260,54},musicAvailable||draft.remastered});controls.push_back({205,{969,420,260,54},true});controls.push_back({243,{969,490,260,54},false});controls.push_back({244,{969,560,260,54},false});}
+            if(category==1){controls.push_back({245,{969,350,260,54},selected==2||musicAvailable||draft.remastered});controls.push_back({205,{969,420,260,54},true});controls.push_back({243,{969,490,260,54},false});controls.push_back({244,{969,560,260,54},false});}
             if(category==2){float y=350;for(int id:displayControls()){controls.push_back({id,{969,y,260,54},videoControlEnabled(id)});y+=60;}}
             if(category==4){for(int i=0;i<5;++i)controls.push_back({260+i,{969,350+float(i)*70,260,54},i<3?backend.adjustmentsAvailable():backend.dipSwitchesAvailable()});}
             if(category==5){controls.push_back({270,{969,350,260,54},gameVolumeEnabled()});controls.push_back({271,{969,420,260,54},backend.adjustmentsAvailable()});if(resetScoresPending){controls.push_back({272,{969,520,125,54},true});controls.push_back({273,{1104,520,125,54},true});}}
@@ -501,16 +501,17 @@ struct App {
         if(id==103){details=false;notice.clear();}
         if(nativeVideo()&&(id==videoProfile||id==videoPage)){
             if(pressed==256){pressed=-1;if(window&&GetCapture()==window)ReleaseCapture();}
-            // MK1 and MK2: the profile shown is the edition the game starts in (DEFAULT GAME VERSION), one choice for the three
-            // tabs, so the profile edited is the one saved as the game's and shown again when Settings reopen (issue #5).
-            if(id==videoProfile){videoRemastered=!videoRemastered;if(selected!=2&&(musicAvailable||!videoRemastered))draft.remastered=videoRemastered;}
+            // The profile shown is the edition the game starts in (DEFAULT GAME VERSION), one choice for the three tabs, so
+            // the profile edited is the one saved as the game's and shown again when Settings reopen (issue #5). MK3 too
+            // (issue #8): its edition is the card's choice, [MK3] Engine.
+            if(id==videoProfile){videoRemastered=!videoRemastered;if(selected==2)draft.mk3Engine=videoRemastered?2:1;else if(musicAvailable||!videoRemastered)draft.remastered=videoRemastered;}
             else draft.videoEffects=!draft.videoEffects;
         }
         if(id==videoScale&&nativeVideo())video().scaleMode=(video().scaleMode+1)%6;
         if(id==200)video().scanlines=(video().scanlines+1)%(nativeVideo()?int(mk5video::presets.size()):4);
         if(id==201)video().filter=(video().filter+1)%(nativeVideo()?4:2);
         if(id==202)draftLauncher.fps=draftLauncher.fps==30?60:(draftLauncher.fps==60?120:(draftLauncher.fps==120?240:30));
-        if(id==245){draft.remastered=!draft.remastered;if(selected!=2)videoRemastered=draft.remastered;}
+        if(id==245){if(selected==2){draft.mk3Engine=3-draft.mk3Engine;videoRemastered=draft.mk3Engine==2;}else{draft.remastered=!draft.remastered;videoRemastered=draft.remastered;}}
         if(id==205)draft.audioLatency=draft.audioLatency==1?2:1;
         if(id==207)video().color=(video().color+1)%3;
         if(id==208)video().brightness=video().brightness==120?80:video().brightness+10;
@@ -595,7 +596,7 @@ struct App {
         std::vector<int> a;
         if(category==0)for(int id:videoControls()){if(videoControlEnabled(id))a.push_back(id);}
         else if(category==2)for(int id:displayControls()){if(videoControlEnabled(id))a.push_back(id);}
-        else if(category==1){if(musicAvailable||draft.remastered)a.push_back(245);a.push_back(205);}
+        else if(category==1){if(selected==2||musicAvailable||draft.remastered)a.push_back(245);a.push_back(205);}
         else if(category==4){if(backend.adjustmentsAvailable())a={260,261,262};if(backend.dipSwitchesAvailable())a.insert(a.end(),{263,264});}
         else if(category==5){
             if(gameVolumeEnabled())a.push_back(270);
@@ -854,7 +855,7 @@ struct App {
         requirementLine(x,y,L"Windows (10 or 11, 64-bit)",1);y+=30;
         requirementLine(x,y,L"DirectX 12 GPU",1);y+=30;
         const bool exact=!r.compiler.empty()&&r.compiler==r.validated;
-        requirementLine(x,y,L"MSYS2 MinGW-w64 g++ 16.1.0",!r.checked?0:exact?1:2,!r.checked?L"checking...":r.compiler.empty()?L"not found at C:/msys64/mingw64/bin":exact?L"":L"found "+widen(r.compiler)+L" (not the validated version)");y+=r.checked&&exact?30:46;
+        requirementLine(x,y,L"MSYS2 MinGW-w64 g++ 16.1.0",!r.checked?0:exact?1:2,!r.checked?L"checking...":r.compiler.empty()?L"not found (pacman -S mingw-w64-x86_64-gcc)":exact?L"":L"found "+widen(r.compiler)+L" (not the validated version)");y+=r.checked&&exact?30:46;
         requirementLine(x,y,L"Python 3.12 or later",!r.checked?0:pythonMissing()?2:1,!r.checked?L"checking...":r.python.empty()?L"not found on PATH":L"found "+widen(r.python)+(r.pythonSupported?L"":L" (too old)"));y+=46;
         g.line(x,y,s.x+s.w-22,y,1,panelEdge);y+=14;
         icon(2,x,y+2,white);g.text(L"Output",x+38,y,22,white,.4f);y+=40;
@@ -1099,7 +1100,7 @@ struct App {
             }
         }else if(category==1){
             // D7: the MK3 Remastered edition has no remastered music; since 26/11/2026 it masters the arcade's own sound in stereo.
-            if(selected==2)row(245,350,L"AUDIO OF THIS GAME",L"Remastered: the arcade's own sound, mastered in stereo.",L"ORIGINAL ARCADE",false);
+            if(selected==2)row(245,350,L"DEFAULT GAME VERSION",L"Remastered: the arcade's own sound, mastered in stereo.",draft.mk3Engine==2?L"REMASTERED":L"ORIGINAL ARCADE",true);
             else row(245,350,L"DEFAULT GAME VERSION",L"Choose and SAVE to always start in this version.",draft.remastered?L"REMASTERED":L"ORIGINAL ARCADE",musicAvailable||draft.remastered);
             row(205,420,L"AUDIO QUEUE",L"Balanced: 60 ms, longer after an audio dropout. Safe: 140 ms.",std::array<std::wstring,3>{L"LOW / 40 ms",L"BALANCED",L"SAFE / 140 ms"}[size_t(draft.audioLatency)]);
             row(243,490,L"ARCADE VOICES AND EFFECTS",L"Voices, hits and effects preserved in both versions.",L"ORIGINAL",false);
@@ -1267,13 +1268,18 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
     const auto wait=[&](const auto& report){while(backend.setupRunning()){report();Sleep(250);}report();};
     say(0,L"Checking Python and the compiler");backend.checkRequirements();wait([]{});
     const auto& r=backend.setupRequirements();
-    if(r.python.empty()||!r.pythonSupported||r.compiler.empty())return fail(5,0,L"Python 3.12+ and MSYS2 g++ were not found (README, Requirements).");
+    // One sentence per cause: what was found, what is missing and what to install (issues #9 and #13).
+    if(r.python.empty())return fail(5,0,backend.status()==L"Python 3 was not found on PATH."?
+        L"Python 3.12 or later was not found on PATH (python.exe or the py launcher). Install it from python.org and run the setup again (README, Requirements).":
+        L"The check of Python and the compiler could not run. "+backend.status());
+    if(!r.pythonSupported)return fail(5,0,L"Python "+widen(r.python)+L" was found; the setup needs Python 3.12 or later (README, Requirements).");
+    if(r.compiler.empty())return fail(5,0,L"Python "+widen(r.python)+L" was found, but no MinGW-w64 g++. Install MSYS2 and, in its terminal, run: pacman -S mingw-w64-x86_64-gcc (README, Requirements).");
     std::array<fs::path,3> before;for(int i=0;i<3;++i)before[size_t(i)]=backend.setupGame(i).folder;
     for(int i=0;i<3;++i){if(!backend.setRomFolder(i,roms))return fail(2,0,L"This ROM folder can't be used.");backend.queueSetup(i,true);}
     wait([&]{say(.02,L"Checking your ROM files");});
     std::vector<int> found;
     for(int i=0;i<3;++i){if(backend.setupGame(i).state=="done")found.push_back(i);else if(!before[size_t(i)].empty())backend.setRomFolder(i,before[size_t(i)]);}
-    if(found.empty())return fail(2,.05,L"No supported ROM set in this folder or in its mk1, mk2 and mk3 subfolders (README, Compatibility).");
+    if(found.empty())return fail(2,.05,L"No supported ROM set in this folder, in its mk1, mk2 and mk3 subfolders or in mk.zip, mk2.zip and mk3.zip there (README, Compatibility).");
     const std::array<std::pair<const char*,const wchar_t*>,8> steps{{{"verify",L"checking the ROM files"},{"stage",L"staging the ROM files"},
         {"decoder",L"building the decoder"},{"generate",L"generating the C++"},{"accept",L"checking the generated C++"},{"compile",L"compiling"},
         {"seed",L"making the factory settings"},{"install",L"installing"}}};

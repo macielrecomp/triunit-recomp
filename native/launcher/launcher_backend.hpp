@@ -123,7 +123,7 @@ private:
  struct SetupJob {int game;bool verify;}; // game -1: --requirements
  std::deque<SetupJob> setupQueue_;SetupJob activeSetup_{-1,false};
  std::array<SetupGame,3> setupGames_{};SetupRequirements requirements_;
- std::wstring interpreter_;size_t interpreterTry_=0;bool setupCancelled_=false,acknowledged_=false;ULONGLONG nextSetupRead_=0;
+ std::wstring interpreter_,candidateInterpreter_;SetupRequirements candidate_;size_t interpreterTry_=0;bool setupCancelled_=false,acknowledged_=false;ULONGLONG nextSetupRead_=0;
  void pollSetup();void startSetupJob(SetupJob);void finishSetup(DWORD code);void readSetupProgress(int game);
  void loadSetupFolders();bool saveSetupFolders()const;void refreshSetupEstimate(int game);
  DWORD processId_=0,exitCode_=0,gamePid_=0;
