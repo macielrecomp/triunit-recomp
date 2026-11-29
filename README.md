@@ -87,12 +87,21 @@ hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
 |-----------|-------------|
 | OS | Windows 10 or 11, 64-bit |
 | GPU | DirectX 12 |
-| Compiler | MSYS2 MinGW-w64 g++ at `C:/msys64/mingw64/bin/g++.exe` (validated: **16.1.0**; another version is reported as not validated, and the setup builds without `-Werror` so newer compiler warnings do not stop it) |
+| Compiler | MinGW-w64 g++ for 64-bit Windows. Install [MSYS2](https://www.msys2.org/) and, in its terminal, run `pacman -S mingw-w64-x86_64-gcc` (MSYS2 alone has no compiler). Validated: **16.1.0** at `C:/msys64/mingw64/bin/g++.exe`; another version or location is reported as not validated, and the setup builds without `-Werror` so newer compiler warnings do not stop it. |
 | Python | 3.12 or later on `PATH` (`python` or the `py` launcher; validated: **3.13.2**). The setup uses only the standard library. |
 | Compiler cache (optional) | `pacman -S mingw-w64-x86_64-ccache` in MSYS2. With it, building again after an update recompiles only what changed (cache in `build/native/compiler-cache`, at most 2 GB). |
 
 The toolchain and Python are not bundled; the setup uses the ones installed on
 your machine. The app shows what it found on its Overview page.
+
+The compiler is looked for in this order: the path in the `TRIUNIT_CXX`
+environment variable, `C:/msys64/mingw64/bin`, `C:/msys64/ucrt64/bin` (what
+`pacman -S mingw-w64-ucrt-x86_64-gcc` installs), then every folder on `PATH`.
+Only a g++ that targets `x86_64-w64-mingw32` is used. Python is `python.exe`
+on `PATH`, then the `py` launcher; the first one that is 3.12 or later is kept.
+The app also reads the `PATH` saved in Windows, so a Python or MSYS2 installed
+while it was open is found without restarting it. When something is missing,
+the setup says which one and what it found.
 
 Build time: the setup compiles on every core it has memory for, heaviest units
 first, and a game whose inputs did not change is not compiled again (its last
@@ -106,8 +115,13 @@ build is reused).
 | Mortal Kombat II | L3.1 | T-Unit | ✅ supported | [`tools/mk2/roms-l31.json`](tools/mk2/roms-l31.json) |
 | Mortal Kombat 3 | 2.1 | Wolf Unit | ✅ supported | [`tools/mk3/roms-21.json`](tools/mk3/roms-21.json) |
 
-Each manifest lists the file names the setup accepts with their size, CRC32,
-SHA-1 and SHA-256. Only files that match the manifest exactly are accepted.
+Each manifest lists the files of the revision with their size, CRC32, SHA-1
+and SHA-256. A file is accepted by its content, whatever its name: the setup
+takes the file under the manifest's name, or any file of the folder with the
+same size and SHA-256 under another name (current MAME sets name the same
+chips differently), or a member of `mk.zip`, `mk2.zip` or `mk3.zip` in that
+folder (a split or merged set, as MAME uses it). Other revisions and files
+that differ in a single byte are refused.
 The digests that the generated output must reproduce are in
 [`tools/acceptance/manifest.json`](tools/acceptance/manifest.json) and
 [`tools/acceptance/generated.json`](tools/acceptance/generated.json).
@@ -374,8 +388,9 @@ flowchart LR
 
 The setup:
 
-1. verifies every file of the supported revision by name, size and checksums
-   (including SHA-256) against the manifest;
+1. verifies every file of the supported revision by size and checksums
+   (including SHA-256) against the manifest, under any file name or inside
+   the set's zip;
 2. links or copies the verified files into `roms/<game>/`;
 3. compiles the TMS34010 decoder from its BSD-3-Clause sources
    (`tools/setup/decoder.py`) into `generated/tools/`;
@@ -393,8 +408,8 @@ counts and timings. `roms/` and `generated/` are ignored by Git.
 | Option | Effect |
 |--------|--------|
 | `--no-compile` | Stops after step 5. |
-| `--verify-only` | Checks every ROM file on its own (missing, size, CRC32, SHA-1, SHA-256) and the program image, and writes nothing. |
-| `--requirements` | (no `--game`) Reports 64-bit Windows, the Python version and the g++ version found against the validated one. |
+| `--verify-only` | Checks every ROM file on its own (missing, size, CRC32, SHA-1, SHA-256) and the program image, and leaves nothing written. |
+| `--requirements` | (no `--game`) Reports 64-bit Windows, the Python version and path, and the g++ found (path and version) against the validated one. |
 | `--progress <file>` | Keeps a small JSON file at the current step, with the compiled-unit count during compilation; the launcher reads it. |
 
 ## RecompLauncher
