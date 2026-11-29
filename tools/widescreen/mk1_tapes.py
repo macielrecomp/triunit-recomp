@@ -13,8 +13,9 @@ COIN2,START2=1<<17,1<<21
 
 def bonus(cycles):
     """The versus start of tools/mk1/tapes/versus-jumps.json (to its first fight), then `cycles` times: P1 walks in
-    and uppercuts while P2 stands. Every fifth time P2 pays and starts, and two later picks a fighter. A versus match
-    is always fought in the first arena; the bonus stage comes after every fifth win."""
+    and uppercuts while P2 stands. Every fifth time P2 pays and starts, and two later picks a fighter. Each match is
+    fought in the next arena of the game's order (six in 230 cycles), with P2's continue countdown over it between
+    matches, the camera at the arena's end where the match was won; the bonus stage comes after every fifth win."""
     events=json.loads((HERE.parent/'mk1/tapes/versus-jumps.json').read_text('utf-8'))['events']
     events=[e for e in events if e[0]<2561];frame=2561
     def hold(mask,frames):

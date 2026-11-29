@@ -29,7 +29,11 @@ and keep whole scanlines.
   drawn too.
 - **Colours of objects only the wide picture has (MK1).** An object the arcade has not built has no colours in the
   palette RAM, so it takes them from the ROM palette. While the game fades its palette, those colours take the same
-  fade, measured from the palettes the game has loaded (the middle one of their ratios to the ROM).
+  fade, measured from the palettes the game has loaded (the middle one of their ratios to the ROM). A palette slot
+  nobody uses any more (use count 0) still holds its last palette's pointer and colours, and the game's fades pass it
+  by: an object only the wide picture has that takes such a slot again is treated the same way, colours from the ROM
+  with the game's fade. Up to v0.13.0 it kept the slot's bright colours on the continue screen (the throne and the
+  lantern of the throne room, in a side, over the dimmed scene).
 - **No wraparound.** The margins live in a layer 534 columns wide, separate from the board's 512-column video RAM. A
   draw at x = −40 lands in the left margin, never on the other side. Samplers in the D3D12 presentation clamp; none wraps.
 - **The centre is the arcade's.** While the wide camera is the arcade's, the arcade's 400 columns come from the real
@@ -174,7 +178,10 @@ unfilled, both margins get **soft sides**: each margin line takes the average co
 arcade line beside it, blurred over 10 lines up and down and dimmed from 59% beside the picture to 23% at the screen's
 edge. Nothing of the picture is copied, so no object can appear twice. In MK1 the soft side starts where the line's
 picture ends: when a picture stops a few columns short of the arcade's edge (the select screen, on the right), those
-black columns take the side's first colour, so no black line stands between the picture and its side. A screen whose
+black columns take the side's first colour, so no black line stands between the picture and its side. MK2 and MK3 do
+the same for a picture that ends short on a straight edge (`mk5wide::StraightEnd`: 32 lines or more end short of the
+edge, 9 in 10 of them at one column; a story picture of MK2's attract ends 7 columns short on the right, MK3's
+power-on bars 16); ragged dark ends (art over black, doors closing over a scene) stay as the arcade has them. A screen whose
 draws do fill the margins (a title, an arena shown outside a fight) keeps them as drawn.
 
 Some pictures are drawn with no display walk at all, straight to the page (a story picture after an attract demo).
@@ -305,7 +312,7 @@ legal replay runs without and with widescreen, and the command checks:
    alone differs where blood lies). Frames with an offset window or a held far plane are counted apart. So are, in
    MK1, the pixels of a block the arcade has not drawn yet (`filled`: each must come from a draw of that frame's
    shadow pass meant to cover its column) and, on a screen with soft sides, a line's black end within 12 columns of the
-   arcade's edge, where the soft side starts (`joined`).
+   arcade's edge, where the soft side starts (`joined`). MK2 leaves those black ends out of its comparison too.
 3. **Sentinel.** No fight frame (the game's mode word: the fight, a round's start or end, a match's end, in MK3 a
    finishing move) shows a margin pixel no draw wrote. Masked pixels are counted, and MK2's replays must reach a scenery layer's edge in a fight
    (the mask at work).
@@ -358,10 +365,11 @@ of its ends.
 Continued lines and soft sides (a menu's, a far backdrop's in MK3) are derived from the picture's own edge colours, not
 drawn by the game; criterion 4 covers the game's draws.
 
-Not covered by a tape: MK1's arenas other than the Courtyard in a played fight (a versus match is always fought there,
-and the tower needs wins against the machine). The attract's demo fights visit the others: `demos` must reach the
-bridge over the pit (a copy of a part of its ring of clouds staged). The bonus stage is reached with its first
-material only (the next ones need the player to break the first).
+MK1's `bonus` plays a versus match in each of six arenas in the game's order, with the loser's continue countdown
+over the dimmed scene between them; the attract's demo fights of `demos` visit arenas too and must reach the bridge
+over the pit (a copy of a part of its ring of clouds staged). Not covered by a tape: a match against the machine past
+the first arena (the tower needs wins against it). The bonus stage is reached with its first material only (the next
+ones need the player to break the first).
 
 The command also prints the edge coverage table: for each arena (its camera limits) and scenery layer, the fewest
 margin columns its art covered and the camera range seen. Replays: MK1 `versus-walls` (both walls of the Courtyard),
