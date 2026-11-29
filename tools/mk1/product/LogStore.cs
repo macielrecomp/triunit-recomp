@@ -19,7 +19,9 @@ public sealed class Mk1BoundedLog : IDisposable {
     void Open(bool first) {
         string path = Path.Combine(folder, slots == 1 ? name + ".jsonl" : name + "-" + index + ".jsonl");
         if (Path.GetDirectoryName(Path.GetFullPath(path)) != folder) throw new IOException("Log outside session directory");
-        if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked log refused");
+        // A reparse point under this name (a link, or the cloud placeholder OneDrive makes of an old log) is removed, never
+        // written through: deleting a link removes the name, not what it points to.
+        if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) File.Delete(path);
         stream = new FileStream(path, first ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.Read);
     }
     public bool Write(string json) {

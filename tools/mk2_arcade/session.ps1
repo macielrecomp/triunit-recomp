@@ -24,7 +24,7 @@ function Guard-Path([string]$Value) {
  $cursor=[IO.Path]::GetFullPath($Value)
  while($cursor) {
   if(Test-Path -LiteralPath $cursor) {
-   if(([IO.File]::GetAttributes($cursor) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw "Linked path: $cursor"}
+   if((([IO.File]::GetAttributes($cursor) -band [IO.FileAttributes]::ReparsePoint) -ne 0) -and ((Get-Item -LiteralPath $cursor -Force).LinkType -in 'SymbolicLink','Junction')){throw "Linked path: $cursor"}
   }
   $parent=[IO.Directory]::GetParent($cursor)
   if($null -eq $parent){break};$cursor=$parent.FullName

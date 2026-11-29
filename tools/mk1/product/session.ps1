@@ -24,7 +24,7 @@ $utf8=New-Object Text.UTF8Encoding($false)
 function Write-Json([string]$Path,$Value){Assert-Unlinked $Path;[IO.File]::WriteAllText($Path,($Value|ConvertTo-Json -Depth 16)+[Environment]::NewLine,$utf8)}
 function Assert-Unlinked([string]$Path){
     $cursor=[IO.Path]::GetFullPath($Path)
-    while($cursor){if([IO.File]::Exists($cursor)-or[IO.Directory]::Exists($cursor)){if(([IO.File]::GetAttributes($cursor)-band[IO.FileAttributes]::ReparsePoint)-ne 0){throw 'Caminho de sessao nao aceita links ou junctions.'}}
+    while($cursor){if([IO.File]::Exists($cursor)-or[IO.Directory]::Exists($cursor)){if((([IO.File]::GetAttributes($cursor)-band[IO.FileAttributes]::ReparsePoint)-ne 0)-and((Get-Item -LiteralPath $cursor -Force).LinkType-in'SymbolicLink','Junction')){throw 'Caminho de sessao nao aceita links ou junctions.'}}
         $parent=[IO.Path]::GetDirectoryName($cursor);if($parent-eq$cursor){break};$cursor=$parent}
 }
 function Hash([string]$Path){Assert-Unlinked $Path;$f=[IO.File]::OpenRead($Path);$a=[Security.Cryptography.SHA256]::Create();try{return [BitConverter]::ToString($a.ComputeHash($f)).Replace('-','').ToLowerInvariant()}finally{$a.Dispose();$f.Dispose()}}
