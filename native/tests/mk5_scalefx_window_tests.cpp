@@ -49,7 +49,8 @@ int main(int argc,char** argv){try{
   std::filesystem::remove(path);
   const auto number=[&](const char* key){const auto at=report.find(key);return at==std::string::npos?-1ll:std::stoll(report.substr(at+std::string(key).size()));};
   const auto w=number("\"viewport_width\":"),h=number("\"viewport_height\":");
-  if(number("\"gpu_validation_frames\":")!=1||number("\"gpu_validation_mismatches\":")!=0||number("\"gpu_validation_bezel_pixels\":")<=0||w<390||w*3!=h*4)
+  if(number("\"gpu_validation_frames\":")!=1||number("\"gpu_validation_mismatches\":")!=0||number("\"gpu_validation_bezel_pixels\":")<=0||w<390||w*3!=h*4||
+     report.find("\"dpi_aware\":true")==std::string::npos||number("\"surface_width\":")<w||number("\"dpi\":")<96)  // no filter needs it here
    throw std::runtime_error("custom frame presentation differs: "+report);
   std::cout<<"PASS DX12 user frame PNG: transparent screen holds the 4:3 game ("<<w<<"x"<<h<<")\n";
   return 0;
@@ -92,16 +93,20 @@ int main(int argc,char** argv){try{
    const auto index=(170+y)*534+490+x;const auto pen=frame.layers.front().pixels[y*3+x];
    if(pen){frame.covered[index]=1;wide[index]=pen&0xffffff;}
   }
-  Mk5Window window(false,mk5wide::kAcross,mk5wide::kDown);window.Present(wide,534,254,{},frame);
-  const std::array<const char*,8> fields{"\"bicubic_fighter_validation_frames\":1","\"bicubic_stage_frames\":1","\"gpu_validation_frames\":1",
-                         "\"gpu_validation_mismatches\":0","\"bezel\":false","\"viewport_width\":903","\"viewport_height\":508",
-                         "\"physical_aspect\":\"wide\""};
-  const auto complete=[&](const std::string& report){
-   return std::all_of(fields.begin(),fields.end(),[&](const char* field){return report.find(field)!=std::string::npos;});};
-  const auto deadline=GetTickCount64()+5000;std::string report;
-  do{window.Pump();report=window.presentation_json();Sleep(5);}while(!complete(report)&&GetTickCount64()<deadline);
-  if(!complete(report))throw std::runtime_error("Widescreen presentation differs: "+report);
-  std::cout<<"PASS widescreen 534-column frame at 16:9\n";return 0;
+  // MK1_FILL stretches the frame over the whole window (1066 columns here) instead of its 16:9 area (903).
+  for(const char* width:{"\"viewport_width\":903","\"viewport_width\":1066"}){
+   SetEnvironmentVariableA("MK1_FILL",std::string(width).back()=='6'?"1":"0");
+   Mk5Window window(false,mk5wide::kAcross,mk5wide::kDown);window.Present(wide,534,254,{},frame);
+   const std::array<const char*,8> fields{"\"bicubic_fighter_validation_frames\":1","\"bicubic_stage_frames\":1","\"gpu_validation_frames\":1",
+                          "\"gpu_validation_mismatches\":0","\"bezel\":false",width,"\"viewport_height\":508",
+                          "\"physical_aspect\":\"wide\""};
+   const auto complete=[&](const std::string& report){
+    return std::all_of(fields.begin(),fields.end(),[&](const char* field){return report.find(field)!=std::string::npos;});};
+   const auto deadline=GetTickCount64()+5000;std::string report;
+   do{window.Pump();report=window.presentation_json();Sleep(5);}while(!complete(report)&&GetTickCount64()<deadline);
+   if(!complete(report))throw std::runtime_error("Widescreen presentation differs: "+report);
+  }
+  std::cout<<"PASS widescreen 534-column frame at 16:9 and stretched over the window\n";return 0;
  }
  if(group=="fighter"){
   using namespace mk5presentation;

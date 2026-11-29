@@ -152,7 +152,7 @@ struct Mk5Window::Impl {
     // and the frames that reached Present after their deadline. A frame's work over the native 18.28 ms is a late frame
     // whatever the display does.
     mk5timing::Stats work_timing;LONGLONG work_from=0;uint64_t late_frames=0;bool producer_raised=false;
-    bool bezel=true,fullscreen=true,legacy_pacing=false,high_refresh=false,tearing=false,immediate_headroom=false;
+    bool bezel=true,fullscreen=true,fill=false,legacy_pacing=false,high_refresh=false,tearing=false,immediate_headroom=false;
     unsigned across=4,down=3;   // the frame's physical aspect (Mk5Window)
     int sync_mode=1,color_mode=0,brightness=100;
     unsigned scalefx_amount=0,scale_mode=0,cas_amount=0,bilateral_amount=0;
@@ -220,6 +220,10 @@ struct Mk5Window::Impl {
     mk5crt::Settings crt;
     std::atomic<unsigned> reported_source_width{0},reported_source_height{0};
     std::atomic<unsigned> viewport_width{0},viewport_height{0};
+    // What the window was given (resize_buffers): the swap chain, the monitor as the window sees it, its display mode and DPI.
+    std::atomic<int> viewport_x{0},viewport_y{0};
+    std::atomic<unsigned> surface_width{0},surface_height{0},monitor_width{0},monitor_height{0},mode_width{0},mode_height{0},mode_hz{0},dpi{0};
+    std::atomic<bool> dpi_aware{false};
     std::atomic<bool> source_aspect{false};
     std::atomic<bool> crt_integer_vertical{false};
     std::atomic<uint64_t> draw_fence_us{0},draw_fence_max_us{0};
@@ -267,7 +271,7 @@ struct Mk5Window::Impl {
         sync_mode=sync=="vsync"?0:(sync=="vrr"?1:2);
         auto boolean=[&](const char* name,bool fallback){const auto v=option(name,fallback?"1":"0");if(v!="0"&&v!="1")throw std::runtime_error(std::string(name)+" must be 0 or 1");return v=="1";};
         smaa_enabled=boolean("MK1_SMAA",false);
-        bezel=boolean("MK1_BEZEL",true);fullscreen=boolean("MK1_FULLSCREEN",true);high_refresh=boolean("MK1_HIGH_REFRESH",false);
+        bezel=boolean("MK1_BEZEL",true);fullscreen=boolean("MK1_FULLSCREEN",true);fill=boolean("MK1_FILL",false);high_refresh=boolean("MK1_HIGH_REFRESH",false);
         legacy_pacing=boolean("MK1_DIAGNOSTIC_LEGACY_PACING",false);
         const auto palette=option("MK1_COLOR","original");if(palette!="original"&&palette!="vivid"&&palette!="warm")throw std::runtime_error("MK1_COLOR must be original, vivid or warm");color_mode=palette=="vivid"?1:(palette=="warm"?2:0);
         const auto light=option("MK1_BRIGHTNESS","100");if(light!="80"&&light!="90"&&light!="100"&&light!="110"&&light!="120")throw std::runtime_error("MK1_BRIGHTNESS must be 80, 90, 100, 110 or 120");brightness=std::stoi(light);
@@ -607,6 +611,14 @@ struct Mk5Window::Impl {
         auto handle=rtv_heap->GetCPUDescriptorHandleForHeapStart();
         for(UINT i=0;i<targets.size();++i){checked(swap->GetBuffer(i,IID_PPV_ARGS(&targets[i])),"D3D12 DXGI back buffer");device->CreateRenderTargetView(targets[i].Get(),nullptr,handle);handle.ptr+=rtv_stride;}
         auto d=targets[0]->GetDesc();target_width=UINT(d.Width);target_height=d.Height;resize=false;repaint=true;occluded_retry=0;
+        surface_width=target_width;surface_height=target_height;
+        MONITORINFOEXW monitor{};monitor.cbSize=sizeof(monitor);DEVMODEW mode{};mode.dmSize=sizeof(mode);
+        if(GetMonitorInfoW(MonitorFromWindow(hwnd.load(),MONITOR_DEFAULTTONEAREST),&monitor)){
+            monitor_width=unsigned(monitor.rcMonitor.right-monitor.rcMonitor.left);monitor_height=unsigned(monitor.rcMonitor.bottom-monitor.rcMonitor.top);
+            if(EnumDisplaySettingsW(monitor.szDevice,ENUM_CURRENT_SETTINGS,&mode)){mode_width=mode.dmPelsWidth;mode_height=mode.dmPelsHeight;mode_hz=mode.dmDisplayFrequency;}
+        }
+        dpi=GetDpiForWindow(hwnd.load());
+        dpi_aware=GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd.load()))==DPI_AWARENESS_PER_MONITOR_AWARE;
         if(hdr){
             checked(swap->SetColorSpace1(kHdrSpace),"DXGI HDR10 color space");
             d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -1077,7 +1089,10 @@ struct Mk5Window::Impl {
             area=bezel_area(tv,image_height,crt);bounds=area;
         }
         area=mk5video::scaled_viewport(bounds,area,image_width,image_height,wide?0:scale_mode,across,down);
-        viewport_width=unsigned(area.width);viewport_height=unsigned(area.height);
+        // MK1_FILL: the wide frame stretched over a surface that is not 16:9 (a 4096x2160 display mode leaves 128 columns a side).
+        // shortcut: Phosphor keeps its whole-line raster and its border, until that raster takes a free width and height.
+        if(wide&&fill&&!crt.phosphor())area=bounds;
+        viewport_width=unsigned(area.width);viewport_height=unsigned(area.height);viewport_x=int(area.x);viewport_y=int(area.y);
         source_aspect=scale_mode>=1&&scale_mode<=4&&area.width>=image_width&&area.width*image_height==area.height*image_width;
         crt_integer_vertical=crt.enabled()&&std::fmod(area.height,float(image_height))==0;
         D3D12_VIEWPORT viewport{area.x,area.y,area.width,area.height,0,1};D3D12_RECT clip{0,0,LONG(target_width),LONG(target_height)};
@@ -1135,7 +1150,8 @@ struct Mk5Window::Impl {
     }
     void run(){
         try{
-            if(physical_pixels()&&!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            // Always the monitor's own pixels: under Windows display scaling an unaware window is drawn smaller and stretched.
+            if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)&&physical_pixels())
                 throw std::runtime_error("D3D12 pixel-aligned presentation requires per-monitor DPI awareness");
             WNDCLASSW c{};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=L"Mk5TemporalScanout";c.hCursor=LoadCursorW(nullptr,IDC_ARROW);
             if(!RegisterClassW(&c) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("MK5 window registration failed");
@@ -1303,6 +1319,10 @@ std::string Mk5Window::presentation_json()const{
       <<",\"occluded_present_attempts\":"<<impl->occluded_presents<<",\"last_present_hresult\":"<<impl->last_present_result<<",\"max_present_ms\":"<<impl->max_present_ms
       <<",\"filter\":\""<<mk5video::sampling_names[size_t(impl->filter)]<<"\",\"scanlines\":"<<impl->scanlines
       <<",\"scale_mode\":"<<impl->scale_mode<<",\"viewport_width\":"<<impl->viewport_width<<",\"viewport_height\":"<<impl->viewport_height
+      <<",\"viewport_x\":"<<impl->viewport_x<<",\"viewport_y\":"<<impl->viewport_y
+      <<",\"surface_width\":"<<impl->surface_width<<",\"surface_height\":"<<impl->surface_height
+      <<",\"monitor_width\":"<<impl->monitor_width<<",\"monitor_height\":"<<impl->monitor_height
+      <<",\"display_mode\":\""<<impl->mode_width<<"x"<<impl->mode_height<<"@"<<impl->mode_hz<<"\",\"dpi\":"<<impl->dpi<<",\"dpi_aware\":"<<(impl->dpi_aware?"true":"false")
       <<",\"cas_amount\":"<<impl->cas_amount<<",\"bilateral_amount\":"<<impl->bilateral_amount<<",\"smaa\":"<<(impl->smaa_enabled?"true":"false")
       <<","<<impl->crt.json(impl->crt_integer_vertical)<<",\"source_width\":"<<impl->reported_source_width<<",\"source_height\":"<<impl->reported_source_height
       <<",\"draw_submit_fence_us\":"<<impl->draw_fence_us<<",\"draw_submit_fence_max_us\":"<<impl->draw_fence_max_us
