@@ -8,6 +8,8 @@
 // The window's offset after a fight (mk5wide::Layer::Offset, Paused): it stays while the camera does, build after
 // build, and not across display interrupts without a build (another screen, whatever its camera).
 // A build the game drops (mk5wide::Layer::StartFrame): its margins stay only beside the picture it drew.
+// A picture that ends short of the arcade's edge on a straight edge (mk5wide::StraightEnd) has its soft side start where
+// it ends (SoftMargins, join); art with ragged dark ends does not.
 // The acceptance's flash advisory (mk5wide::Flash): a block that shows in a margin for one frame of a standing picture is
 // listed; a texture that scrolls and a block that flashes in the arcade's columns too are not.
 #include "../include/mk5_wide.hpp"
@@ -104,6 +106,21 @@ void dropped(){
                  drawn?"a build's margins stay beside the picture it drew":"a dropped build's margins go with it");
     }
 }
+void straight(){
+    constexpr unsigned H=254;constexpr int kShortBy=7;
+    const auto frame=[&](bool ragged){   // a grey picture over the arcade's columns, short on the right
+        std::vector<uint32_t> f(size_t(W)*H,0xff000000u);
+        for(unsigned y=0;y<H;++y){const int end=kWideMargin+kVisible-(ragged?int(y%12):kShortBy);
+            for(int x=kWideMargin;x<end;++x)f[size_t(y)*W+size_t(x)]=0xff808080u;}
+        return f;
+    };
+    auto picture=frame(false),art=frame(true);
+    need(StraightEnd(picture.data(),H,kSoftSkip),"a picture 7 columns short on a straight edge is a short picture");
+    need(!StraightEnd(art.data(),H,kSoftSkip),"ragged dark ends are the picture's own");
+    SoftMargins(picture.data(),H,true,[](size_t){});
+    for(unsigned y=0;y<H;++y)for(int x=kWideMargin+kVisible-kShortBy;x<W;++x)
+        need(picture[size_t(y)*W+size_t(x)]&0xffffffu,"no black column between a short picture and its soft side");
+}
 void flash(){
     constexpr unsigned H=254;
     const auto frame=[&](int scroll,bool margin_block,bool centre_block){
@@ -122,10 +139,10 @@ void flash(){
 }
 
 int main(){
-    try{check(false);check(true);texture();offset();dropped();flash();}
+    try{check(false);check(true);texture();offset();dropped();straight();flash();}
     catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("wide layer: a line goes on from its own art, flat and dithered, with and without a nearer layer over its ends; "
-                "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; "
+                "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; a short picture's soft side starts where it ends; "
                 "a margin that flashes alone is listed\n");
     return 0;
 }

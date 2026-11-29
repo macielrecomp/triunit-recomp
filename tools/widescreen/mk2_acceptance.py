@@ -25,7 +25,12 @@ FRAME=r'''
                 const uint64_t basis=14695981039346656037ull;
                 const unsigned W=mk2::Scanout::kWideWidth,X=scanout.width(),H=scanout.height(),margin=(W-X)/2;
                 uint64_t centre=0;
-                if(accept_wide&&!scanout.wide_whole()){const auto& w=scanout.wide_pixels();for(unsigned y=0;y<H;++y)for(unsigned x=0;x<X;++x)centre+=w[y*W+margin+x]!=scanout.pixels()[y*X+x];}
+                // On a screen with soft sides, a line's black end within kSoftSkip columns of the arcade's edge is where the
+                // soft side starts (mk5wide::SoftMargins, join): not the centre's.
+                if(accept_wide&&!scanout.wide_whole()){const auto& w=scanout.wide_pixels();const unsigned skip=unsigned(mk5wide::kSoftSkip);
+                    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<X;++x){const uint32_t arcade=scanout.pixels()[y*X+x];
+                        if(scanout.wide_soft()&&!(arcade&0xffffff)&&(x<skip||x>=X-skip))continue;
+                        centre+=w[y*W+margin+x]!=arcade;}}
                 if(accept_wide){static mk5wide::Flash flash;   // advisory: the frame before, when its margins flash alone
                     if(const unsigned n=flash.Feed(scanout.wide_pixels(),W,H))std::cerr<<"FLASH "<<scanout.frames()-1<<" "<<n<<char(10);}
                 if(accept_wide&&std::getenv("ACCEPT_TRACE")){static int flags=-1;const auto& l=video.wide;const int now=int(l.fight)|int(l.scene)<<1|int(l.arena)<<2|int(l.whole)<<3;

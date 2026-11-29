@@ -170,6 +170,23 @@ template<class Touched> void SoftMargins(uint32_t* frame,unsigned height,bool jo
         }
     }
 }
+// A picture that stops up to short_most columns short of the arcade's edge on a straight edge, on either side: kStraight
+// lines or more end short, 9 in 10 of them at one column (a picture narrower than the screen: the power-on advisory's
+// bars in MK3, a story picture in MK2). Its soft side starts where it ends (SoftMargins, join). Dark ragged ends (doors
+// closing over a scene, art over a black background) are the picture's own and stay.
+constexpr int kStraight=32;
+inline bool StraightEnd(const uint32_t* frame,unsigned height,int short_most){
+    for(int side=0;side<2;++side){
+        std::vector<int> ends(size_t(short_most)+1);int lines=0;
+        for(unsigned y=0;y<height;++y){
+            const uint32_t* line=frame+size_t(y)*kLayerWidth;int gap=0;
+            while(gap<=short_most&&!(line[side?kWideMargin+kVisible-1-gap:kWideMargin+gap]&0xffffffu))++gap;
+            if(gap&&gap<=short_most){++lines;++ends[size_t(gap)];}
+        }
+        if(lines>=kStraight&&*std::max_element(ends.begin(),ends.end())*10>=lines*9)return true;
+    }
+    return false;
+}
 // One scenery layer's draws measured (layer registers, x in layer columns; meant: each draw's columns as the game meant
 // them): render(regs, put) calls put(layer index) for each pixel the draw writes. Its lines whose arcade columns it covers
 // whole, each with its art's ends in the margins (its outermost pixels on the line; a side where a draw reaches past the

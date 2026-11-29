@@ -111,6 +111,8 @@ public:
     const std::vector<uint32_t>& wide_pixels() const { return wide_; }
     const mk5wide::Audit& wide_audit() const { return wide_audit_; }   // the last complete frame's margins (Layer::debug)   // kWideWidth x height(), the last complete frame
     uint64_t wide_centre() const { return wide_centre_; }   // its visible pixels that differ from VRAM (0 when exact)
+    bool wide_soft() const { return wide_soft_; }   // the last complete frame has soft sides (diagnostics, not state)
+    bool wide_soft_=false;
     // Its visible pixels the background continuation filled where the arcade leaves its edge columns in the page clear's pen
     // (mk5wide::Layer::edge_fill; not counted in wide_centre).
     uint64_t wide_added() const { return wide_added_; }   // its margin pixels the shadow drew beyond the arcade's own spill
@@ -140,10 +142,13 @@ public:
             if (collecting_ && rows_==height_) {
                 complete_=work_;
                 if(wide_on_&&wide_soft_work_&&wide_work_.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
-                    mk5wide::SoftMargins(wide_work_.data(),height_,false,[&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}});
+                    // A picture that ends short of the arcade's edge on a straight edge has its soft side start where it
+                    // ends (mk5wide::StraightEnd): no black bar between the two.
+                    mk5wide::SoftMargins(wide_work_.data(),height_,mk5wide::StraightEnd(wide_work_.data(),height_,mk5wide::kSoftSkip),
+                                         [&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}});
                 }
                 if(wide_on_){wide_=wide_work_;wide_audit_=wide_audit_work_;wide_added_=wide_added_work_;wide_centre_=wide_centre_work_;
-                    wide_shift_=wide_shift_work_;wide_whole_=wide_whole_work_;}
+                    wide_shift_=wide_shift_work_;wide_whole_=wide_whole_work_;wide_soft_=wide_soft_work_;}
                 if(remastered_){
                     for(const auto pixel:blood_cover_)blood_work_[pixel]=shade_.Apply(blood_work_[pixel]);
                     presentation_=blood_work_;
