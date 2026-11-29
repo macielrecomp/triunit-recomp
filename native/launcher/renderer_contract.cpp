@@ -34,6 +34,12 @@ int main(){
         assert((at(0,360)&0xffffff)==0x00ff00&&(at(1279,360)&0xffffff)==0x00ff00);
         float x=0,y=0;r.mouse({640,360},x,y);
         assert(std::abs(x-512.f*16/9)<.01f&&std::abs(y-512)<.01f);
+        // A window wider than 16:9: the layout is centred, and with stretch() it covers the window.
+        SetWindowPos(window,nullptr,0,0,1366,720,SWP_NOZORDER);
+        const auto wide=[&]{r.begin();r.fill({0,0,1024.f*16/9,1024},{0,1,0,1});r.end(false);pixels=r.capture(w,h);};
+        wide();assert(w==1366&&(at(0,360)&0xffffff)!=0x00ff00&&(at(683,360)&0xffffff)==0x00ff00);
+        r.stretch(true);wide();assert((at(0,360)&0xffffff)==0x00ff00&&(at(1365,360)&0xffffff)==0x00ff00);
+        r.mouse({1366,720},x,y);assert(std::abs(x-1024.f*16/9)<.01f&&std::abs(y-1024)<.01f);
         std::cout<<"{\"passed\":true,\"dx12_readback\":true,\"alpha_blend\":true,\"resize\":true,\"asset_roundtrip\":true,\"missing_asset_off_monitor\":true,\"frames\":"<<r.frames()<<"}\n";
     }
     DestroyWindow(window);CoUninitialize();

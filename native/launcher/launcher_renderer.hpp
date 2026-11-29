@@ -24,6 +24,7 @@ public:
     int texture(unsigned w,unsigned h,const std::vector<uint32_t>& bgra);
     void begin();
     void bezel(bool enabled);
+    void stretch(bool enabled);   // the layout over the whole window, each axis with its own scale, instead of centred at 16:9 at most
     void quad(int texture,Rect destination,Rect uv={0,0,1,1},Color tint={},int effect=0,float time=0);
     void fill(Rect rectangle,Color color);
     // Rounded rectangle (signed distance, antialiased): filled, or an outline `border` layout pixels wide.

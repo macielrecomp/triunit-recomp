@@ -217,7 +217,7 @@ struct App {
     VideoConfig& video(){return draft.video(videoRemastered);}
     const VideoConfig& video()const{return draft.video(videoRemastered);}
     bool scaleFxActive()const{return nativeVideo()&&video().scalefx;}
-    // Widescreen: the Remastered profile of MK1, of the native MK2 and of MK3 (DISPLAY > SCREEN: TV FRAME, 4:3, WIDESCREEN).
+    // Widescreen: the Remastered profile of MK1, of the native MK2 and of MK3 (DISPLAY > SCREEN: TV FRAME, 4:3, WIDESCREEN, WIDE STRETCHED).
     bool widescreenAvailable()const{return (selected==0||(selected==1&&backend.nativeMk2Installed())||selected==2)&&videoRemastered;}
     bool gameVolumeEnabled()const{return nativeVideo();}
     int menuMusicLevel()const{
@@ -445,8 +445,9 @@ struct App {
         if(on==fullscreen)return;
         if(on){GetWindowRect(window,&placement);MONITORINFO m{};m.cbSize=sizeof(m);GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&m);SetWindowLongPtrW(window,GWL_STYLE,WS_POPUP|WS_VISIBLE);SetWindowPos(window,HWND_TOP,m.rcMonitor.left,m.rcMonitor.top,m.rcMonitor.right-m.rcMonitor.left,m.rcMonitor.bottom-m.rcMonitor.top,SWP_FRAMECHANGED);}
         else{SetWindowLongPtrW(window,GWL_STYLE,WS_POPUP|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU|WS_VISIBLE);SetWindowPos(window,nullptr,placement.left,placement.top,placement.right-placement.left,placement.bottom-placement.top,SWP_FRAMECHANGED|SWP_NOZORDER);}
-        fullscreen=on;
+        fullscreen=on;stretched();
     }
+    void stretched(){if(graphics)graphics->stretch(fullscreen&&launcher.stretch);}   // a window keeps the layout's proportions
     int hit(float x,float y)const{for(auto i=controls.rbegin();i!=controls.rend();++i)if(i->box.contains(x,y))return i->id;return -1;}
     void move(POINT point){if(!graphics)return;hitTargets();graphics->mouse(point,mx,my);int next=hit(mx,my);dragSlider();if(next!=hover){hover=next;auto c=std::find_if(controls.begin(),controls.end(),[&](const Control& v){return v.id==next;});SetCursor(LoadCursorW(nullptr,c!=controls.end()&&c->enabled?IDC_HAND:IDC_ARROW));}invalidate();}
     int sliderValue(float x,float width=260)const{return std::clamp(int(std::lround((x-969-extraWidth()/2)*100/width)),0,100);}
@@ -515,7 +516,7 @@ struct App {
         if(id==205)draft.audioLatency=draft.audioLatency==1?2:1;
         if(id==207)video().color=(video().color+1)%3;
         if(id==208)video().brightness=video().brightness==120?80:video().brightness+10;
-        if(id==209&&widescreenAvailable()){auto& v=video();if(v.widescreen){v.widescreen=false;v.bezel=true;}else if(v.bezel)v.bezel=false;else v.widescreen=true;}
+        if(id==209&&widescreenAvailable()){auto& v=video();if(v.widescreen&&v.fill){v.widescreen=v.fill=false;v.bezel=true;}else if(v.widescreen)v.fill=true;else if(v.bezel)v.bezel=false;else{v.widescreen=true;v.fill=false;}}
         else if(id==209)video().bezel=!video().bezel;
         if(id==255&&nativeVideo())video().scalefx=!video().scalefx;
         if(id==videoCas&&nativeVideo())video().cas=video().cas>=100?0:std::min(video().cas+25,100);
@@ -531,7 +532,7 @@ struct App {
         if(id==hdrHighlights&&videoControlEnabled(hdrHighlights))video().hdrHighlights=video().hdrHighlights>=100?0:video().hdrHighlights+25;
         if(id==203)draftLauncher.vsync=!draftLauncher.vsync;
         if(id==204)draftLauncher.reducedMotion=!draftLauncher.reducedMotion;
-        if(id==206)draftLauncher.fullscreen=!draftLauncher.fullscreen;
+        if(id==206){auto& l=draftLauncher;if(l.stretch)l.stretch=false;else if(l.fullscreen)l.fullscreen=false;else l.fullscreen=l.stretch=true;}   // ON, WINDOW, STRETCHED
         if(id==menuMute&&settings&&category==launcherTab)draftLauncher.musicMuted=!draftLauncher.musicMuted;
         if(id>=260&&id<=264&&settings&&category==4)changeAdjustment(id,1);
         if(id==271&&settings&&category==5&&backend.adjustmentsAvailable()){resetScoresPending=true;notice=L"Reset the saved ranking? This is immediate and cannot be undone.";}
@@ -540,7 +541,7 @@ struct App {
         if(id==210&&settings){
             if(category==launcherTab){
                 if(backend.saveLauncherPreferences(draftLauncher)){
-                    launcher=draftLauncher;borderless(launcher.fullscreen);
+                    launcher=draftLauncher;borderless(launcher.fullscreen);stretched();
                     notice=L"Launcher preferences saved.";
                     eventLog(backend.root(),"launcher-settings-saved");
                 }else notice=L"Could not save the launcher preferences.";
@@ -1120,8 +1121,8 @@ struct App {
             }else{
                 row(250,470,L"GAME SYNC",L"VRR needs G-Sync / FreeSync on in the monitor and the driver.",std::array<std::wstring,3>{L"V-SYNC",L"VRR / ADAPTIVE",L"IMMEDIATE"}[size_t(v.sync)]);
                 row(251,530,L"HIGH REFRESH",L"Shows the original frames again at the desktop refresh rate.",nativeVideo()?(v.highRefresh?L"ON":L"OFF"):L"UNAVAILABLE",nativeVideo());
-                if(widescreenAvailable())row(209,590,L"SCREEN",L"Widescreen shows the arena beyond the arcade's 4:3, without the TV frame.",
-                                             v.widescreen?L"WIDESCREEN":v.bezel?L"TV FRAME":L"4:3");
+                if(widescreenAvailable())row(209,590,L"SCREEN",L"Widescreen: the arena beyond 4:3, no TV frame. STRETCHED fills any screen.",
+                                             v.widescreen?(v.fill?L"WIDE STRETCHED":L"WIDESCREEN"):v.bezel?L"TV FRAME":L"4:3");
                 else row(209,590,L"TV FRAME",L"CRT television around the game. Your own: custom_bezel/<game>/bezel.png.",v.bezel?L"ON":L"OFF");
                 row(videoFullscreen,650,L"GAME FULLSCREEN",L"Window mode when this version starts.",v.fullscreen?L"ON":L"WINDOW",nativeVideo());
                 row(hdrMode,710,L"HDR",L"HDR10 when Windows HDR is on; brightness on DISPLAY CONTROLS > HDR.",v.hdr?L"AUTO":L"OFF",nativeVideo());
@@ -1165,7 +1166,7 @@ struct App {
             row(202,350,L"LAUNCHER FPS LIMIT",L"Unfocused: 2 FPS (10 while building). Minimized: paused.",std::to_wstring(draftLauncher.fps)+L" FPS");
             row(203,420,L"LAUNCHER V-SYNC",L"Syncs the launcher with the monitor.",draftLauncher.vsync?L"ON":L"OFF");
             row(204,490,L"REDUCE MOTION",L"Turns off fire, fog, particles and the opening fade.",draftLauncher.reducedMotion?L"ON":L"OFF");
-            row(206,560,L"LAUNCHER FULLSCREEN",L"Starts fullscreen. Esc returns to a window; F11 toggles.",draftLauncher.fullscreen?L"ON":L"WINDOW");
+            row(206,560,L"LAUNCHER FULLSCREEN",L"Starts fullscreen. STRETCHED fills any screen shape. Esc: window; F11.",!draftLauncher.fullscreen?L"WINDOW":draftLauncher.stretch?L"STRETCHED":L"ON");
             row(230,630,L"TEST LOGS",L"Opens the collection's logs folder.",L"OPEN LOGS");
             g.text(L"MENU MUSIC VOLUME",306+shift,705,18,white,.6f);
             g.text(L"Adjusts only the launcher track (custom_audio/launcher/menu.wav). SAVE to keep it.",306+shift,732,12,muted,.3f);

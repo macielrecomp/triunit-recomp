@@ -55,7 +55,7 @@ float4 ps(V v):SV_Target {
 }
 
 struct Renderer::Impl {
-    HWND window;unsigned w=0,h=0;float layout_width=baseWidth,scale=1,ox=0,oy=0;uint64_t count=0;
+    HWND window;unsigned w=0,h=0;float layout_width=baseWidth,scale=1,sx=1,sy=1,ox=0,oy=0;uint64_t count=0;bool stretched=false;
     ComPtr<ID3D12Device> device;ComPtr<ID3D12CommandQueue> queue;ComPtr<IDXGISwapChain3> swap;
     ComPtr<ID3D12DescriptorHeap> rtvs,srvs;ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;ComPtr<ID3D12RootSignature> root;ComPtr<ID3D12PipelineState> pipeline;
@@ -111,9 +111,13 @@ struct Renderer::Impl {
         RECT rect{};GetClientRect(window,&rect);unsigned nw=std::max(1L,rect.right),nh=std::max(1L,rect.bottom);if(nw==w&&nh==h)return;
         wait();for(auto& target:targets)target.Reset();check(swap->ResizeBuffers(0,nw,nh,DXGI_FORMAT_UNKNOWN,DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT),"launcher resize");w=nw;h=nh;
         auto handle=rtvs->GetCPUDescriptorHandleForHeapStart();for(unsigned i=0;i<2;++i){check(swap->GetBuffer(i,IID_PPV_ARGS(&targets[i])),"launcher buffer");device->CreateRenderTargetView(targets[i].Get(),nullptr,handle);handle.ptr+=stride;}
+        fit();
+    }
+    void fit(){
         layout_width=std::clamp(float(w)*layoutHeight/h,baseWidth,wideWidth);
-        scale=std::min(w/layout_width,h/layoutHeight);
-        ox=(w-layout_width*scale)/2;oy=(h-layoutHeight*scale)/2;
+        scale=sx=sy=std::min(w/layout_width,h/layoutHeight);   // scale: lengths with no axis (a corner radius)
+        if(stretched){sx=w/layout_width;sy=h/layoutHeight;}
+        ox=(w-layout_width*sx)/2;oy=(h-layoutHeight*sy)/2;
     }
     int add(unsigned tw,unsigned th,const std::vector<uint32_t>& pixels){
         if(recording||textures.size()>=32||tw==0||th==0||pixels.size()!=size_t(tw)*th)throw std::runtime_error("launcher invalid texture upload");
@@ -158,14 +162,15 @@ int Renderer::texture(const std::filesystem::path& path){
 void Renderer::begin(){
     p->resize();p->reset();auto* target=p->targets[p->swap->GetCurrentBackBufferIndex()].Get();p->barrier(target,D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_RENDER_TARGET);
     auto rtv=p->rtvs->GetCPUDescriptorHandleForHeapStart();rtv.ptr+=size_t(p->swap->GetCurrentBackBufferIndex())*p->stride;const float black[4]={.002f,.003f,.008f,1};p->list->OMSetRenderTargets(1,&rtv,FALSE,nullptr);p->list->ClearRenderTargetView(rtv,black,0,nullptr);
-    if(p->bezel_enabled)mk5bezel::draw(int(p->w),int(p->h),int(std::floor(p->ox)),int(std::floor(p->oy)),int(std::floor(p->ox+p->layout_width*p->scale)),int(std::floor(p->oy+layoutHeight*p->scale)),[&](int l,int t,int r,int b,float red,float green,float blue){const D3D12_RECT rect{l,t,r,b};const float color[4]={red,green,blue,1};p->list->ClearRenderTargetView(rtv,color,1,&rect);});
+    if(p->bezel_enabled)mk5bezel::draw(int(p->w),int(p->h),int(std::floor(p->ox)),int(std::floor(p->oy)),int(std::floor(p->ox+p->layout_width*p->sx)),int(std::floor(p->oy+layoutHeight*p->sy)),[&](int l,int t,int r,int b,float red,float green,float blue){const D3D12_RECT rect{l,t,r,b};const float color[4]={red,green,blue,1};p->list->ClearRenderTargetView(rtv,color,1,&rect);});
     D3D12_VIEWPORT viewport{0,0,float(p->w),float(p->h),0,1};D3D12_RECT scissor{0,0,LONG(p->w),LONG(p->h)};p->list->RSSetViewports(1,&viewport);p->list->RSSetScissorRects(1,&scissor);p->list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);p->list->SetGraphicsRootSignature(p->root.Get());auto* heap=p->srvs.Get();p->list->SetDescriptorHeaps(1,&heap);p->recording=true;
 }
 void Renderer::bezel(bool enabled){p->bezel_enabled=enabled;}
-void Renderer::quad(int id,Rect r,Rect uv,Color c,int effect,float time){r={r.x*p->scale+p->ox,r.y*p->scale+p->oy,r.w*p->scale,r.h*p->scale};p->draw(id,r,uv,c,effect,time);}
+void Renderer::stretch(bool enabled){p->stretched=enabled;p->fit();}
+void Renderer::quad(int id,Rect r,Rect uv,Color c,int effect,float time){r={r.x*p->sx+p->ox,r.y*p->sy+p->oy,r.w*p->sx,r.h*p->sy};p->draw(id,r,uv,c,effect,time);}
 void Renderer::fill(Rect r,Color c){quad(p->white,r,{0,0,1,1},c);}
 void Renderer::rounded(Rect r,float radius,Color c,float border){quad(p->white,r,{radius*p->scale,border*p->scale,0,0},c,6);}
-void Renderer::triangle(float ax,float ay,float bx,float by,float cx,float cy,Color c){p->draw(p->white,{ax*p->scale+p->ox,ay*p->scale+p->oy,bx*p->scale+p->ox,by*p->scale+p->oy},{cx*p->scale+p->ox,cy*p->scale+p->oy,0,0},c,10,0);}
+void Renderer::triangle(float ax,float ay,float bx,float by,float cx,float cy,Color c){p->draw(p->white,{ax*p->sx+p->ox,ay*p->sy+p->oy,bx*p->sx+p->ox,by*p->sy+p->oy},{cx*p->sx+p->ox,cy*p->sy+p->oy,0,0},c,10,0);}
 void Renderer::line(float ax,float ay,float bx,float by,float t,Color c){float d=std::hypot(bx-ax,by-ay);if(d<.001f)return;float dx=-(by-ay)/d*t*.5f,dy=(bx-ax)/d*t*.5f;triangle(ax+dx,ay+dy,bx+dx,by+dy,ax-dx,ay-dy,c);triangle(ax-dx,ay-dy,bx+dx,by+dy,bx-dx,by-dy,c);}
 void Renderer::text(const std::wstring& value,float x,float y,float size,Color c,float tracking){
     float origin=x;for(wchar_t ch:value){if(ch==L'\n'){x=origin;y+=size*1.45f;continue;}unsigned i=unsigned(ch)<256?unsigned(ch):unsigned('?');if(i>=32){float width=std::min(62.f,p->advances[i]+4);quad(p->font,{x,y,width/46*size,64.f/46*size},{float(i%16*64)/1024,float(i/16*64)/1024,width/1024,64.f/1024},c);}x+=p->advances[i]/46*size+tracking;}
@@ -183,7 +188,7 @@ std::vector<uint32_t> Renderer::capture(unsigned& width,unsigned& height){
 void Renderer::saveCapture(const std::filesystem::path& path){
     unsigned w=0,h=0;auto pixels=capture(w,h);ComPtr<IWICImagingFactory> factory;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)),"launcher WIC capture");ComPtr<IWICStream> stream;check(factory->CreateStream(&stream),"launcher capture stream");check(stream->InitializeFromFilename(path.c_str(),GENERIC_WRITE),"launcher capture output");ComPtr<IWICBitmapEncoder> encoder;check(factory->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder),"launcher PNG encoder");check(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache),"launcher PNG init");ComPtr<IWICBitmapFrameEncode> frame;ComPtr<IPropertyBag2> properties;check(encoder->CreateNewFrame(&frame,&properties),"launcher PNG frame");check(frame->Initialize(properties.Get()),"launcher PNG frame init");check(frame->SetSize(w,h),"launcher PNG size");auto format=GUID_WICPixelFormat32bppBGRA;check(frame->SetPixelFormat(&format),"launcher PNG pixel format");check(frame->WritePixels(h,w*4,UINT(pixels.size()*4),reinterpret_cast<BYTE*>(pixels.data())),"launcher PNG pixels");check(frame->Commit(),"launcher PNG frame commit");check(encoder->Commit(),"launcher PNG commit");
 }
-void Renderer::mouse(POINT pt,float& x,float& y)const{x=(pt.x-p->ox)/p->scale;y=(pt.y-p->oy)/p->scale;}
+void Renderer::mouse(POINT pt,float& x,float& y)const{x=(pt.x-p->ox)/p->sx;y=(pt.y-p->oy)/p->sy;}
 uint64_t Renderer::frames()const{return p->count;}
 unsigned Renderer::width()const{return p->w;}
 unsigned Renderer::height()const{return p->h;}

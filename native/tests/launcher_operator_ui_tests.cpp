@@ -111,6 +111,12 @@ void launcherFromHome(const fs::path& root){
       !migrated.launcher.fullscreen&&migrated.launcher.musicVolume==27&&migrated.launcher.musicMuted,
       "existing launcher preferences and menu volume are carried forward");
  migrated.act(211);migrated.act(210);need(readImage(ini)==original,"launcher save leaves the legacy game profile byte-exact");
+ // LAUNCHER FULLSCREEN cycles ON, WINDOW, STRETCHED; the stretch is saved with the fullscreen.
+ {App again(root);again.act(11);need(!again.draftLauncher.fullscreen,"the window choice was saved");again.act(206);
+  need(again.draftLauncher.fullscreen&&again.draftLauncher.stretch,"WINDOW cycles to STRETCHED");
+  need(again.backend.saveLauncherPreferences(again.draftLauncher)&&again.backend.loadLauncherPreferences(Config{}).stretch&&
+       again.backend.loadLauncherPreferences(Config{}).fullscreen,"the stretch is saved with the fullscreen");
+  again.act(206);need(again.draftLauncher.fullscreen&&!again.draftLauncher.stretch,"STRETCHED cycles to ON");}
 }
 int wmain(int argc,wchar_t** argv){try{
  need(argc==2||argc==3,"isolated root and optional source project required");App app(argv[1]);

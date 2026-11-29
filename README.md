@@ -172,6 +172,13 @@ Mortal Kombat, Mortal Kombat II and Mortal Kombat 3 can fill a 16:9 screen
 (*Settings > Display > Screen: Widescreen*, Remastered edition; off by default,
 which keeps the arcade's 4:3).
 
+On a screen that is not 16:9 the picture keeps its shape and is centred. A
+television driven at 4096×2160 instead of its 3840×2160 shows a black strip on
+each side: choose 3840×2160 in Windows, or pick *Screen: Wide stretched*, which
+stretches the picture over the whole screen (the launcher has the same choice in
+*Settings > Launcher > Launcher fullscreen: Stretched*). The Phosphor preset
+keeps its whole-line raster and is not stretched.
+
 - **Drawn by the game itself.** The picture gains 67 columns on each side,
   filled with what the game draws there: scenery, fighters, projectiles and
   blood, each layer with its own parallax. Nothing is stretched, mirrored or
@@ -250,7 +257,9 @@ layer: the game's state, rules and timing do not change.
   hand; highlight expansion in Remastered only).
 - The arcade runs at its own **54.7069** frames per second.
 - **Screen** per game: the CRT television frame, plain 4:3 or
-  [widescreen 16:9](#widescreen-169-remastered).
+  [widescreen 16:9](#widescreen-169-remastered), also stretched over a screen
+  of another shape.
+- The game draws in the monitor's own pixels under Windows display scaling.
 
 ### Controls
 

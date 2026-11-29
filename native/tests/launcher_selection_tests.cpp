@@ -18,7 +18,7 @@ void verifyFrameCadence(){
 auto videoValues(const VideoConfig& v){
  return std::tie(v.scanlines,v.filter,v.sync,v.color,v.brightness,v.scalefxAmount,v.scaleMode,
                  v.cas,v.bilateral,v.scalefx,v.bezel,v.highRefresh,v.smaa,v.fullscreen,
-                 v.hdr,v.hdrPaper,v.hdrPeak,v.hdrHighlights,v.widescreen);
+                 v.hdr,v.hdrPaper,v.hdrPeak,v.hdrHighlights,v.widescreen,v.fill);
 }
 template<class T>
 void cycleVideo(App& app,int id,T VideoConfig::*field,std::initializer_list<T> values){
@@ -48,9 +48,9 @@ void videoMatrix(App& app,int game){
   cycleVideo(app,251,&VideoConfig::highRefresh,{false,true});
   if(app.widescreenAvailable()){   // MK1, native MK2 and MK3, Remastered profile: SCREEN cycles TV FRAME, 4:3, WIDESCREEN
    const auto actions=app.actions();app.focus=int(std::find(actions.begin(),actions.end(),209)-actions.begin());
-   for(auto [bezel,wide]:{std::pair{true,false},{false,false},{false,true}}){
-    verify(app.video().bezel==bezel&&app.video().widescreen==wide,"SCREEN must cycle TV FRAME, 4:3 and WIDESCREEN");app.key(VK_RETURN);}
-   verify(app.video().bezel&&!app.video().widescreen,"SCREEN must wrap to the TV frame");
+   for(auto [bezel,wide,fill]:{std::tuple{true,false,false},{false,false,false},{false,true,false},{false,true,true}}){
+    verify(app.video().bezel==bezel&&app.video().widescreen==wide&&app.video().fill==fill,"SCREEN must cycle TV FRAME, 4:3, WIDESCREEN and WIDE STRETCHED");app.key(VK_RETURN);}
+   verify(app.video().bezel&&!app.video().widescreen&&!app.video().fill,"SCREEN must wrap to the TV frame");
   }else{
    cycleVideo(app,209,&VideoConfig::bezel,{true,false});
    verify(!app.video().widescreen,"widescreen stays off outside the Remastered profiles");

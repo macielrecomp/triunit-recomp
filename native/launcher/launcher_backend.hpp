@@ -28,6 +28,7 @@ struct VideoConfig {
  int hdr=1,hdrPaper=0,hdrPeak=0,hdrHighlights=0;
  bool scalefx=false,bezel=true,highRefresh=false,smaa=false,fullscreen=true;
  bool widescreen=false; // [Video.Remastered] only: the arena beyond the arcade's 4:3 (MK1_/MK2_/MK3_WIDESCREEN), no TV frame
+ bool fill=false;       // with widescreen: the 16:9 frame stretched over a screen of another shape (MK1_FILL)
 };
 // MK3 native Remastered defaults ([Video.Remastered] of the MK3 profile): BVM / 1080p (preset 4) and ScaleFX 100. The MK3
 // Original defaults are VideoConfig{}: no effect, the arcade image.
@@ -53,6 +54,7 @@ struct GameAdjustments {int difficulty=3,coinage=1;bool freePlay=false,customCoi
 struct LauncherPreferences {
  int fps=60,musicVolume=100;
  bool vsync=true,reducedMotion=false,fullscreen=true,musicMuted=false;
+ bool stretch=false; // fullscreen only: the layout stretched over a screen wider than 16:9 (saved as Fullscreen=2)
 };
 class Backend {
 public:

@@ -69,7 +69,8 @@ constexpr VideoNumber videoNumbers[]={
 };
 constexpr VideoToggle videoToggles[]={
  {"scalefx",&VideoConfig::scalefx},{"bezel",&VideoConfig::bezel},{"highrefresh",&VideoConfig::highRefresh},
- {"smaa",&VideoConfig::smaa},{"fullscreen",&VideoConfig::fullscreen},{"widescreen",&VideoConfig::widescreen}
+ {"smaa",&VideoConfig::smaa},{"fullscreen",&VideoConfig::fullscreen},{"widescreen",&VideoConfig::widescreen},
+ {"fill",&VideoConfig::fill}
 };
 constexpr VideoConfig videoDefaults;
 constexpr const wchar_t* filters[]={L"nearest",L"linear",L"sharp-bilinear",L"bicubic"};
@@ -99,7 +100,7 @@ void validate(mklauncher::Config& c,int game=0){
  if(c.gameVolume<0||c.gameVolume>100)c.gameVolume=100;
  if(!validFps(c.fps))c.fps=60;
  c.videos[0].hdrHighlights=0; // the Original edition keeps the SDR image at paper white
- c.videos[0].widescreen=false; // and the arcade's 4:3
+ c.videos[0].widescreen=c.videos[0].fill=false; // and the arcade's 4:3
  if(c.audioLatency<1||c.audioLatency>2)c.audioLatency=1;
  c.uiVolume=0; // Legacy key; coin feedback follows the Windows output volume.
  // MK2 v1 (authenticated core) has neither the remastered music nor the native presenter options; MK3 has the native
@@ -262,6 +263,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  {const auto text=mk5controls::format(controls);values[L"MK1_CONTROLS"]=std::wstring(text.begin(),text.end());}
  values[L"MK1_AUDIO_LATENCY"]=c.audioLatency==2?L"safe":L"balanced";values[L"MK1_MUSIC_MODE"]=c.remastered?L"remastered":L"original";values[L"MK1_GRAPHICS_VALIDATE"]=validateGraphics?L"1":L"0";
  if(c.remastered)values[L"MK1_MUSIC_DIRECTORY"]=music.wstring();
+ values[L"MK1_FILL"]=widescreen&&v.fill?L"1":L"0";
  if(widescreen)values[widescreen]=L"1";   // MK1_WIDESCREEN, MK2_WIDESCREEN or MK3_WIDESCREEN: the game's Remastered launch only
  std::vector<wchar_t> block;for(const auto& value:values){const auto row=value.first+L"="+value.second;block.insert(block.end(),row.begin(),row.end());block.push_back(0);}block.push_back(0);return block;
 }
@@ -629,7 +631,7 @@ LauncherPreferences Backend::loadLauncherPreferences(const Config& legacy)const{
     if(!validFps(result.fps))throw std::runtime_error("invalid launcher FPS");
     result.vsync=preference(data,"VSync=",0,1)!=0;
     result.reducedMotion=preference(data,"ReducedMotion=",0,1)!=0;
-    result.fullscreen=preference(data,"Fullscreen=",0,1)!=0;
+    const int full=preference(data,"Fullscreen=",0,2);result.fullscreen=full!=0;result.stretch=full==2;
    }
    std::string extra;if(data>>extra)throw std::runtime_error("unexpected launcher preference");
    return result;
@@ -658,7 +660,7 @@ bool Backend::saveLauncherPreferences(const LauncherPreferences& preferences)con
   std::ostringstream text;
   text<<"Volume="<<preferences.musicVolume<<"\r\nMuted="<<int(preferences.musicMuted)
       <<"\r\nFPS="<<preferences.fps<<"\r\nVSync="<<int(preferences.vsync)
-      <<"\r\nReducedMotion="<<int(preferences.reducedMotion)<<"\r\nFullscreen="<<int(preferences.fullscreen)<<"\r\n";
+      <<"\r\nReducedMotion="<<int(preferences.reducedMotion)<<"\r\nFullscreen="<<(preferences.fullscreen?1+int(preferences.stretch):0)<<"\r\n";
   writePreferences(root_/launcherPreferencesFile,text.str());
   return true;
  }catch(const std::exception& error){std::clog<<"launcher preferences save failed: "<<error.what()<<'\n';return false;}
