@@ -407,6 +407,16 @@ bool Mk5LiveVideo::WidePlane(){
         draws.push_back(r);
         if(wide.debug)wide.notes.push_back({uint16_t(e.layer),uint32_t(r[2]|uint32_t(r[3])<<16),uint16_t(r[5]&0x1ff),int16_t(a+mk5wide::kExtra),int16_t(b+mk5wide::kExtra),wide_camera});
     }
+    {   // a picture fixed to the screen keeps its edge on the wide picture's (mk5wide::Layer::backdrop)
+        int lo=1<<30,hi=-(1<<30);for(const auto& [a,b]:meant){lo=std::min(lo,a-kOrigin);hi=std::max(hi,b-kOrigin);}
+        if(const int by=wide.BackdropShift(wide_slot,lo,hi)){
+            const auto move=[by](uint16_t x){return uint16_t((x&~0x3ffu)|((x+by)&0x3ff));};
+            for(auto& r:draws)r[4]=move(r[4]);
+            for(auto& e:wide_plane)e.regs[4]=move(e.regs[4]);
+            for(auto& m:meant){m.first+=by;m.second+=by;}
+            wide.Whole();
+        }
+    }
     auto band=mk5wide::MeasureBand(uint16_t(wide_plane.front().layer),draws,meant,[&](const std::array<uint16_t,18>& r,auto&& put){
         DmaShape d;if(!Shape(r,gfx,d))return false;
         Blit(r,d,gfx,[&](size_t dest,uint16_t){put(dest);},kCanvas);return true;},[](size_t,int,int){},kCanvas,kOrigin,&wide.shapes,wide.debug);

@@ -364,6 +364,22 @@ struct Layer {
     std::array<std::array<int,2>,10> anchor=NoAnchor();std::array<uint8_t,10> alone{};
     static std::array<std::array<int,2>,10> NoAnchor(){std::array<std::array<int,2>,10> a;a.fill({kNoLow,0});return a;}
     template<class A> void EvenFields(A& a){a(anchor,alone,ending);for(auto& b:bands)a(b.ends,b.gradient,b.ended);}   // save-state fields of the games with `even` and `edges`
+    // backdrop (MK1; the game's configuration, not state): a far plane the arcade holds still while the world moves (or
+    // not seen moving yet) is a picture fixed to the screen. Where its art ends in the shadow's left margin, at or past the
+    // arcade's edge (an end the arcade never shows), and its other end is on the arcade's screen, the build draws it with
+    // that end on the wide picture's edge; the same on the right. The Courtyard's mountain starts at the arcade's left edge
+    // and ends behind the pagoda (issue #16): the wide picture showed its cut 67 columns in, with the page's sky beside it.
+    // Decided from the build's own draws (no state, no lag): with the camera still the shift is the same build after build.
+    bool backdrop=false;
+    // The columns to move a far list's draws by: [lo, hi) their layer columns, slot its scroll slot (-1: none).
+    int BackdropShift(int slot,int lo,int hi)const{
+        if(!backdrop||!even||slot<0||!limits[2]||lo>=hi)return 0;
+        const Ratio& r=ratio[std::min(size_t(slot),ratio.size()-1)];
+        if(r.world&&r.plane)return 0;   // the game scrolls it
+        if(lo>0&&lo<=kWideMargin&&hi<=kWideMargin+kVisible)return -lo;
+        if(hi<kLayerWidth&&hi>=kWideMargin+kVisible&&lo>=kWideMargin)return kLayerWidth-hi;
+        return 0;
+    }
     // A scroll slot's velocity and the world's in this pass: the plane's ratio while the world moves.
     void Velocity(unsigned slot,int32_t velocity,int32_t world_velocity){
         NewArena();slot=std::min(slot,unsigned(ratio.size()-1));

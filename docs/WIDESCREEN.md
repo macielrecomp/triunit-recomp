@@ -5,7 +5,8 @@ middle and 67 more on each side. It is purely visual: the game runs exactly as i
 are the arcade frame, bit for bit, with three exceptions: near an arena's ends in a fight, where the wide picture stops at
 the end of the arena's art instead of showing black beside it (see *Arena ends* below); in a fight of MK1 and MK2, the
 planes behind the fighters, which move a little slower than in the arcade away from the arena's middle (see *Far planes
-move at an even pace*); and, in MK1 and MK3, where a scenery block is entering the arcade's screen and the arcade has
+move at an even pace*), and MK1's backdrops fixed to the screen (see *A backdrop fixed to the screen keeps its edge*);
+and, in MK1 and MK3, where a scenery block is entering the arcade's screen and the arcade has
 not drawn it yet (see *Blocks entering the screen*).
 MK3 runs on another board (the Wolf Unit) and its arenas are built differently: what it shares with the other two
 games and what it does its own way is in *MK3* below.
@@ -75,6 +76,12 @@ centre does, and only there:
   keeps the arcade's place, and a plane that moves by itself (seen moving with the world still) keeps the arcade's
   scroll. Up to v0.12.0 each plane was instead held, with a slow-down, where its own art ended: planes with less art
   stopped well before the others, and rows of one crowd slid against each other while the screen scrolled.
+- **A backdrop fixed to the screen keeps its edge (MK1).** A far plane the arcade holds still while the world moves
+  is a picture fixed to the screen. Where its art ends at or past one edge of the arcade's screen (an end the arcade
+  never shows) and its other end is on that screen, the wide picture moves the plane by up to 67 columns so that end
+  stands on the wide picture's edge. The Courtyard's mountain starts at the arcade's left edge and ends behind the
+  pagoda: up to v0.16.0 the wide picture showed its cut 67 columns in, with the sky beside it (issue #16). A plane not
+  seen moving yet (before the fighters first walk) is treated alike; one the game scrolls follows the even pace above.
 - **Such frames come from the shadow's draws.** In a frame whose wide camera is not the arcade's, or with a far plane
   away from the arcade's place (in MK1 and MK2, nearly every frame of a fight), the world of the whole picture comes
   from the shadow pass, and the HUD from the real draws. The acceptance tests count these frames apart.

@@ -93,7 +93,7 @@ private:
             if(enabled==present)return;
             const bool blood=!blood_layer.empty();wide.Reset();wide_walk_drawn=wide_walk=wide_streaming=false;
             wide_staged.clear();wide_cursor=0;wide_wrap.clear();wide_frames=0;
-            if(enabled)wide.Enable(m.vram,blood);
+            if(enabled){wide.Enable(m.vram,blood);wide.backdrop=true;}
         }
     }
     void DrawBlood(const ResetTrace&, bool arena_visible);
@@ -131,7 +131,7 @@ public:
     uint32_t FillXY(ResetTrace&);
     // Widescreen. EnableWide before the run; the runner drives the frame (WideFrame, WideEndUnbuilt) and the shadow pass
     // (WideBegin, WideList, ShadowWrite/ShadowRead for its DMA registers, WideEnd).
-    void EnableWide(const std::vector<uint8_t>& program){wide_rom=&program;wide.Enable(m.vram,!blood_layer.empty());}
+    void EnableWide(const std::vector<uint8_t>& program){wide_rom=&program;wide.Enable(m.vram,!blood_layer.empty());wide.backdrop=true;}
     bool WideEnabled()const{return wide.Enabled();}
     const mk5wide::Layer<uint8_t>& WideLayer()const{return wide;}
     uint32_t WideBloodPixel(size_t index)const{const auto shade=wide.blood.empty()?0:wide.blood[index];return shade?blood_sprite.colors[shade]:0;}
