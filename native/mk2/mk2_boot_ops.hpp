@@ -315,13 +315,17 @@ public:
             value = uint16_t(program.graphics.at(byte) | (uint16_t(program.graphics.at(byte + 1)) << 8));
         }
         else if (address <= 0x003ffff0) value = out.video.ReadVram(address, s.board);
-        // T-unit main_map: this entire read window is unmapped with high pull-ups.
-        else if (address >= 0x00400000 && address <= 0x00fffff0) value = 0xffff;
         else if (address == 0x01600000 || address == 0x01600010 || address == 0x01600020 ||
                  address == 0x01600030 || address == 0x01600040)
             value = s.board.ReadBootInput(address);
-        else throw std::runtime_error("MK2 boot read outside translated memory: PC " +
-                                      std::to_string(s.next_pc) + "; address " + std::to_string(address));
+        // Read handlers of the pinned mk2 map not modelled here: DCS state/data, the ROM mirror, TMS I/O past DPYADR.
+        else if (address == 0x01d00010 || address == 0x01d01020 || address == 0x01d01030 ||
+                 (address >= 0x1f800000 && address <= 0x1ffffff0) || address >= 0xc0000000)
+            throw std::runtime_error("MK2 boot read outside translated memory: PC " +
+                                     std::to_string(s.next_pc) + "; address " + std::to_string(address));
+        // Anything else has no read handler: the T-unit main_map is unmap_value_high (pull-ups). L3.1 reaches this at
+        // FF9B36F0, which dereferences a word of another process's data (01A3D600 in a user's session).
+        else value = 0xffff;
         Record('r', address, value); return value;
     }
     uint32_t Read8(uint32_t address) {

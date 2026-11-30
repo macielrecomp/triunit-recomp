@@ -40,8 +40,13 @@ class FirstFightOpsTests(unittest.TestCase):
     }
     s.status=0x00200000;
     if(o.ReadField(0x00999810,0)!=0xffffffff || o.ReadField(0x00fffff0,0)!=0x4567ffff)return 6;
+    // A user's L3.1 session on The Portal reached FF9B36F0 with 01A3D600: no read handler between palette and DMA either.
+    for(uint32_t address:{0x01500000u,0x01880000u,0x01a3d600u,0x01a3d100u,0x01b00000u,0x01d81060u,0x01fffff0u,0x08000000u}) {
+        out->bus.clear();
+        if(o.Read16(address)!=0xffff || out->bus.size()!=1 || out->bus[0].value!=0xffff)return 9;
+    }
     s.status=0x5a200015;out->bus.clear();
-    for(uint32_t address:{0x00400001u,0x01500000u}) {
+    for(uint32_t address:{0x00400001u,0x01d01020u,0x1f800000u,0xc00001f0u}) {
         bool rejected=false;try{o.Read16(address);}catch(const std::runtime_error&){rejected=true;}
         if(!rejected || !out->bus.empty())return 7;
     }
@@ -120,7 +125,7 @@ class FirstFightOpsTests(unittest.TestCase):
     if(out->bus[out->bus.size()-2].address_bit!=0x024a5bc0 ||
        out->bus.back().address_bit!=0x024a5bd0) return 4;
     const auto count=out->bus.size();const auto control=s.board.video_control;
-    for(uint32_t address:{0x01fffff0u,0x08000000u,0x02000001u}) {
+    for(uint32_t address:{0x02000001u}) {   // 01FFFFF0 and 08000000 have no handler: pull-ups (unmapped test)
         bool rejected=false;try{o.Read16(address);}catch(const std::runtime_error&){rejected=true;}
         if(!rejected || out->bus.size()!=count) return 5;
     }

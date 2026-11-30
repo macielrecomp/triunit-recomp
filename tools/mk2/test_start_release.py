@@ -174,9 +174,8 @@ int main() { try {
        s.cycles!=3 || s.instructions!=1 || s.next_pc!=0x110 || out->bus.size()!=1 ||
        out->bus[0].pc!=0x100 || out->bus[0].address_bit!=0x01def920 ||
        out->bus[0].value!=2 || out->bus[0].cycle!=0) return 2;
-    bool rejected=false;
-    try { o.Read16(0x01def940); } catch(const std::runtime_error&) { rejected=true; }
-    if(!rejected || out->bus.size()!=1) return 3;
+    // Past the protection window there is no read handler: main_map pull-ups.
+    if(o.Read16(0x01def940)!=0xffff || out->bus.size()!=2) return 3;
 ''')
 
     def test_setf_one_preserves_other_status_bits_and_costs_two_cycles(self):
