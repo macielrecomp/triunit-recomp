@@ -34,6 +34,7 @@
 #include <unordered_map>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
@@ -117,6 +118,7 @@ class LargeStore {
     std::mutex mutex;std::condition_variable wake;
     std::map<uint64_t,Entry> known;   // every layer asked for; without art: not read yet, or it has no picture
     std::deque<std::pair<uint64_t,mk5presentation::FighterLayer>> asked;
+    std::unordered_map<uint64_t,uint64_t> shown;   // frames each layer was drawn in this session, for <folder>/seen.txt
     size_t bytes=0;uint64_t clock=0;unsigned pending=0;bool stop=false;
     std::thread worker;
     static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const mk5presentation::FighterLayer& layer){
@@ -177,16 +179,34 @@ class LargeStore {
         lock.unlock();factory.Reset();
         if(SUCCEEDED(com))CoUninitialize();
     }
+    // <folder>/seen.txt, lines "<key> <frames>": every session's frames per layer added up. The tool draws the most seen
+    // pending layers first and the launcher shows the share of those frames that already have a picture.
+    void Count()const{
+        const auto path=folder/L"seen.txt",partial=folder/L"seen.tmp";
+        std::unordered_map<uint64_t,uint64_t> total=shown;
+        {std::ifstream old(path);std::string key;uint64_t frames=0;
+         while(old>>key>>frames)total[std::strtoull(key.c_str(),nullptr,16)]+=frames;}
+        {std::ofstream file(partial,std::ios::binary);char line[48];
+         for(const auto& [key,frames]:total){
+             const int size=std::snprintf(line,sizeof line,"%016llx %llu\n",static_cast<unsigned long long>(key),static_cast<unsigned long long>(frames));
+             file.write(line,size);
+         }
+         file.close();if(!file){std::error_code ignored;std::filesystem::remove(partial,ignored);return;}}
+        std::error_code failed;std::filesystem::rename(partial,path,failed);
+    }
 public:
     explicit LargeStore(std::filesystem::path where):folder(std::move(where)),worker([this]{Work();}){}
-    ~LargeStore(){{std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();}
+    ~LargeStore(){
+        {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();
+        if(!shown.empty())try{Count();}catch(...){}   // a full disk loses this session's counts, nothing else
+    }
     // The layer's picture if it is in memory. The first call for a layer asks the worker for it.
     Art Find(const mk5presentation::FighterLayer& layer){
         const auto key=mk5presentation::LayerKey(layer);
         std::lock_guard<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
         if(fresh){asked.emplace_back(key,layer);wake.notify_one();}
-        entry->second.used=++clock;
+        entry->second.used=++clock;++shown[key];
         return entry->second.art;
     }
 };

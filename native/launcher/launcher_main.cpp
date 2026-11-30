@@ -699,7 +699,7 @@ struct App {
         nextPoll=now+200;bool was=backend.running();backend.poll();
         if(now>=fightersDue){   // the 8x poses left
             fightersDue=now+2000;auto note=backend.fightersNote();const auto p=backend.fightersProgress();
-            if(note!=fightersNote||std::tie(p.state,p.game,p.done,p.total,p.minutes)!=std::tie(fighters.state,fighters.game,fighters.done,fighters.total,fighters.minutes)){fightersNote=std::move(note);fighters=p;invalidate();}
+            if(note!=fightersNote||std::tie(p.state,p.game,p.done,p.total,p.minutes,p.shown)!=std::tie(fighters.state,fighters.game,fighters.done,fighters.total,fighters.minutes,fighters.shown)){fightersNote=std::move(note);fighters=p;invalidate();}
         }
         if(finishing&&!backend.drawingFighters()){DestroyWindow(window);return;}
         // Setup queue: advance it, show its status, and re-check the games once a run ends.
@@ -1057,11 +1057,14 @@ struct App {
         const auto time=p.minutes>=60?std::to_wstring(p.minutes/60)+L" h "+std::to_wstring(p.minutes%60)+L" min":std::to_wstring(p.minutes)+L" min";
         const std::wstring title=p.state==P::drawing?L"DRAWING NEW FIGHTER POSES AT 8X  /  "+std::wstring(compatibleGames.at(size_t(p.game)).name)
             :p.state==P::paused?L"8X FIGHTER POSES PAUSED WHILE A GAME RUNS":p.state==P::ready?L"8X FIGHTER POSES READY":L"8X FIGHTER POSES STOPPED";
-        const std::wstring line=p.state==P::drawing?std::to_wstring(p.done)+L" of "+std::to_wstring(p.total)+L" poses  /  "+(p.minutes?L"about "+time+L" left":std::wstring(L"timing the first pose..."))+L"  /  PLAY pauses it until the game closes."
-            :p.state==P::paused?std::to_wstring(p.left)+L" poses left: drawing resumes when the game closes."
+        // With the game's counts the bar is the share of the frames played that are already 8x: the most seen poses go first.
+        const std::wstring played=p.shown<0?std::wstring():std::to_wstring(p.shown)+L"% of what you played is 8x  /  ";
+        const std::wstring line=p.state==P::drawing?(p.shown<0?std::to_wstring(p.done)+L" of "+std::to_wstring(p.total)+L" poses":played+std::to_wstring(p.left)+L" poses left")
+                +L"  /  "+(p.minutes?L"about "+time+L" left":std::wstring(L"timing the first pose..."))+(p.shown<0?L"  /  PLAY pauses it until the game closes.":L"  /  PLAY pauses it.")
+            :p.state==P::paused?played+std::to_wstring(p.left)+L" poses left: drawing resumes when the game closes."
             :p.state==P::ready?std::to_wstring(p.done)+L" new poses drawn at 8x."+(p.full?L" A game's 8x pictures reached 2 GB: its new poses stay at 4x.":L"")
             :fightersNote;
-        const float split=r.w*.56f,fraction=p.total?float(p.done)/float(p.total):0;
+        const float split=r.w*.56f,fraction=p.shown>=0?float(p.shown)/100.f:p.total?float(p.done)/float(p.total):0;
         g.text(fit(title,13,split-30),r.x+18,r.y+9,13,gold,1);
         g.text(fit(line,13,split-30),r.x+18,r.y+29,13,p.state==P::failed?gold:white,.1f);
         const Rect bar{r.x+split,r.y+20,r.w-split-96,12};g.rounded(bar,6,fieldFill);g.rounded(bar,6,panelEdge,1);

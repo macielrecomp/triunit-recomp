@@ -47,7 +47,7 @@ class Matte(unittest.TestCase):
     def test_cut_out_moves_only_near_its_outline(self):
         rng = np.random.default_rng(3); rgb = picture(rng, 20, 20)
         alpha = np.zeros((20, 20), bool); alpha[3:17, 4:15] = True; alpha[8:10, 15:19] = True
-        blur = lambda x: ndimage.gaussian_filter(x.repeat(4, 0).repeat(4, 1), (3, 3, 0))   # a 4x "network" that softens edges
+        blur = lambda *xs: [ndimage.gaussian_filter(x.repeat(4, 0).repeat(4, 1), (3, 3, 0)) for x in xs]   # a 4x "network" that softens edges
         part, cover = sprites.matte(rgb, alpha, blur, blur)
         m = sprites.MARGIN; whole = np.pad(alpha, m); big = lambda mask: mask.repeat(8, 0).repeat(8, 1)
         self.assertEqual(cover.shape, ((20 + 2 * m) * 8, (20 + 2 * m) * 8)); self.assertEqual(part.shape, cover.shape + (3,))
@@ -74,8 +74,10 @@ class Networks(unittest.TestCase):
         y = conv(x, p['body.0.weight'], p['body.0.bias']); y = np.where(y >= 0, y, p['body.1.weight'] * y)
         y = conv(y, p['body.2.weight'], p['body.2.bias'])
         h, w = y.shape[:2]; y = y.reshape(h, w, 3, 4, 4).transpose(0, 3, 1, 4, 2).reshape(h * 4, w * 4, 3) + x.repeat(4, 0).repeat(4, 1)
-        got = networks.Net(p)(x[8:-8, 8:-8])
+        net = networks.Net(p); got = net(x[8:-8, 8:-8])
         self.assertLess(np.abs(got - np.clip(y[32:-32, 32:-32], 0, 1)).max(), 1e-4)
+        pair = net(x[8:-8, 8:-8], 1 - x[8:-8, 8:-8])   # two pictures of one size in one run: each as if alone
+        self.assertLess(max(np.abs(pair[0] - got).max(), np.abs(pair[1] - net(1 - x[8:-8, 8:-8])).max()), 1e-5)
 
     def test_residual_dense_graph(self):
         rng = np.random.default_rng(5); c, g = 4, 2

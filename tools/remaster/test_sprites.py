@@ -14,7 +14,7 @@ class Exchange(unittest.TestCase):
     def test_a_pending_layer_becomes_its_8x_picture(self):
         w, h = 12, 9
         argb = np.zeros((h, w), '<u4'); argb[1:8, 2:11] = 0xff204060; argb[3:6, 5:8] = 0xffe0a010
-        enlarge = lambda picture: faithful.near(picture, 4)
+        enlarge = lambda *pictures: [faithful.near(p, 4) for p in pictures]   # the networks' form: pictures of one size, one run
         with tempfile.TemporaryDirectory() as folder:
             pending = Path(folder) / 'pending'; pending.mkdir()
             (pending / '00000000000000ab.layer').write_bytes(np.array([sprites.MAGIC, w, h], '<u4').tobytes() + argb.tobytes())
@@ -39,11 +39,19 @@ class Exchange(unittest.TestCase):
         deep = rgba[(4 + k) * 8:(5 + k) * 8, (6 + k) * 8:(7 + k) * 8, :3].reshape(-1, 3).mean(0)
         self.assertTrue(np.abs(deep - (0xe0, 0xa0, 0x10)).max() <= 8, deep)          # red first: the game's ARGB word order
 
+    def test_the_layers_seen_in_the_most_frames_are_drawn_first(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pending = Path(folder) / 'pending'; pending.mkdir()
+            for name in ('a', 'b', 'c', 'd'): (pending / f'{name}.layer').write_bytes(b'')
+            (Path(folder) / 'seen.txt').write_text('b 5\nc 40\nx 9\nbad line\nd -3\n')
+            self.assertEqual([p.stem for p in sprites.queue(folder)], ['c', 'b', 'a', 'd'])   # unknown or unreadable: by name
+
     def test_strength_mixes_in_the_bicubic_picture_and_keeps_the_rules(self):
         rng = np.random.default_rng(3); w, h = 20, 16
         alpha = np.zeros((h, w), bool); alpha[2:14, 3:17] = True; alpha[2:5, 3:8] = False
         rgb = (np.round(rng.uniform(.2, .9, (h, w, 3)) * 31) / 31).astype(np.float32) * alpha[:, :, None]
-        enlarge = lambda picture: np.clip(faithful.near(picture, 4) + rng.normal(0, .05, (picture.shape[0] * 4, picture.shape[1] * 4, 3)), 0, 1).astype(np.float32)
+        noisy = lambda picture: np.clip(faithful.near(picture, 4) + rng.normal(0, .05, (picture.shape[0] * 4, picture.shape[1] * 4, 3)), 0, 1).astype(np.float32)
+        enlarge = lambda *pictures: [noisy(p) for p in pictures]
         pad = lambda v: np.pad(v, ((sprites.MARGIN,) * 2,) * 2 + ((0, 0),) * (v.ndim - 2))
         index = ndimage.distance_transform_edt(~pad(alpha), return_indices=True)[1]; body = pad(rgb)[index[0], index[1]]
         loose = np.where(ndimage.binary_erosion(pad(alpha), iterations=2), faithful.STEP, 1.0)[:, :, None].astype(np.float32)

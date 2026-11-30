@@ -249,6 +249,9 @@ int main(int argc,char** argv){try{
       report.find("\"large_fighter_frames\":0")==std::string::npos||report.find("\"bicubic_fighter_validation_frames\":1")==std::string::npos||
       report.find("\"gpu_validation_mismatches\":0")==std::string::npos)
     throw std::runtime_error("A fighter without an 8x version was not shown at 4x and left for the tool: "+report);
+   std::ifstream counts(folder/L"seen.txt");std::string name;uint64_t frames=0;   // written when the window closed
+   if(!(counts>>name>>frames)||name!=std::string(key,key+16)||!frames)
+    throw std::runtime_error("The window did not count the frames the layer was drawn in (seen.txt)");
   }
   std::vector<uint32_t> art(56*48);   // (3+4)x(2+4) original pixels at 8x: opaque over the layer's own pixels, a ramp around
   for(unsigned y=0;y<48;++y)for(unsigned x=0;x<56;++x){

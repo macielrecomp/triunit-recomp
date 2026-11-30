@@ -7,12 +7,16 @@ runs. The graph is built here from the weights; float32 only (float16 moved the 
 
 Needs numpy, onnx and onnxruntime (onnxruntime-directml uses the GPU; the CPU package works, about 60 times slower).
 """
-import hashlib, io, pickle, zipfile
+import hashlib, io, pickle, threading, zipfile
 from pathlib import Path
 from collections import OrderedDict
 import numpy as np
 from .provide import WEIGHTS
 PAD = 8   # original pixels of edge repeated around a picture, so that its border is not the network's border
+# One network runs at a time in a process: two sessions running at once on the DirectML device removed it (30/11/2026).
+# A run costs much more than its pixels, so a sprite's two pictures go in one run; the input keeps the picture's own size
+# (rounding sizes up with more edge changed the drawn poses by up to 57/255).
+GPU = threading.Lock()
 
 
 class _Storage:
@@ -72,22 +76,24 @@ def graph(p):
         for i in range(1 + max(int(k.split('.')[1]) for k in p)):
             y = conv(y, f'body.{i}') if f'body.{i}.bias' in p else op('PRelu', [y, const(p[f'body.{i}.weight'].reshape(-1, 1, 1))])
         out = op('Add', [op('DepthToSpace', [y], blocksize=4, mode='CRD'), up('x', 4)])
-    g = h.make_graph(nodes, 'net', [h.make_tensor_value_info('x', T.FLOAT, [1, 3, 'h', 'w'])], [h.make_tensor_value_info(out, T.FLOAT, None)], inits)
+    g = h.make_graph(nodes, 'net', [h.make_tensor_value_info('x', T.FLOAT, ['n', 3, 'h', 'w'])], [h.make_tensor_value_info(out, T.FLOAT, None)], inits)
     model = h.make_model(g, opset_imports=[h.make_opsetid('', 17)]); model.ir_version = 9
     return model.SerializeToString()
 
 
 class Net:
-    """A network as a function: picture (h x w x 3, float32 0..1) -> 4x picture."""
+    """A network as a function: picture (h x w x 3, float32 0..1) -> 4x picture; several pictures of one size -> a list of
+    them, in one run. Threads may share it (GPU)."""
     def __init__(self, params):
         import onnxruntime as ort
         options = ort.SessionOptions(); options.log_severity_level = 3
         wanted = [name for name in ('DmlExecutionProvider', 'CPUExecutionProvider') if name in ort.get_available_providers()]
         self.session = ort.InferenceSession(graph(params), options, providers=wanted)
-    def __call__(self, picture):
-        x = np.pad(picture, ((PAD, PAD), (PAD, PAD), (0, 0)), mode='edge').transpose(2, 0, 1)[None].astype(np.float32)
-        y = self.session.run(None, {'x': x})[0][0].transpose(1, 2, 0)
-        return np.clip(y[PAD * 4:-PAD * 4, PAD * 4:-PAD * 4], 0, 1)
+    def __call__(self, *pictures):
+        x = np.stack([np.pad(p, ((PAD, PAD), (PAD, PAD), (0, 0)), mode='edge') for p in pictures]).transpose(0, 3, 1, 2).astype(np.float32)
+        with GPU: y = self.session.run(None, {'x': x})[0].transpose(0, 2, 3, 1)
+        out = [np.clip(v[PAD * 4:-PAD * 4, PAD * 4:-PAD * 4], 0, 1) for v in y]
+        return out[0] if len(out) == 1 else out
 
 
 def nets(folder):

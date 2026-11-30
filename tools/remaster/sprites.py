@@ -14,6 +14,8 @@ layer it has no 8x version of in <folder>/pending and draws it from <folder>/<ke
 game draws without a version, and brings the mix under the two rules again: 1 is the networks' picture.
 A folder holds LIMIT bytes of pictures at most: at it no more are drawn (the layers stay pending) and the command exits 2.
 """
+import os, threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -28,8 +30,24 @@ LIMIT = 2 << 30  # bytes of pictures a game's folder holds (the user's choice, 2
                  # because only the game knows which pictures it draws and the oldest are the commonest poses
 
 
+WORKERS = max(1, min(4, (os.cpu_count() or 2) - 1))   # 4: 1.10 s a pose, 7: 1.03 s and 1.2 GB of memory (30/11/2026, RTX 4070 Ti SUPER)
+
+
 def used(folder):
     return sum(p.stat().st_size for p in Path(folder).glob('*.png'))
+
+
+def seen(folder):
+    """Frames each layer was drawn in, over every session: <folder>/seen.txt, written by the game when it closes."""
+    try: rows = (line.split() for line in (Path(folder) / 'seen.txt').read_text().splitlines())
+    except OSError: return {}
+    return {row[0]: int(row[1]) for row in rows if len(row) == 2 and row[1].isdigit()}
+
+
+def queue(folder):
+    """The pending layers, the ones seen in the most frames first: a few minutes of drawing cover most of the screen."""
+    frames = seen(folder)
+    return sorted((Path(folder) / 'pending').glob('*.layer'), key=lambda p: (-frames.get(p.stem, 0), p.name))
 
 
 def plain(rgb, alpha):
@@ -61,35 +79,42 @@ def matte(rgb, alpha, large, light, strength=1.0):
         return np.clip(whole - (1 - a) * carried, 0, a), a
 
     def stage(s, part, cover, run):
-        black, white = run(part), run(part + 1 - cover)
+        black, white = run(part, part + 1 - cover)
         return settle(s, black, np.clip(1 - (white - black).mean(2), 0, 1))
 
     part, cover = stage(4, body * alpha[:, :, None], alpha[:, :, None].astype(np.float32), large)
-    part, cover = stage(8, part, cover, lambda x: down(light(x), 2))
+    part, cover = stage(8, part, cover, lambda *x: [down(v, 2) for v in light(*x)])
     if flat: part, cover = settle(8, strength * part + (1 - strength) * flat[0], strength * cover[:, :, 0] + (1 - strength) * flat[1])
     return part, cover[:, :, 0]
 
 
-def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT):
+def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT, workers=WORKERS):
     """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
     <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
     PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw.
     `strength`: see matte. Without networks the picture is plain bicubic: the stand-in of tools/remaster/acceptance.py,
-    which needs no weight file. It stops, leaving the rest pending, once the folder's pictures reach `limit` bytes."""
+    which needs no weight file. It stops, leaving the rest pending, once the folder's pictures reach `limit` bytes.
+    `workers` layers are drawn at once (threads: the rules run on the processor's cores while the GPU runs a network)."""
     if not 0 <= strength <= 1: raise ValueError('strength must be from 0 to 1')
-    done = 0; held = used(folder)
-    for path in sorted((Path(folder) / 'pending').glob('*.layer')):
-        if held >= limit: break
+    held = [used(folder)]; lock = threading.Lock()
+
+    def draw(path):
+        if held[0] >= limit: return 0
         raw = path.read_bytes(); data = np.frombuffer(raw[:len(raw) & ~3], '<u4')
-        if len(data) < 4 or data[0] != MAGIC or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): continue   # not a whole layer
+        if len(data) < 4 or data[0] != MAGIC or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): return 0   # not a whole layer
         argb = data[3:].reshape(int(data[2]), int(data[1]))
         rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
         part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
         cut = (MARGIN - KEEP) * 8
         rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
-        target = Path(folder) / (path.stem + '.png'); partial = target.with_suffix('.tmp')   # whole or absent for the game
-        Image.fromarray(rgba).save(partial, 'PNG'); partial.replace(target); path.unlink(); done += 1; held += target.stat().st_size
-    return done
+        target = Path(folder) / (path.stem + '.png'); partial = Path(folder) / (path.stem + '.tmp')   # whole or absent for the game
+        Image.fromarray(rgba).save(partial, 'PNG')
+        with lock:   # the limit holds exactly: a picture finished once the folder is full is dropped, its layer stays pending
+            if held[0] >= limit: partial.unlink(); return 0
+            partial.replace(target); path.unlink(); held[0] += target.stat().st_size
+        return 1
+
+    with ThreadPoolExecutor(workers) as pool: return sum(pool.map(draw, queue(folder)))
 
 
 if __name__ == '__main__':

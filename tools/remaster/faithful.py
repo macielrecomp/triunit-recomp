@@ -33,8 +33,10 @@ def hold(picture, original, s, tolerance=STEP, rounds=16):
     """`picture` (s times `original`, float32 0..1, h x w x c) brought under the two rules."""
     lo, hi = _range(original, s)
     v = np.clip(picture, lo, hi); h, w = v.shape[:2]
-    for _ in range(rounds):   # the correction spread smoothly, then the range rule
-        v = np.clip(v + _spread(_excess(original - down(v, s), tolerance), w, h), lo, hi)
+    for _ in range(rounds):   # the correction spread smoothly, then the range rule; none left: the rounds after change nothing
+        r = _excess(original - down(v, s), tolerance)
+        if not r.any(): break
+        v = np.clip(v + _spread(r, w, h), lo, hi)
     r = near(_excess(original - down(v, s), tolerance), s)   # what is left goes to the values that still have room
     room = np.where(r > 0, hi - v, v - lo); share = near(down(room, s), s)
     return np.clip(v + r * np.where(share > 1e-6, room / np.maximum(share, 1e-6), 0), lo, hi)

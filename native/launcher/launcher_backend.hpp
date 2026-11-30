@@ -120,8 +120,9 @@ public:
  std::wstring fightersNote()const;bool drawingFighters()const{return fightersProcess_!=nullptr;}void drawFighters();
  // The queue for the Play page: drawing (game: the folder being drawn), paused by a running game, ready (nothing left; full:
  // a game's folder reached the tool's limit) or failed; done of total since the queue started, minutes left at this run's
- // pace (0 before its first pose). Idle while no queue ran since the launcher opened.
- struct FightersProgress{enum State{idle,drawing,paused,ready,failed}state=idle;int game=0;size_t done=0,total=0,left=0,minutes=0;bool full=false;};
+ // pace (0 before its first pose); shown: percent of the fighter frames played that already have their 8x picture (the tool
+ // draws the most seen poses first), -1 before a game counted them. Idle while no queue ran since the launcher opened.
+ struct FightersProgress{enum State{idle,drawing,paused,ready,failed}state=idle;int game=0;size_t done=0,total=0,left=0,minutes=0;bool full=false;int shown=-1;};
  FightersProgress fightersProgress()const;
  bool launch(unsigned frames=0);void poll();bool running() const;
  void requestStop();

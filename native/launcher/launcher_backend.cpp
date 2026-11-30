@@ -251,6 +251,19 @@ size_t pendingPoses(const fs::path& folder){
  for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))++poses;
  return poses;
 }
+// The share (percent) of the fighter frames played, in every game, whose pose already has its 8x picture: <game>/seen.txt
+// (the game's frames per pose) less the poses still pending. -1 before any game wrote it.
+// shortcut: a pose the game did not leave pending (its cap of 4096) counts as drawn.
+int playedShare(const fs::path& root){
+ uint64_t all=0,missing=0;
+ for(const auto* name:fighterGames){
+  const auto folder=fightersFolder(root)/name;std::set<std::string> left;std::error_code failed;
+  for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))left.insert(file->path().stem().string());
+  std::ifstream counts(folder/L"seen.txt");std::string key;uint64_t frames=0;
+  while(counts>>key>>frames){all+=frames;if(left.count(key))missing+=frames;}
+ }
+ return all?int((all-missing)*100/all):-1;
+}
 std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoConfig& v,const fs::path& music,bool modernVideo,bool validateGraphics,
                                       const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr,const fs::path& fighters={}){
  std::map<std::wstring,std::wstring,EnvironmentLess> values;auto* original=GetEnvironmentStringsW();if(!original)throw std::runtime_error("native process environment");
@@ -430,7 +443,7 @@ Backend::FightersProgress Backend::fightersProgress()const{
   p.full=p.full||fightersEnd_[size_t(game)]==2;if(fightersEnd_[size_t(game)])continue;
   const size_t poses=pendingPoses(fightersFolder(root_)/fighterGames[game]);p.left+=poses;if(game==fightersGame_)here=poses;
  }
- p.total=std::max(fightersTotal_,p.left);p.done=p.total-p.left;p.game=fightersGame_;
+ p.total=std::max(fightersTotal_,p.left);p.done=p.total-p.left;p.game=fightersGame_;p.shown=playedShare(root_);
  if(fightersProcess_){
   p.state=p.drawing;
   // The time left, from this run's own pace; nothing is said before its first pose is done.
