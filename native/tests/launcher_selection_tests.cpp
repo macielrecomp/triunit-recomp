@@ -218,15 +218,18 @@ int wmain(int argc,wchar_t** argv){
   {fs::create_directories(root/L"tools/remaster");std::ofstream(root/L"tools/__init__.py");std::ofstream(root/L"tools/remaster/__init__.py");
    std::ofstream(root/L"tools/remaster/sprites.py")<<"import sys,pathlib,time\nfolder=pathlib.Path(sys.argv[1]);time.sleep(.3)\nfor p in (folder/'pending').iterdir():p.unlink()\nsys.exit(2 if folder.name=='mk2' else 0)\n";
    for(const auto* game:{L"mk1",L"mk2"}){fs::create_directories(root/L"fighters_8x"/game/L"pending");std::ofstream(root/L"fighters_8x"/game/L"pending/a.layer")<<"x";}
+   using P=Backend::FightersProgress;verify(app.backend.fightersProgress().state==P::idle,"no queue ran: the Play page shows nothing");
    app.backend.drawFighters();
    if(!app.backend.drawingFighters())std::cout<<"SKIP: no Python on PATH for the 8x fighter queue\n";
    else{
     verify(app.backend.fightersNote().find(L"2 left")!=std::wstring::npos,"the note counts the poses left in every game");
+    {const auto p=app.backend.fightersProgress();verify(p.state==P::drawing&&p.game==0&&p.total==2&&p.done==0&&p.left==2,"the Play page shows the first game's run of the whole queue");}
     app.close();verify(app.finishing==1,"closing while poses are drawn asks first");
     app.key(VK_RETURN);verify(app.finishing==2,"Enter chooses to finish them");app.finishing=0;
     for(int wait=0;wait<400&&app.backend.drawingFighters();++wait){Sleep(50);app.backend.poll();}
     verify(!app.backend.drawingFighters()&&fs::is_empty(root/L"fighters_8x/mk1/pending")&&fs::is_empty(root/L"fighters_8x/mk2/pending"),"both folders were drawn, one run after the other");
     verify(app.backend.fightersNote().empty(),"MK1's note has nothing to say");
+    {const auto p=app.backend.fightersProgress();verify(p.state==P::ready&&p.done==2&&p.total==2&&p.full,"the Play page says the poses are ready and a folder is full");}
     app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(L"2 GB")!=std::wstring::npos,"MK2's note says its folder is full");app.backend.selectGame(0,false);
    }}
   std::cout<<"PASS: cabinet selection and rollback; 8x fighters option; 608 individual video values and 404 combined INI round trips across both games and editions; controls tab\n";return 0;

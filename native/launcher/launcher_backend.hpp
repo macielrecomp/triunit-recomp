@@ -118,6 +118,11 @@ public:
  // shipped). Starting a game or closing the launcher ends that run; what is left stays pending. fightersNote: the run's
  // progress, or why new poses cannot be drawn; empty with nothing to say.
  std::wstring fightersNote()const;bool drawingFighters()const{return fightersProcess_!=nullptr;}void drawFighters();
+ // The queue for the Play page: drawing (game: the folder being drawn), paused by a running game, ready (nothing left; full:
+ // a game's folder reached the tool's limit) or failed; done of total since the queue started, minutes left at this run's
+ // pace (0 before its first pose). Idle while no queue ran since the launcher opened.
+ struct FightersProgress{enum State{idle,drawing,paused,ready,failed}state=idle;int game=0;size_t done=0,total=0,left=0,minutes=0;bool full=false;};
+ FightersProgress fightersProgress()const;
  bool launch(unsigned frames=0);void poll();bool running() const;
  void requestStop();
  const std::wstring& status() const;const std::filesystem::path& root() const;DWORD exitCode() const;
@@ -133,7 +138,8 @@ private:
  std::filesystem::path fighters_;bool fightersFailed_=false; // this session's 8x fighter folder (empty: off); the last run of the tool failed
  // The tool's run: its game, the poses it started with and when. fightersEnd_, per game until a game closes: 1 the folder's
  // run ended, 2 it ended at the tool's limit (tools/remaster/sprites.py LIMIT, exit code 2).
- int fightersGame_=0;size_t fightersPoses_=0;ULONGLONG fightersStarted_=0;std::array<int,3> fightersEnd_{};
+ // fightersTotal_: every game's pending poses when the queue (re)started, at launch or after a game closed.
+ int fightersGame_=0;size_t fightersPoses_=0,fightersTotal_=0;ULONGLONG fightersStarted_=0;std::array<int,3> fightersEnd_{};
  void stopFighters();
  struct SetupJob {int game;bool verify;}; // game -1: --requirements
  std::deque<SetupJob> setupQueue_;SetupJob activeSetup_{-1,false};

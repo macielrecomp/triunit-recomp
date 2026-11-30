@@ -417,14 +417,29 @@ std::wstring Backend::fightersNote()const{
  if(!fighterNetworksPresent(root_))return L"Needs RealESRGAN_x4plus.pth and realesr-general-x4v3.pth in fighters_8x/.";
  if(fightersPython(root_).empty())return L"Needs Python on PATH to draw new poses; until then they stay at 4x.";
  if(fightersProcess_){
-  size_t left=0,here=0;
-  for(int game=0;game<3;++game)if(!fightersEnd_[size_t(game)]){const size_t poses=pendingPoses(fightersFolder(root_)/fighterGames[game]);left+=poses;if(game==fightersGame_)here=poses;}
-  // The time left, from this run's own pace; nothing is said before its first pose is done.
-  const size_t done=fightersPoses_>here?fightersPoses_-here:0;const ULONGLONG spent=GetTickCount64()-fightersStarted_;
-  return L"Drawing new poses at 8x: "+std::to_wstring(left)+L" left"+(done?L", about "+std::to_wstring(left*spent/done/60000+1)+L" min":L"")+L". A game or closing the launcher pauses it.";
+  const auto p=fightersProgress();
+  return L"Drawing new poses at 8x: "+std::to_wstring(p.left)+L" left"+(p.minutes?L", about "+std::to_wstring(p.minutes)+L" min":L"")+L". A game or closing the launcher pauses it.";
  }
  if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (Python packages?).";
  return fightersEnd_[size_t(gameIndex_)]==2?L"This game's 8x pictures reached 2 GB: new poses stay at 4x.":L"";
+}
+// shortcut: the queue's total restarts with each launcher and after each game, so done counts only since then.
+Backend::FightersProgress Backend::fightersProgress()const{
+ FightersProgress p;size_t here=0;
+ for(int game=0;game<3;++game){
+  p.full=p.full||fightersEnd_[size_t(game)]==2;if(fightersEnd_[size_t(game)])continue;
+  const size_t poses=pendingPoses(fightersFolder(root_)/fighterGames[game]);p.left+=poses;if(game==fightersGame_)here=poses;
+ }
+ p.total=std::max(fightersTotal_,p.left);p.done=p.total-p.left;p.game=fightersGame_;
+ if(fightersProcess_){
+  p.state=p.drawing;
+  // The time left, from this run's own pace; nothing is said before its first pose is done.
+  const size_t done=fightersPoses_>here?fightersPoses_-here:0;
+  if(done)p.minutes=size_t(p.left*(GetTickCount64()-fightersStarted_)/done/60000+1);
+ }else if(fightersFailed_)p.state=p.failed;
+ else if(fightersTotal_&&p.left)p.state=process_?p.paused:p.idle;
+ else if(fightersTotal_)p.state=p.ready;
+ return p;
 }
 // The first game's folder with poses pending and no run ended since a game closed. A run that failed is tried again; without
 // the files or a Python none starts.
@@ -436,6 +451,7 @@ void Backend::drawFighters(){
   for(int game=0;game<3;++game){
    const auto folder=fightersFolder(root_)/fighterGames[game];const size_t poses=fightersEnd_[size_t(game)]?0:pendingPoses(folder);
    if(!poses)continue;
+   if(fightersEnd_==std::array<int,3>{}){fightersTotal_=0;for(const auto* name:fighterGames)fightersTotal_+=pendingPoses(fightersFolder(root_)/name);}   // a new queue
    const auto log=root_/L"logs/fighters-8x.log";
    fightersProcess_=spawnSetup(root_,python+L" -B -m tools.remaster.sprites "+quote(folder.wstring())+L" "+quote(fightersFolder(root_).wstring()),log,log,fightersJob_);
    fightersGame_=game;fightersPoses_=poses;fightersStarted_=GetTickCount64();return;

@@ -136,7 +136,7 @@ struct App {
     RECT placement{};std::wstring notice,fightersNote;
     // Closing while the 8x fighter tool runs asks once (1) whether to finish its poses first; with yes (2) the launcher waits
     // minimized and closes by itself. Closing again, at either point, closes now: the poses left stay pending.
-    int finishing=0;ULONGLONG fightersDue=0;
+    int finishing=0;ULONGLONG fightersDue=0;Backend::FightersProgress fighters;
     std::array<float,3> glows{};float mx=-1,my=-1;const uint64_t started=frameTicks();bool receivedInput=false;
     WORD gamepadButtons=0;ULONGLONG nextPad=0,nextPoll=0,availabilityDue=0;
     bool mk1Available=false,mk2Available=false,mk3Available=false,musicAvailable=false,mk1Remastered=false,mk2Remastered=false;
@@ -697,7 +697,10 @@ struct App {
         const auto now=GetTickCount64();
         if(now<nextPoll)return;
         nextPoll=now+200;bool was=backend.running();backend.poll();
-        if(now>=fightersDue){fightersDue=now+2000;if(auto note=backend.fightersNote();note!=fightersNote){fightersNote=std::move(note);invalidate();}}   // the 8x poses left
+        if(now>=fightersDue){   // the 8x poses left
+            fightersDue=now+2000;auto note=backend.fightersNote();const auto p=backend.fightersProgress();
+            if(note!=fightersNote||std::tie(p.state,p.game,p.done,p.total,p.minutes)!=std::tie(fighters.state,fighters.game,fighters.done,fighters.total,fighters.minutes)){fightersNote=std::move(note);fighters=p;invalidate();}
+        }
         if(finishing&&!backend.drawingFighters()){DestroyWindow(window);return;}
         // Setup queue: advance it, show its status, and re-check the games once a run ends.
         const bool busy=backend.setupRunning();refreshRecords();
@@ -1046,6 +1049,25 @@ struct App {
         g.fill({cx-26,r.y+512,52,34},tone(.018f));g.fill({cx-4,r.y+520,8,18},{hue.r*.6f,hue.g*.6f,hue.b*.6f,1});
         g.fill({r.x+r.w*.04f,r.y+614,r.w*.92f,18},tone(.03f));
     }
+    // The 8x fighter queue above the cabinets (poll refreshes it): what is drawn, how far, the time left, and that PLAY pauses it.
+    void fightersPanel(){
+        using P=Backend::FightersProgress;const auto& p=fighters;if(p.state==P::idle)return;
+        auto& g=*graphics;const Rect r{contentLeft,132,contentRight()-contentLeft,52};
+        g.rounded(r,10,{.03f,.03f,.04f,.92f});g.rounded(r,10,p.state==P::drawing?red:p.state==P::failed?gold:panelEdge,1.2f);
+        const auto time=p.minutes>=60?std::to_wstring(p.minutes/60)+L" h "+std::to_wstring(p.minutes%60)+L" min":std::to_wstring(p.minutes)+L" min";
+        const std::wstring title=p.state==P::drawing?L"DRAWING NEW FIGHTER POSES AT 8X  /  "+std::wstring(compatibleGames.at(size_t(p.game)).name)
+            :p.state==P::paused?L"8X FIGHTER POSES PAUSED WHILE A GAME RUNS":p.state==P::ready?L"8X FIGHTER POSES READY":L"8X FIGHTER POSES STOPPED";
+        const std::wstring line=p.state==P::drawing?std::to_wstring(p.done)+L" of "+std::to_wstring(p.total)+L" poses  /  "+(p.minutes?L"about "+time+L" left":std::wstring(L"timing the first pose..."))+L"  /  PLAY pauses it until the game closes."
+            :p.state==P::paused?std::to_wstring(p.left)+L" poses left: drawing resumes when the game closes."
+            :p.state==P::ready?std::to_wstring(p.done)+L" new poses drawn at 8x."+(p.full?L" A game's 8x pictures reached 2 GB: its new poses stay at 4x.":L"")
+            :fightersNote;
+        const float split=r.w*.56f,fraction=p.total?float(p.done)/float(p.total):0;
+        g.text(fit(title,13,split-30),r.x+18,r.y+9,13,gold,1);
+        g.text(fit(line,13,split-30),r.x+18,r.y+29,13,p.state==P::failed?gold:white,.1f);
+        const Rect bar{r.x+split,r.y+20,r.w-split-96,12};g.rounded(bar,6,fieldFill);g.rounded(bar,6,panelEdge,1);
+        if(fraction>0)g.rounded({bar.x,bar.y,std::max(bar.w*fraction,12.f),bar.h},6,p.state==P::paused?muted:p.state==P::failed?gold:red);
+        center(std::to_wstring(int(fraction*100))+L"%",r.x+r.w-48,r.y+16,17,white,.2f);
+    }
     void scene(float dt,bool deterministic){
         auto& g=*graphics;float t=deterministic||launcher.reducedMotion?0:float(frameTicks()-started)/ticksPerSecond;
         const float width=layoutWidth();
@@ -1068,6 +1090,7 @@ struct App {
             if(!settings&&!details){controls.push_back({i+1,{r.x,r.y+15,r.w,680},!backend.running()});if(chosen==i)g.line(r.x+20,831-lift,r.x+r.w-15,831-lift,3,gold);}
             Rect badgeRect{r.x+30,848,r.w-60,28};g.fill(badgeRect,{.006f,.009f,.022f,.85f});center(i==0?(mk1Available?(mk1Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(0)):i==1?(mk2Available?(mk2Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(1)):ready(2)?mk3Edition():missing(2),badgeRect.x+badgeRect.w/2,badgeRect.y+6,10,gold,1.3f);
         }
+        fightersPanel();
         if(!deterministic&&!launcher.reducedMotion){float fade=1-t/.65f;if(fade>0&&!receivedInput)g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,std::clamp(fade,0.f,1.f)});}
         // Selected game, its edition and Play.
         const Rect bar{contentLeft,884,contentRight()-contentLeft,62};g.rounded(bar,10,{.03f,.03f,.04f,.92f});g.rounded(bar,10,panelEdge,1);
