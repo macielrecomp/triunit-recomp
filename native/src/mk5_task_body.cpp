@@ -235,6 +235,12 @@ uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign
     if(a>=0x01000000 && uint64_t(a)+width<=0x01400000){
         for(unsigned b=0;b<width;++b){uint32_t at=a+b;v|=uint32_t((m.ram.at((at-0x01000000)/16)>>(at&15))&1)<<b;}
     }else if(a>=0x01400000 && a<0x01420000 && !(a&15) && width==8){v=uint8_t(f.cmos.at((a-0x01400000)/16));
+    }else if(main_mode && ((a>=0x01400000 && uint64_t(a)+width<=0x01420000) || (a>=0x01800000 && uint64_t(a)+width<=0x01880000))){
+        // Pinned main_map: cmos_r returns the nvram word and the palette is .ram(); neither read has side effects. The CPU
+        // reads every 16-bit word a field spans. The joystick read at ffce9400 goes through a process field that is not
+        // always a port address; in the session of issue #17 it held 01810000 (palette) and the game read 32 bits there.
+        const bool cmos=a<0x01800000;
+        for(unsigned b=0;b<width;++b){uint32_t at=a+b;uint16_t word=cmos?f.cmos.at((at-0x01400000)/16):m.palette.at((at-0x01800000)/16);v|=uint32_t((word>>(at&15))&1)<<b;}
     }else if(video && uint64_t(a)+width<=0x00400000){v=video->CpuRead(a,width);
     }else if(!video && !main_mode && uint64_t(a)+width<=0x00400000){
         for(unsigned b=0;b<width;++b){uint32_t at=a+b;uint16_t pixel=m.vram.at(at/8);v|=uint32_t(((data_bank?pixel&255:pixel>>8)>>(at&7))&1)<<b;}
