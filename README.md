@@ -200,6 +200,9 @@ keeps its whole-line raster and is not stretched.
   far plane scrolls steadily from one wall of the arena to the other: at a wall
   the wide picture is the arcade's picture at that wall with more arena beside
   it, and no plane stops early or runs out of art on the way.
+- **Backdrops fixed to the screen keep their edge (Mortal Kombat).** A far
+  picture the arcade never scrolls and that starts at one edge of its screen
+  (the Courtyard's mountain) starts at the same edge of the wide picture.
 - **The floor stays under the fighters (Mortal Kombat II).** At an arena's end
   the floor, its stains and the fighters' shadows keep their place under the
   wide picture.
@@ -525,13 +528,33 @@ python tools/widescreen/acceptance.py
 It also lists, as an advisory, the frames whose sides flash alone for one
 frame while the arcade's columns do not.
 
+## Reporting a problem
+
+Open an [issue](https://github.com/macielrecomp/triunit-recomp/issues) with the
+release you play (the zip's name) and what you saw. Each session leaves a log
+folder that shows where it ended; attach it, zipped:
+
+| Game | Logs |
+|------|------|
+| Mortal Kombat | `logs/temporaria-8/sessao-*/` (the newest; `latest.json` names it) |
+| Mortal Kombat II | `build/native/mk2-native-v1/product/logs/native-experiment-latest.log` |
+| Mortal Kombat 3 | `logs/mk3-native/launcher-latest.log` |
+| A build | `logs/setup-<game>.log` (or **Copy report** in the app) |
+
+The logs hold timings, the display mode and, when a game stops on its own, the
+point of its program where it stopped.
+
 ## Roadmap
 
 | Planned | Status |
 |---------|--------|
 | **Linux and macOS versions** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). Today the video, input and build are Windows-only. |
 
-Already shipped, most recent first: less work per frame in the three
+Already shipped, most recent first: two more causes of a Mortal Kombat
+session that closed on its own fixed (the joystick read that lands on the
+palette, the start of the fight against Goro), fighters at 8x (optional) in the three Remastered editions, the
+picture in the monitor's own pixels under Windows scaling and widescreen
+stretched over screens that are not 16:9, less work per frame in the three
 Remastered editions and widescreen scenery that reaches the screen's edges
 everywhere (narrow layers, far planes, flying objects), studio sound in stereo
 for the three Remastered editions and a shorter audio queue (60 ms),
