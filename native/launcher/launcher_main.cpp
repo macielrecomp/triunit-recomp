@@ -117,6 +117,7 @@ enum DisplayControl {displayPage=290,hdrMode,hdrPaper,hdrPeak,hdrHighlights};
 constexpr int launcherTab=3,controlsTab=6,tabCount=7;
 constexpr int fightersControl=295; // UTILITIES of MK1, native MK2 and MK3: fighters drawn at 8x in the Remastered edition (Backend::fightersNote)
 constexpr int finishControl=296,leaveControl=297; // closing while 8x poses are being drawn: finish them and then close, or close now (App::finishing)
+constexpr int fightersHoldControl=298; // PAUSE / RESUME on the Play page's 8x fighter panel (Backend::holdFighters)
 // CONTROLS tab cells: 300 + player*50 + column*25 + action (column 0 keyboard, 1 controller); 390 SOCD.
 constexpr int controlCell=300,socdControl=390,runAheadControl=391,trainingControl=392;
 constexpr Rect menuVolumeBox{969,700,166,54},menuMuteBox{1145,700,84,54};
@@ -403,7 +404,7 @@ struct App {
         controls.clear();
         if(finishing){const float w=layoutWidth();controls.push_back({12,{w-92,0,44,34},true});controls.push_back({13,{w-46,0,44,34},true});
             if(finishing==1){controls.push_back({finishControl,finishBox(false),true});controls.push_back({leaveControl,finishBox(true),true});}return;}
-        if(!settings&&!details&&page==pagePlay){for(int i=0;i<3;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,680},!backend.running()});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});}
+        if(!settings&&!details&&page==pagePlay){for(int i=0;i<3;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,680},!backend.running()});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});if(fightersHoldable())controls.push_back({fightersHoldControl,fightersHoldBox(),true});}
         if(!settings&&page!=pagePlay)for(const auto& button:pageButtons())controls.push_back({button.id,button.box,button.enabled});
         if(settings){
             for(int i=0;i<tabCount;++i)controls.push_back({220+i,{300+float(i)*134,294,134,40},tabEnabled(i)});
@@ -508,6 +509,7 @@ struct App {
         if(id==12)ShowWindow(window,SW_MINIMIZE);
         if(id==finishControl&&finishing==1){finishing=2;ShowWindow(window,SW_MINIMIZE);return;}
         if(id==leaveControl&&finishing){DestroyWindow(window);return;}
+        if(id==fightersHoldControl){backend.holdFighters(!backend.fightersHeld());fighters=backend.fightersProgress();fightersNote=backend.fightersNote();return;}
         if(id==13)close();
         if(id==20&&!settings&&gameSelected()){
             if(menuMusic)menuMusic->pause();
@@ -607,7 +609,7 @@ struct App {
     }
     std::vector<int> actions()const{
         if(!settings){
-            if(page==pagePlay)return {1,2,3,20,11};
+            if(page==pagePlay){std::vector<int> a{1,2,3,20,11};if(fightersHoldable())a.push_back(fightersHoldControl);return a;}   // index 3 stays PLAY (focus=3)
             std::vector<int> a;for(const auto& button:pageButtons())if(button.enabled)a.push_back(button.id);
             if(a.empty())a.push_back(navIds[size_t(page==pageOverview?0:page==pageRoms?1:page==pageBuild?2:5)]);
             return a;
@@ -1049,27 +1051,34 @@ struct App {
         g.fill({cx-26,r.y+512,52,34},tone(.018f));g.fill({cx-4,r.y+520,8,18},{hue.r*.6f,hue.g*.6f,hue.b*.6f,1});
         g.fill({r.x+r.w*.04f,r.y+614,r.w*.92f,18},tone(.03f));
     }
-    // The 8x fighter queue above the cabinets (poll refreshes it): what is drawn, how far, the time left, and that PLAY pauses it.
+    // The 8x fighter queue above the cabinets (poll refreshes it): what is drawn, how far, the time left, that PLAY pauses it,
+    // and PAUSE / RESUME while poses are left.
+    Rect fightersRect()const{return {contentLeft,132,contentRight()-contentLeft,52};}
+    bool fightersHoldable()const{using P=Backend::FightersProgress;return fighters.state==P::drawing||fighters.state==P::paused||fighters.state==P::held;}
+    Rect fightersHoldBox()const{const Rect r=fightersRect();return {r.x+r.w-132,r.y+9,120,34};}
     void fightersPanel(){
         using P=Backend::FightersProgress;const auto& p=fighters;if(p.state==P::idle)return;
-        auto& g=*graphics;const Rect r{contentLeft,132,contentRight()-contentLeft,52};
+        auto& g=*graphics;const Rect r=fightersRect();const float button=fightersHoldable()?fightersHoldBox().w+16:0;
         g.rounded(r,10,{.03f,.03f,.04f,.92f});g.rounded(r,10,p.state==P::drawing?red:p.state==P::failed?gold:panelEdge,1.2f);
         const auto time=p.minutes>=60?std::to_wstring(p.minutes/60)+L" h "+std::to_wstring(p.minutes%60)+L" min":std::to_wstring(p.minutes)+L" min";
         const std::wstring title=p.state==P::drawing?L"DRAWING NEW FIGHTER POSES AT 8X  /  "+std::wstring(compatibleGames.at(size_t(p.game)).name)
-            :p.state==P::paused?L"8X FIGHTER POSES PAUSED WHILE A GAME RUNS":p.state==P::ready?L"8X FIGHTER POSES READY":L"8X FIGHTER POSES STOPPED";
+            :p.state==P::paused?L"8X FIGHTER POSES PAUSED WHILE A GAME RUNS":p.state==P::held?L"8X FIGHTER POSES PAUSED"
+            :p.state==P::ready?L"8X FIGHTER POSES READY":L"8X FIGHTER POSES STOPPED";
         // With the game's counts the bar is the share of the frames played that are already 8x: the most seen poses go first.
         const std::wstring played=p.shown<0?std::wstring():std::to_wstring(p.shown)+L"% of what you played is 8x  /  ";
         const std::wstring line=p.state==P::drawing?(p.shown<0?std::to_wstring(p.done)+L" of "+std::to_wstring(p.total)+L" poses":played+std::to_wstring(p.left)+L" poses left")
                 +L"  /  "+(p.minutes?L"about "+time+L" left":std::wstring(L"timing the first pose..."))+(p.shown<0?L"  /  PLAY pauses it until the game closes.":L"  /  PLAY pauses it.")
             :p.state==P::paused?played+std::to_wstring(p.left)+L" poses left: drawing resumes when the game closes."
+            :p.state==P::held?played+std::to_wstring(p.left)+L" poses left, shown at 4x until drawn  /  RESUME draws them."
             :p.state==P::ready?std::to_wstring(p.done)+L" new poses drawn at 8x."+(p.full?L" A game's 8x pictures reached 2 GB: its new poses stay at 4x.":L"")
             :fightersNote;
         const float split=r.w*.56f,fraction=p.shown>=0?float(p.shown)/100.f:p.total?float(p.done)/float(p.total):0;
         g.text(fit(title,13,split-30),r.x+18,r.y+9,13,gold,1);
         g.text(fit(line,13,split-30),r.x+18,r.y+29,13,p.state==P::failed?gold:white,.1f);
-        const Rect bar{r.x+split,r.y+20,r.w-split-96,12};g.rounded(bar,6,fieldFill);g.rounded(bar,6,panelEdge,1);
-        if(fraction>0)g.rounded({bar.x,bar.y,std::max(bar.w*fraction,12.f),bar.h},6,p.state==P::paused?muted:p.state==P::failed?gold:red);
-        center(std::to_wstring(int(fraction*100))+L"%",r.x+r.w-48,r.y+16,17,white,.2f);
+        const Rect bar{r.x+split,r.y+20,r.w-split-96-button,12};g.rounded(bar,6,fieldFill);g.rounded(bar,6,panelEdge,1);
+        if(fraction>0)g.rounded({bar.x,bar.y,std::max(bar.w*fraction,12.f),bar.h},6,p.state==P::paused||p.state==P::held?muted:p.state==P::failed?gold:red);
+        center(std::to_wstring(int(fraction*100))+L"%",r.x+r.w-48-button,r.y+16,17,white,.2f);
+        if(button>0)control(fightersHoldControl,fightersHoldBox(),p.state==P::held?L"RESUME":L"PAUSE",true,p.state==P::held,14);
     }
     void scene(float dt,bool deterministic){
         auto& g=*graphics;float t=deterministic||launcher.reducedMotion?0:float(frameTicks()-started)/ticksPerSecond;

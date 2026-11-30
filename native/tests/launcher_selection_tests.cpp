@@ -222,7 +222,11 @@ int wmain(int argc,wchar_t** argv){
    verify(app.backend.fightersProgress().shown==-1,"no game counted its frames: no share of them");
    std::ofstream(root/L"fighters_8x/mk1/seen.txt")<<"a 30\nb 10\n";
    verify(app.backend.fightersProgress().shown==25,"a pending pose's frames are not 8x yet, a drawn one's are");
-   app.backend.drawFighters();
+   app.backend.holdFighters(true);app.backend.drawFighters();
+   {const auto p=app.backend.fightersProgress();verify(!app.backend.drawingFighters()&&p.state==P::held&&p.left==2,"PAUSE holds the queue: nothing is drawn and the panel stays to offer RESUME");}
+   verify(Backend(root).fightersProgress().state==P::held,"the pause outlives the launcher");
+   app.act(10);app.fighters=app.backend.fightersProgress();verify(app.actions().back()==fightersHoldControl,"the Play page reaches RESUME from the keyboard");
+   app.act(fightersHoldControl);verify(!app.backend.fightersHeld()&&!fs::exists(root/L"fighters_8x/paused"),"RESUME on the Play page ends the pause");
    if(!app.backend.drawingFighters())std::cout<<"SKIP: no Python on PATH for the 8x fighter queue\n";
    else{
     verify(app.backend.fightersNote().find(L"2 left")!=std::wstring::npos,"the note counts the poses left in every game");

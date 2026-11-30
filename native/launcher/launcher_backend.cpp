@@ -422,6 +422,12 @@ namespace mklauncher {
 Backend::Backend(const fs::path& root):root_(fs::absolute(root).lexically_normal()),status_(L"Choose the folder with your ROM files to prepare the games."){
  try{loadSetupFolders();}catch(...){/* unreadable setup.cfg: folders are chosen again */}
  for(int i=0;i<3;++i)refreshSetupEstimate(i);
+ std::error_code error;fightersHeld_=fs::exists(fightersFolder(root_)/L"paused",error);
+}
+void Backend::holdFighters(bool hold){
+ fightersHeld_=hold;const auto mark=fightersFolder(root_)/L"paused";std::error_code error;
+ if(hold){stopFighters();fs::create_directories(mark.parent_path(),error);std::ofstream(mark)<<"RESUME on the launcher's Play page deletes this file.\n";}
+ else{fs::remove(mark,error);drawFighters();}
 }
 Backend::~Backend(){if(process_)CloseHandle(process_);if(setupProcess_)CloseHandle(setupProcess_);if(setupJob_)CloseHandle(setupJob_);stopFighters();}
 // Closing the job ends a run still going (kill on close); the poses it did not reach stay pending.
@@ -433,6 +439,7 @@ std::wstring Backend::fightersNote()const{
   const auto p=fightersProgress();
   return L"Drawing new poses at 8x: "+std::to_wstring(p.left)+L" left"+(p.minutes?L", about "+std::to_wstring(p.minutes)+L" min":L"")+L". A game or closing the launcher pauses it.";
  }
+ if(fightersHeld_)return L"Paused: RESUME on the Play page draws the "+std::to_wstring(fightersProgress().left)+L" poses left at 8x.";
  if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (Python packages?).";
  return fightersEnd_[size_t(gameIndex_)]==2?L"This game's 8x pictures reached 2 GB: new poses stay at 4x.":L"";
 }
@@ -449,9 +456,10 @@ Backend::FightersProgress Backend::fightersProgress()const{
   // The time left, from this run's own pace; nothing is said before its first pose is done.
   const size_t done=fightersPoses_>here?fightersPoses_-here:0;
   if(done)p.minutes=size_t(p.left*(GetTickCount64()-fightersStarted_)/done/60000+1);
- }else if(fightersFailed_)p.state=p.failed;
+ }else if(fightersHeld_&&p.left)p.state=p.held;
+ else if(fightersFailed_)p.state=p.failed;
  else if(fightersTotal_&&p.left)p.state=process_?p.paused:p.idle;
- else if(fightersTotal_)p.state=p.ready;
+ else if(fightersTotal_&&fightersReady_&&GetTickCount64()-fightersReady_<p.readyMs)p.state=p.ready;   // then the panel leaves
  return p;
 }
 // The first game's folder with poses pending and no run ended since a game closed. A run that failed is tried again; without
@@ -459,7 +467,7 @@ Backend::FightersProgress Backend::fightersProgress()const{
 // shortcut: a game whose option was turned off still has its leftover poses drawn, read each game's settings if that bothers.
 void Backend::drawFighters(){
  try{
-  if(fightersProcess_||process_)return;
+  if(fightersProcess_||process_||fightersHeld_)return;
   fightersFailed_=false;const auto python=fightersPython(root_);if(python.empty()||!fighterNetworksPresent(root_))return;
   for(int game=0;game<3;++game){
    const auto folder=fightersFolder(root_)/fighterGames[game];const size_t poses=fightersEnd_[size_t(game)]?0:pendingPoses(folder);
@@ -1036,7 +1044,8 @@ void Backend::inspectGame(){
 void Backend::poll(){
  if(fightersProcess_&&WaitForSingleObject(fightersProcess_,0)==WAIT_OBJECT_0){
   DWORD code=1;GetExitCodeProcess(fightersProcess_,&code);stopFighters();
-  if(code==0||code==2){fightersEnd_[size_t(fightersGame_)]=code?2:1;drawFighters();}else fightersFailed_=true;   // then the next game's folder
+  if(code==0||code==2){fightersEnd_[size_t(fightersGame_)]=code?2:1;drawFighters();if(!fightersProcess_&&!fightersFailed_)fightersReady_=GetTickCount64();}   // then the next game's folder
+  else fightersFailed_=true;
  }
  if(!process_)return;
  const DWORD wait=WaitForSingleObject(process_,0);
