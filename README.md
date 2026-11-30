@@ -254,14 +254,18 @@ not change.
 
 - **The game never runs a network.** A pose without a picture is drawn as
   before and left in `fighters_8x/<game>/pending`. While no game is running,
-  the app draws the pending poses in the background (about 2 seconds a pose
+  the app draws the pending poses in the background (about 1 second a pose
   on the GPU it was measured on, far longer without one); the game shows a
-  pose at 8x from the next session on.
+  pose at 8x from the next session on. The poses seen in the most frames of
+  your sessions are drawn first, so what you play most turns 8x soonest.
 - **The work is paused, never lost.** Starting a game or closing the app
-  pauses it, and the app takes it up again when it opens. The option's line
-  shows how many poses are left and the time estimated. Closing the app while
-  poses are being drawn asks whether to finish them first: the app then waits
-  minimized and closes by itself.
+  pauses it, and the app takes it up again when it opens. A panel on the
+  **Play** page shows the share of what you played that is already 8x, the
+  poses left and the time estimated; its **PAUSE** button stops the drawing
+  until you press **RESUME**, even across app sessions, and the panel leaves
+  shortly after the last pose is drawn. Closing the app while poses are being
+  drawn asks whether to finish them first: the app then waits minimized and
+  closes by itself.
 - **Disk and memory are bounded.** Each game's pictures take at most 2 GB
   (about 200 KB a pose); at that limit no more are drawn and nothing is
   deleted. A game keeps at most 512 MB of pictures in memory.
