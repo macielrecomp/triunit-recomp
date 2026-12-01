@@ -289,10 +289,11 @@ struct Layer {
     // names its record (Author).
     mk5draw::Book book;uint32_t authoring=mk5draw::kUnknown;
     void Author(uint32_t id){authoring=id;}
-    void VramAuthor(size_t vram_index,uint32_t id){if(book.On())book.vram[vram_index]=id;}
+    void VramAuthor(size_t vram_index,uint32_t id){if(book.On())book.Write(true,vram_index,id);}
     // The scenery blocks' contexts (mk5draw::Context) for the next frame: one per key a session (every: each build, for the
     // tests). Not state and not in the book's copies: a load or run-ahead hands a block again at most.
     mutable std::vector<mk5draw::Context> contexts;std::unordered_set<uint64_t> made;bool every=false;
+    std::unordered_map<uint64_t,int> stood;std::unordered_set<uint32_t> walking;   // scenery objects' parts' first world x; objects that moved
     bool Wants(uint64_t key){return book.On()&&(made.insert(key).second||every);}
     std::array<uint32_t,2> page_start{};   // the serial when each page's frame started (a later serial: written by the frame)
     std::array<bool,2> cleared{{true,true}};   // the page clear ran on the page since its last build
@@ -468,7 +469,7 @@ struct Layer {
         drawing={int16_t(std::clamp(lo,-32768,32767)),int16_t(std::clamp(hi,-32768,32767)),kind,uint8_t(page)};
         if(layer>=0)for(auto& b:bands)if(b.layer==layer&&!b.first)b.first=serial;
     }
-    void Stamp(size_t index){written[index]=serial;if(debug)origin[index]=drawing;if(book.On())book.layer[index]=authoring;}
+    void Stamp(size_t index){written[index]=serial;if(debug)origin[index]=drawing;if(book.On())book.Write(false,index,authoring);}
     // Scenery layers measured this build (MeasureBand); applied when the frame ends (MaskBands).
     std::vector<Band> bands;
     std::vector<Note> notes,notes_done;   // debug: this build's scenery draws, and the last finished build's
@@ -704,7 +705,8 @@ struct Layer {
             for(int L=first;L<last;++L){const bool past=PastVram(L);const size_t v=past?0:size_t(L-kExtra);
                 const uint16_t pen=past?clear_pen[row]:from[v];
                 marks[L]=fresh||pen==to[L]?uint8_t(marks[L]&kClear):0;to[L]=pen;
-                if(book.On()){book.layer[row*kLayerWidth+size_t(L)]=past?mk5draw::kClear:book.vram[row*512+v];}
+                if(book.On()){const size_t at=row*kLayerWidth+size_t(L);book.layer[at]=past?mk5draw::kClear:book.vram[row*512+v];
+                    book.layer_under[at]=past?mk5draw::kUnknown:book.vram_under[row*512+v];}
                 if(stain)stain[L]=arcade_stain&&!past?arcade_stain[v]:Blood{};
                 if(!fresh){written[row*kLayerWidth+size_t(L)]=0;if(debug)origin[row*kLayerWidth+size_t(L)]={};}}
         }

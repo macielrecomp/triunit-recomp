@@ -129,7 +129,7 @@ int main(int argc,char** argv){try{
    mk5draw::Draw block;block.art.width=block.art.height=kSide;block.x=100;block.y=80;block.layer=true;block.piece=kKey;block.pal=0x300;
    block.cls=mk5draw::Class::scenery;block.order=1;draws.draws.push_back(block);
    for(unsigned y=80;y<80+kSide;++y)for(unsigned x=100;x<100+kSide;++x)draws.writer[y*534+x]=mk5draw::kFirst;
-   mk5draw::Context context{kKey,uint16_t(kSide+2*kBorder),uint16_t(kSide+2*kBorder),{},0};context.argb.assign(size_t(context.width)*context.height,0x80406080u);
+   mk5draw::Context context;context.key=kKey;context.width=context.height=uint16_t(kSide+2*kBorder);context.list=0;context.argb.assign(size_t(context.width)*context.height,0x80406080u);
    const auto pending=folder/L"pending"/L"0123456789abcdef.piece";
    const auto shown=[&](const char* field,bool offer){
     Mk5Window window(false,mk5wide::kAcross,mk5wide::kDown);std::string report;

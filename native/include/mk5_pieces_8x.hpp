@@ -8,6 +8,7 @@
 #include "mk5_draw_record.hpp"
 #include "mk5_fighter_8x.hpp"
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace mk5presentation {
@@ -17,14 +18,18 @@ struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::
 // writers: per frame pixel, the placement + 1 of its writer's picture (low 16 bits, 0: none) and the writer's rank (high
 // 16 bits: 0 the page's clear, draws 1.. in the board's order, kTop a writer no block may cover: the CPU's, a generated
 // margin, a pixel beside a fighter drawn at 4x).
-struct PieceFrame {std::vector<uint32_t> writers;std::vector<PiecePlace> places;};
+// shadow: per frame pixel, the shadow's colour over a block drawn at 8x (0xff000000 | RGB), 0 elsewhere (ShadowOver).
+struct PieceFrame {std::vector<uint32_t> writers,shadow;std::vector<PiecePlace> places;};
 inline constexpr uint32_t kPieceTop=0xffff;
 
 // The frame's blocks with a picture (find(draw) gives it, or null) and the writers' map. near_4x: per frame pixel, not zero
-// beside a fighter layer drawn at 4x (its soft edge is in the 4x picture: no block goes over it).
+// beside a fighter layer drawn at 4x (its soft edge is in the 4x picture: no block goes over it). A shadow's pixel over a
+// block with a picture is that block's, with the shadow's colour laid over it (rgb: per frame pixel, 0xff000000 | RGB
+// where the shadow's colour is known, 0 elsewhere).
 template<class Find>
-void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& find,const std::vector<uint8_t>& near_4x,PieceFrame& out){
-    out.places.clear();out.writers.assign(size_t(width)*height,0);
+void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& find,const std::vector<uint8_t>& near_4x,PieceFrame& out,
+                 const std::vector<uint32_t>* rgb=nullptr){
+    out.places.clear();out.writers.assign(size_t(width)*height,0);out.shadow.assign(out.writers.size(),0);
     if(!f.serial||f.writer.size()!=out.writers.size()||f.row.size()!=height)return;
     std::vector<uint32_t> by(f.draws.size());std::iota(by.begin(),by.end(),0u);
     std::sort(by.begin(),by.end(),[&](uint32_t a,uint32_t b){return f.draws[a].order<f.draws[b].order;});
@@ -35,21 +40,46 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
         const uint32_t w=f.writer[i];
         if(w==mk5draw::kClear)continue;
         if(w<mk5draw::kFirst||(!near_4x.empty()&&near_4x[i])){out.writers[i]=kPieceTop<<16;continue;}
-        const uint32_t k=w-mk5draw::kFirst;
-        if(!tried[k]){
-            tried[k]=1;const auto& d=f.draws[k];
-            if(auto art=d.piece?find(d):nullptr){
-                const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
-                const unsigned line=unsigned(i/width);   // this pixel's frame line holds layer row f.row[line]
-                const int y=int(line)-int((f.row[line]-unsigned(top))&511),x=column+(d.layer?0:d.dx);
-                out.places.push_back({(x-keep)*scale,(y-keep)*scale,art->width,art->height,rank[k],std::move(art)});
-                place[k]=uint32_t(out.places.size());
+        const auto placed=[&](uint32_t k){   // draw k's place + 1 (0: no picture), found from this pixel's line
+            if(!tried[k]){
+                tried[k]=1;const auto& d=f.draws[k];
+                if(auto art=d.piece?find(d):nullptr){
+                    const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
+                    const unsigned line=unsigned(i/width);   // this pixel's frame line holds layer row f.row[line]
+                    const int y=int(line)-int((f.row[line]-unsigned(top))&511),x=column+(d.layer?0:d.dx);
+                    out.places.push_back({(x-keep)*scale,(y-keep)*scale,art->width,art->height,rank[k],std::move(art)});
+                    place[k]=uint32_t(out.places.size());
+                }
             }
+            return place[k];
+        };
+        uint32_t k=w-mk5draw::kFirst;
+        if(rgb&&((*rgb)[i]>>24)&&f.draws[k].cls==mk5draw::Class::shadow&&i<f.under.size()&&f.under[i]>=mk5draw::kFirst&&placed(f.under[i]-mk5draw::kFirst)){
+            k=f.under[i]-mk5draw::kFirst;out.shadow[i]=(*rgb)[i];
         }
-        out.writers[i]=rank[k]<<16|place[k];
+        out.writers[i]=rank[k]<<16|placed(k);
     }
 }
 
+// The shadow over the blocks at a pixel of the 8x frame (rgb: the blocks' colour there): the shadow's 1x pixels taken
+// bilinearly, their coverage made a soft edge (smoothstep from 1/4 to 3/4), their colour laid over by it. Returns the
+// coverage (0: no shadow). The shader's shadowOver does the same.
+inline float ShadowOver(const PieceFrame& p,unsigned width,unsigned height,int qx,int qy,std::array<float,3>& rgb){
+    if(p.shadow.empty())return 0;
+    const float sx=(float(qx)+.5f)/float(large_scale)-.5f,sy=(float(qy)+.5f)/float(large_scale)-.5f;
+    const float bx=std::floor(sx),by=std::floor(sy),fx=sx-bx,fy=sy-by;
+    float acc[4]={0,0,0,0};
+    for(int oy=0;oy<2;++oy)for(int ox=0;ox<2;++ox){
+        const int tx=std::clamp(int(bx)+ox,0,int(width)-1),ty=std::clamp(int(by)+oy,0,int(height)-1);
+        const uint32_t s=p.shadow[size_t(ty)*width+tx];const float a=float(s>>24)/255,w=(ox?fx:1-fx)*(oy?fy:1-fy)*a;
+        for(unsigned c=0;c<3;++c)acc[c]+=w*float((s>>(16-8*c))&255)/255;
+        acc[3]+=w;
+    }
+    if(acc[3]<=0)return 0;
+    const float t=std::clamp((acc[3]-.25f)/.5f,0.f,1.f),cover=t*t*(3-2*t);
+    for(unsigned c=0;c<3;++c)rgb[c]+=(acc[c]/acc[3]-rgb[c])*cover;
+    return cover;
+}
 // The blocks' colour over `under` (colour, 0..1, as the 4x picture holds it) at a pixel of the 8x frame: those among the
 // writers of the pixel's 3x3 neighbourhood at 1x whose rank is not below the pixel's own writer's, in their ranks' order.
 // sample(place, x, y): the place's picture at that point, premultiplied BGRA. True when a block reached the pixel.

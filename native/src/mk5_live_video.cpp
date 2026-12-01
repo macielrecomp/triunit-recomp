@@ -286,7 +286,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     // The draw record: VRAM's writer, and the layer's (inside the arcade's columns only when merged; ROM colours when booked).
     uint32_t vram_author=mk5draw::kUnknown;
     if(wide.book.On()){
-        const auto cls=owner?mk5draw::Class::fighter:mk5wide::Layer<uint8_t>::ActorDraw(r[1])?mk5draw::Class::shadow:scenery?mk5draw::Class::scenery:mk5draw::Class::none;
+        const auto cls=mk5wide::Layer<uint8_t>::ActorDraw(r[1])?mk5draw::Class::shadow:owner?mk5draw::Class::fighter:scenery?mk5draw::Class::scenery:mk5draw::Class::none;
         auto e=Record(r,d,WidePalette((r[8]>>8)&0x7f),cls,staged&&staged->fixed);e.dx=mk5wide::kExtra;e.piece=staged?staged->piece:0;
         vram_author=wide.book.Add(e);
         if(mirror){
@@ -439,12 +439,30 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
 void Mk5LiveVideo::WidePieces(const std::vector<std::array<uint16_t,18>>& draws,int canvas){
     const auto rom=[&](uint32_t bit)->unsigned{const size_t at=(bit-0xff800000u)/8;return wide_rom&&bit>=0xff800000u&&at+1<wide_rom->size()?unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8):0;};
     const auto pointer=[&](const std::array<uint16_t,18>& r){const unsigned slot=(r[8]>>8)&0x7f;return wide.booked[slot]?wide.booked_pointer[slot]:WidePalette(slot);};
+    if(!wide.fight){wide.stood.clear();wide.walking.clear();}   // objects are told apart per fight (their addresses are reused)
     std::vector<int16_t> who;std::vector<uint16_t> pens;
     for(size_t i=0;i<wide_plane.size();++i){
         auto& e=wide_plane[i];const auto& r=draws[i];DmaShape d;
         if(!Shape(r,gfx,d)||d.xstep!=0x100||d.ystep!=0x100)continue;
         const auto art=Record(r,d,pointer(r),mk5draw::Class::scenery,false).art;
-        e.piece=mk5draw::PieceKey(e.layer,art,r[1],r[5],mk5draw::ArtCorner(r[1],e.regs[4]&0x3ff,r[5],art,r[0]).first+wide_camera);
+        // An object a part of which has stood at two places of its list's world walks (a monk, a guard, a cloud): a part's
+        // key is its art and its object's other parts (their arts and where they stand from it), and its picture is made
+        // with those parts only; a block that stays keeps its place in the key and its list around it.
+        const int world=mk5draw::ArtCorner(r[1],e.regs[4]&0x3ff,r[5],art,r[0]).first+wide_camera;
+        bool walks=false;uint64_t parts=14695981039346656037ull;
+        if(e.object){
+            const auto [at,first]=wide.stood.try_emplace(uint64_t(e.object)<<32^art.source,world);
+            if(!first&&at->second!=world)wide.walking.insert(e.object);
+            walks=wide.walking.count(e.object)!=0;
+        }
+        if(walks)for(size_t j=0;j<wide_plane.size();++j){   // the object's other parts, in its order
+            DmaShape dj;if(j==i||wide_plane[j].object!=e.object||!Shape(draws[j],gfx,dj))continue;
+            const auto aj=Record(draws[j],dj,pointer(draws[j]),mk5draw::Class::scenery,false).art;
+            const auto cj=mk5draw::ArtCorner(draws[j][1],draws[j][4]&0x3ff,draws[j][5]&0x1ff,aj,draws[j][0]),ci=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);
+            for(const uint64_t v:{uint64_t(aj.source),uint64_t(aj.palette),uint64_t(aj.width)<<16|aj.height,uint64_t(aj.command|(draws[j][1]&0x30)),
+                                  uint64_t(uint32_t(cj.first-ci.first)),uint64_t((cj.second-ci.second)&511)})parts=(parts^v)*1099511628211ull;
+        }
+        e.piece=walks?mk5draw::PieceKey(e.layer|0x40000000,art,r[1],unsigned(parts),int(parts>>32)):mk5draw::PieceKey(e.layer,art,r[1],r[5],world);
         constexpr int b=int(mk5draw::kBorder);
         const auto [lo,top]=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);   // the art's whole box (Context)
         // Handed only in a fight (the slice of plan F2), whole (no skipped column: the picture is the whole art), in its
@@ -456,7 +474,7 @@ void Mk5LiveVideo::WidePieces(const std::vector<std::array<uint16_t,18>>& draws,
             for(size_t k=0;k<draws.size();++k){DmaShape dk;if(Shape(draws[k],gfx,dk))Blit(draws[k],dk,gfx,[&](size_t at,uint16_t pen){
                 if(at<who.size()){who[at]=int16_t(k);pens[at]=pen;}},size_t(canvas));}
         }
-        mk5draw::Context ctx{e.piece,uint16_t(art.width+2*b),uint16_t(art.height+2*b),{}};ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
+        mk5draw::Context ctx;ctx.key=e.piece;ctx.width=uint16_t(art.width+2*b);ctx.height=uint16_t(art.height+2*b);ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
         // Its own pixels drawn alone (a later block of the list over it does not take them), its list's around them.
         std::vector<int> own(ctx.argb.size(),-1);
         Blit(r,d,gfx,[&](size_t at,uint16_t pen){
@@ -466,13 +484,14 @@ void Mk5LiveVideo::WidePieces(const std::vector<std::array<uint16_t,18>>& draws,
         for(int y=0;y<ctx.height;++y)for(int c=0;c<ctx.width;++c){
             const size_t to=size_t(y)*ctx.width+c;const int cy=(top-b+y)&511,cc=lo-b+c;
             int k=own[to]>=0?int(i):cc>=0&&cc<canvas?who[size_t(cy)*canvas+cc]:-1;
+            if(walks&&k>=0&&wide_plane[size_t(k)].object!=e.object)k=-1;   // a walker's picture has its own parts only
             if(k<0)continue;
             const uint16_t pen=own[to]>=0?uint16_t(own[to]):pens[size_t(cy)*canvas+cc];const uint32_t at=pointer(draws[size_t(k)]);
             if(!at||(pen&0xff)>=std::min(rom(at),256u))continue;
             const unsigned c5=rom(at+16+16*(pen&0xff));
             ctx.argb[to]=(k==int(i)?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
         }
-        ctx.list=e.layer;wide.contexts.push_back(std::move(ctx));
+        ctx.list=e.layer;ctx.art=art;ctx.world=walks?-1:world;wide.contexts.push_back(std::move(ctx));
     }
 }
 // The frame ends at the display interrupt: the margins without a scenery layer's art are masked.

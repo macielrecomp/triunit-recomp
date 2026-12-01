@@ -64,6 +64,7 @@ struct Run{
     std::map<std::tuple<int,int,unsigned>,uint64_t> still;
     // The scenery blocks' keys (F2, WIDE_DRAW_PIECES): per key the distinct contexts seen and its list; the context pixels.
     std::map<uint64_t,std::pair<std::set<uint64_t>,int>> pieces;uint64_t piece_pixels=0;
+    std::map<int,std::map<std::tuple<uint32_t,uint32_t,uint16_t,uint16_t,uint16_t>,std::set<int>>> arts;   // per list, per art: its world x's
     // Placement (F2): each key's own pixels from its first context; later contexts whose own pixels differ (own_changed:
     // the cache would draw other art) or only their border; drawn pixels checked against them, per [skip][target].
     struct Own{uint16_t width=0,height=0;std::vector<uint32_t> rgb;};std::unordered_map<uint64_t,Own> own;
@@ -148,7 +149,7 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
             ++run.record_frames;for(size_t k=0;k<f.count.size();++k)run.record_pixels[k]+=f.count[k];
             uint64_t unplaced=0;const uint64_t differ=Rebuild(f,graphics.graphics,W,unplaced);run.record_differ+=differ;run.record_unplaced+=unplaced;
             KeyColours(f,program.bytes,m.palette,run,before);
-            for(const auto& c:f.contexts){auto& [seen,list]=run.pieces[c.key];list=c.list;if(seen.empty())run.piece_pixels+=c.argb.size();
+            for(const auto& c:f.contexts){auto& [seen,list]=run.pieces[c.key];list=c.list;run.arts[c.list][{c.art.source,c.art.palette,c.art.width,c.art.height,c.art.command}].insert(c.world);if(seen.empty())run.piece_pixels+=c.argb.size();
                 const bool fresh=seen.insert(Fnv(Fnv(kBasis,std::array<uint16_t,2>{c.width,c.height}),c.argb)).second;
                 constexpr unsigned b=mk5draw::kBorder;Run::Own o{uint16_t(c.width-2*b),uint16_t(c.height-2*b),{}};o.rgb.resize(size_t(o.width)*o.height);
                 for(unsigned y=0;y<o.height;++y)for(unsigned x=0;x<o.width;++x){const uint32_t p=c.argb[size_t(y+b)*c.width+x+b];o.rgb[size_t(y)*o.width+x]=p>>24==255?p:0;}
@@ -175,6 +176,15 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
             }
             if(const char* list=std::getenv("WIDE_DRAW_FRAMES");(differ&&run.record_differ==differ)||(list&&(","+std::string(list)+",").find(","+std::to_string(before)+",")!=std::string::npos)){
                 std::cerr<<"record frame "<<before<<" draws "<<f.draws.size()<<" differ "<<differ<<" unplaced "<<unplaced;
+                {uint64_t shadow=0,under=0,scenery=0,keyed=0,handed=0,skipped=0,exact=0;std::map<int,uint64_t> classes;   // the shadow's pixels and what lies under them
+                 for(size_t i=0;i<f.writer.size();++i){if(f.writer[i]<mk5draw::kFirst)continue;const auto& d=f.draws[f.writer[i]-mk5draw::kFirst];++classes[int(d.cls)];
+                     if(d.cls!=mk5draw::Class::shadow){continue;}
+                     ++shadow;
+                     if(i>=f.under.size()||f.under[i]<mk5draw::kFirst){continue;}
+                     ++under;
+                     const auto& u=f.draws[f.under[i]-mk5draw::kFirst];scenery+=u.cls==mk5draw::Class::scenery;keyed+=u.piece!=0;handed+=run.own.count(u.piece)!=0;
+                     skipped+=mk5draw::StartSkip(u.command,u.lrskip)!=0||((u.command&0x40?u.lrskip>>8:u.lrskip)&0xff)!=0;exact+=f.exact[(u.pal>>8)&0x7f];}
+                 std::cerr<<" shadow "<<shadow<<" under "<<under<<" scenery "<<scenery<<" keyed "<<keyed<<" handed "<<handed<<" skipped "<<skipped<<" exact "<<exact<<" classes";for(const auto& [c,n]:classes)std::cerr<<" "<<c<<":"<<n;}
                 for(size_t k=0;k<f.count.size();++k)std::cerr<<" "<<mk5draw::kWriterNames[k]<<" "<<f.count[k];
                 std::cerr<<char(10);
             }
@@ -369,6 +379,8 @@ int wmain(int argc,wchar_t** argv){
          for(const auto& [key,p]:wide.pieces){changing+=p.first.size()>1;++lists[p.second][0];lists[p.second][1]+=p.first.size()>1;}
          std::cout<<"},\"record_own_changed\":"<<wide.own_changed<<",\"record_border_changed\":"<<wide.border_changed<<",\"record_placed\":[";
          for(size_t k=0;k<wide.placed.size();++k)std::cout<<(k?",":"")<<"["<<wide.placed[k][0]<<","<<wide.placed[k][1]<<"]";
+         std::cout<<"],\"record_piece_arts\":[";{bool comma=false;for(const auto& [list,arts]:wide.arts){size_t most=0,many=0;for(const auto& [a,w]:arts){most=std::max(most,w.size());many+=w.size()>2;}
+           std::cout<<(comma?",":"")<<"["<<list<<","<<arts.size()<<","<<many<<","<<most<<"]";comma=true;}}
          std::cout<<"],\"record_piece_keys\":"<<wide.pieces.size()<<",\"record_piece_changing\":"<<changing<<",\"record_piece_pixels\":"<<wide.piece_pixels<<",\"record_piece_lists\":[";
          bool comma=false;for(const auto& [list,n]:lists){std::cout<<(comma?",":"")<<"["<<list<<","<<n[0]<<","<<n[1]<<","<<sizes[list][0]/n[0]<<","<<sizes[list][1]/n[0]<<"]";comma=true;}std::cout<<"]";}
         std::cout<<",\"record_still\":[";

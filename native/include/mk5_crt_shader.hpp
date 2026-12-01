@@ -32,6 +32,7 @@ Texture2D large:register(t2); // the fighters at 8x (mk5_fighter_8x.hpp); read o
 // The scenery at 8x (mk5_pieces_8x.hpp; read only where pieces_visible): per frame pixel its writer (placement + 1, rank
 // << 16), two texels per placement (picture's corner in the 8x frame, place in the atlas; size), the atlas.
 Texture2D<uint> writers:register(t3);Texture2D<int4> places:register(t4);Texture2D atlas:register(t5);
+Texture2D shadows:register(t6);   // the shadow's colour over a block drawn at 8x, per frame pixel (mk5presentation::ShadowOver)
 // A session keeps its preset and sampler fixed. Compile away unused kernels.
 static const int crtMode=MK5_CRT_MODE,sample_mode=MK5_SAMPLE_MODE;
 cbuffer Settings:register(b0){
@@ -85,6 +86,19 @@ bool piecesOver(int2 q,inout float3 rgb){
  }
  return reached;
 }
+// mk5presentation::ShadowOver: the shadow's 1x pixels taken bilinearly, a soft edge (smoothstep 1/4 to 3/4), laid over rgb.
+void shadowOver(int2 q,inout float3 rgb){
+ int2 frame=int2(sourceWidth,sourceHeight);
+ float2 s=(float2(q)+.5)/8.0-.5,b=floor(s),f=s-b;
+ float4 acc=0;
+ [unroll] for(int k=0;k<4;++k){
+  int2 o=int2(k&1,k>>1);
+  float4 t=shadows.Load(int3(clamp(int2(b)+o,int2(0,0),frame-1),0));
+  float w=(o.x?f.x:1-f.x)*(o.y?f.y:1-f.y)*t.a;
+  acc+=float4(w*t.rgb,w);
+ }
+ if(acc.a>0){float t=saturate((acc.a-.25)/.5);rgb+=(acc.rgb/acc.a-rgb)*(t*t*(3-2*t));}
+}
 float4 stagePixel(float2 uv){
  if(stage_visible==0)return 0;
  int2 size=int2(sourceWidth,sourceHeight)*4;
@@ -97,7 +111,7 @@ float4 stagePixel(float2 uv){
  int2 q=int2(floor(uv*(size*2)+1.0/512.0));
  float3 rgb=decoded?encodeSrgb(stage.rgb):stage.rgb;
  bool reached=false;   // HLSL's && evaluates both sides: a branch keeps the last frame's blocks out of a frame without any
- if(pieces_visible!=0)reached=piecesOver(clamp(q,int2(0,0),size*2-1),rgb);
+ if(pieces_visible!=0){reached=piecesOver(clamp(q,int2(0,0),size*2-1),rgb);if(reached)shadowOver(clamp(q,int2(0,0),size*2-1),rgb);}
  if(large_visible!=0){
   float4 fighter=large.Load(int3(clamp(q,int2(0,0),size*2-1),0));
   if(fighter.a>0){rgb=fighter.rgb+rgb*(1-fighter.a);reached=true;}

@@ -48,6 +48,23 @@ int main(){
         std::vector<uint8_t> near(size_t(W)*H,0);near[6*W+12]=1;
         PlacePieces(f,W,H,[&](const mk5draw::Draw& d){return d.piece==7?a:d.piece==9?c:nullptr;},near,p);
         need(!at(12*s+3,6*s+3).first,"a pixel beside a 4x fighter keeps its 4x picture");
+        // A shadow: the book keeps the writer it covers; the frame shows that block's picture there, the shadow over it.
+        mk5draw::Book book;book.Enable(16,16);
+        mk5draw::Draw floor;floor.cls=mk5draw::Class::scenery;mk5draw::Draw dark;dark.cls=mk5draw::Class::shadow;
+        const uint32_t under=book.Add(floor),shade=book.Add(dark);
+        book.Write(false,3,under);book.Write(false,3,shade);book.Write(false,3,shade);
+        need(book.layer[3]==shade&&book.layer_under[3]==under,"a shadow keeps the writer it covers, over itself too");
+        book.Write(false,3,under);need(book.layer_under[3]==mk5draw::kUnknown,"a later block clears it");
+        auto g=frame();mk5draw::Draw shadow;shadow.cls=mk5draw::Class::shadow;shadow.order=40;g.draws.push_back(shadow);
+        g.under.assign(g.writer.size(),mk5draw::kUnknown);
+        for(int y=6;y<8;++y)for(int x=11;x<14;++x){g.writer[size_t(y)*W+x]=uint32_t(mk5draw::kFirst+3);g.under[size_t(y)*W+x]=mk5draw::kFirst;}
+        const std::vector<uint32_t> shown(size_t(W)*H,0xff202020u);
+        PlacePieces(g,W,H,[&](const mk5draw::Draw& d){return d.piece==7?a:d.piece==9?c:nullptr;},{},p,&shown);
+        need((p.writers[6*W+12]&0xffff)!=0&&(p.writers[6*W+12]>>16)==2&&p.shadow[6*W+12]==0xff202020u,"a shadow's pixel is its floor block's, with the shadow's colour");
+        std::array<float,3> rgb{0,0,1};
+        need(ShadowOver(p,W,H,12*s+4,6*s+4,rgb)>.99f&&std::abs(rgb[2]-float(0x20)/255)<1e-4f,"inside, the shadow's colour");
+        rgb={0,0,1};need(ShadowOver(p,W,H,12*s+4,9*s+4,rgb)==0&&rgb[2]==1,"away from it, the block's own");
+        rgb={0,0,1};const float edge=ShadowOver(p,W,H,12*s+4,8*s,rgb);need(edge>0&&edge<1,"at its edge, soft");
     }catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("pieces 8x: a block is placed by its art's box, shows on its own pixels, spills its edge over older writers "
                 "and the clear, never over a later writer or beside a 4x fighter\n");

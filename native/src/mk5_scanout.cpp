@@ -123,7 +123,7 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
            layer.written[at]>layer.page_start[(row>>17)&1])++wide_audit_work.filled;
         wide_work[dest]=enabled?expand_rgb(pen&0x8000?layer.Colour(at,pen,memory.palette.data(),wide_dim_work):memory.palette.at(pen&0x7fff)):0;   // Layer::Book
         if(enabled && !shown)wide_work[dest]=layer.debug && !layer.written[at]?mk5wide::kSentinel:mk5wide::kMasked;
-        if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,layer.book.layer[at],pen,enabled && shown);
+        if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,layer.book.layer[at],pen,enabled && shown,layer.book.layer_under[at]);
         if(!wide_present)continue;
         const int16_t source=!enabled?kBlank:same && shown?int16_t(column):kRaw;
         wide_source_work[dest]=source;

@@ -70,7 +70,7 @@ inline std::pair<int, int> ArtCorner(uint16_t command, unsigned x, unsigned y, c
     const int skip = StartSkip(command, lrskip);
     return {command & 0x10 ? c + skip - int(a.width) + 1 : c - skip, int(command & 0x20 ? (y - a.height + 1) & 0x1ff : y & 0x1ff)};
 }
-struct Context { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; int list = -1; };
+struct Context { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; int list = -1; Art art; int world = 0; };   // art, world: its key's
 // The graphics a draw reads: bits LSB first, two bytes at a time as the boards' EXTRACTGEN.
 inline unsigned Bits(const std::vector<uint8_t>& gfx, uint64_t bit, unsigned mask) {
     const size_t at = size_t(bit >> 3);
@@ -135,11 +135,27 @@ template <class Put> bool Place(const Draw& d, const Piece& p, size_t stride, Pu
 struct Book {
     std::vector<Draw> slots;
     std::vector<uint32_t> free, layer, vram;   // writers per layer pixel and per VRAM word
+    // Under a shadow (a Class::shadow draw, the floor's dark copy of a fighter): the writer before it, per pixel; else kUnknown.
+    std::vector<uint32_t> layer_under, vram_under;
     uint32_t frame = 0;uint64_t order = 0;size_t live = 0;
     bool On() const { return !vram.empty(); }
-    void Enable(size_t layer_size, size_t vram_size) { *this = Book{}; layer.assign(layer_size, kUnknown); vram.assign(vram_size, kUnknown); }
-    void Forget() { if (!On()) return; slots.clear(); free.clear(); live = 0; std::fill(layer.begin(), layer.end(), kUnknown); std::fill(vram.begin(), vram.end(), kUnknown); }
+    void Enable(size_t layer_size, size_t vram_size) {
+        *this = Book{}; layer.assign(layer_size, kUnknown); vram.assign(vram_size, kUnknown);
+        layer_under.assign(layer_size, kUnknown); vram_under.assign(vram_size, kUnknown);
+    }
+    void Forget() {
+        if (!On()) return;
+        slots.clear(); free.clear(); live = 0;
+        for (auto* w : {&layer, &vram, &layer_under, &vram_under}) std::fill(w->begin(), w->end(), kUnknown);
+    }
     const Draw& At(uint32_t id) const { return slots[id - kFirst]; }
+    bool Shadow(uint32_t id) const { return id >= kFirst && At(id).cls == Class::shadow; }
+    // id writes pixel i of the layer (vram: of VRAM): a shadow keeps the writer it covers, unless that is a shadow too.
+    void Write(bool on_vram, size_t i, uint32_t id) {
+        auto& w = on_vram ? vram : layer; auto& u = on_vram ? vram_under : layer_under;
+        if (!Shadow(id)) u[i] = kUnknown; else if (!Shadow(w[i])) u[i] = w[i];
+        w[i] = id;
+    }
     uint32_t Add(Draw d) {
         d.frame = frame; d.order = ++order;
         if (free.empty() && slots.size() >= 2 * live + 4096) Sweep();
@@ -150,7 +166,7 @@ struct Book {
     static constexpr uint64_t kFresh = 16;
     void Sweep() {
         std::vector<uint8_t> used(slots.size());
-        for (const auto* w : {&layer, &vram}) for (const uint32_t id : *w) if (id >= kFirst) used[id - kFirst] = 1;
+        for (const auto* w : {&layer, &vram, &layer_under, &vram_under}) for (const uint32_t id : *w) if (id >= kFirst) used[id - kFirst] = 1;
         for (size_t k = 0; k < slots.size(); ++k) used[k] |= slots[k].order + kFresh > order;
         free.clear();
         for (size_t k = slots.size(); k--;) if (!used[k]) free.push_back(uint32_t(kFirst + k));
@@ -174,7 +190,7 @@ template <class Rom, class Ram> uint16_t SlotFade(unsigned count, Rom&& rom, Ram
 struct Frame {
     uint64_t serial = 0;
     std::vector<Draw> draws;
-    std::vector<uint32_t> writer;
+    std::vector<uint32_t> writer, under;   // under: where the writer is a shadow, the writer it covers (as writer)
     std::vector<uint16_t> pen, row;
     std::array<uint16_t, 128> fade{};
     std::array<uint8_t, 128> exact{};  // per palette slot: its colours in the palette RAM are the ROM palette's, exactly
@@ -189,17 +205,22 @@ struct Sampler {
     bool valid = false;
     void Begin(size_t pixels, unsigned lines) {
         work.draws.clear(); index.clear();
-        work.writer.assign(pixels, kHidden); work.pen.assign(pixels, 0); work.row.assign(lines, 0);
+        work.writer.assign(pixels, kHidden); work.under.assign(pixels, kUnknown); work.pen.assign(pixels, 0); work.row.assign(lines, 0);
         valid = true;
     }
-    // One pixel of the frame: its writer in the book (shown: not masked).
-    void Pixel(const Book& b, size_t dest, uint32_t id, uint16_t pen, bool shown) {
+    // One pixel of the frame: its writer in the book (shown: not masked), and the writer under it when it is a shadow.
+    void Pixel(const Book& b, size_t dest, uint32_t id, uint16_t pen, bool shown, uint32_t under = kUnknown) {
         work.pen[dest] = pen;
-        if (!shown || id < kFirst) { work.writer[dest] = shown ? id : uint32_t(kHidden); return; }
+        work.writer[dest] = shown ? Copy(b, id) : uint32_t(kHidden);
+        if (shown && b.Shadow(id)) work.under[dest] = Copy(b, under);
+    }
+    // The frame's name for a book's writer: kFirst + its copy among the frame's draws (ids are reused after a sweep).
+    uint32_t Copy(const Book& b, uint32_t id) {
+        if (id < kFirst) return id;
         const auto [it, fresh] = index.try_emplace(id, uint32_t(work.draws.size()));
         if (!fresh && work.draws[it->second].order != b.At(id).order) it->second = uint32_t(work.draws.size());   // the id was reused
         if (it->second == work.draws.size()) work.draws.push_back(b.At(id));
-        work.writer[dest] = kFirst + it->second;
+        return kFirst + it->second;
     }
     // The frame is complete: it becomes `to` (a frame begun before a load is no record).
     void Complete(uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}) {
