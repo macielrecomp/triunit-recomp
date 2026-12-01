@@ -502,6 +502,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         ]
     else:
         cases.append(("wide-layer", ["native/tests/mk5_wide_layer_tests.cpp"], [], []))
+        cases.append(("pieces-8x", ["native/tests/mk5_pieces_8x_tests.cpp"], [], []))
         mk2_roms = ROOT / "roms/mk2"
         mk2_manifest = json.loads((ROOT / "tools/mk2/roms-l31.json").read_text(encoding="utf-8"))
         if all((mk2_roms / row["path"]).is_file() for row in mk2_manifest["roms"] if row["region"] != "dcs"):

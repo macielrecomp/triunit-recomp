@@ -287,7 +287,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     uint32_t vram_author=mk5draw::kUnknown;
     if(wide.book.On()){
         const auto cls=owner?mk5draw::Class::fighter:mk5wide::Layer<uint8_t>::ActorDraw(r[1])?mk5draw::Class::shadow:scenery?mk5draw::Class::scenery:mk5draw::Class::none;
-        auto e=Record(r,d,WidePalette((r[8]>>8)&0x7f),cls,staged&&staged->fixed);e.dx=mk5wide::kExtra;
+        auto e=Record(r,d,WidePalette((r[8]>>8)&0x7f),cls,staged&&staged->fixed);e.dx=mk5wide::kExtra;e.piece=staged?staged->piece:0;
         vram_author=wide.book.Add(e);
         if(mirror){
             e.booked=wide.booked[(r[8]>>8)&0x7f];
@@ -370,6 +370,15 @@ uint16_t Mk5LiveVideo::WideFade(unsigned slot)const{
     return mk5draw::SlotFade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(m.palette[slot*256+k]);});
 }
 void Mk5LiveVideo::WideFades(std::array<uint16_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideFade(slot);}
+bool Mk5LiveVideo::WideSlotExact(unsigned slot)const{
+    const uint32_t pointer=WidePalette(slot);
+    if(!wide_rom || pointer<0xff800000u || size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return false;
+    const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
+    const unsigned count=std::min(rom(pointer),256u);bool same=count!=0;
+    for(unsigned k=0;k<count&&same;++k)same=rom(pointer+16+16*k)==m.palette[slot*256+k];
+    return same;
+}
+void Mk5LiveVideo::WideExact(std::array<uint8_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideSlotExact(slot);}
 unsigned Mk5LiveVideo::WideDim()const{
     std::vector<unsigned> slots;
     for(unsigned slot=0;slot<mk5widescreen::kPaletteSlots;++slot){
@@ -414,7 +423,7 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
             const unsigned slot=(r[8]>>8)&0x7f;
             const auto cls=actor?mk5draw::Class::shadow:e.fixed?mk5draw::Class::fixed:e.layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;
             auto rec=Record(r,d,wide.booked[slot]?wide.booked_pointer[slot]:WidePalette(slot),cls,e.fixed);
-            rec.layer=true;rec.booked=wide.booked[slot];wide.Author(wide.book.Add(rec));
+            rec.layer=true;rec.booked=wide.booked[slot];rec.piece=e.piece;wide.Author(wide.book.Add(rec));
         }
         Blit(r,d,gfx,put,mk5wide::kLayerWidth);
     };
@@ -423,6 +432,47 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     if(hi+mk5wide::kExtra>last){r[16]=last;r[17]=mk5wide::kLayerWidth-1;blit();}
     if(e.fixed && hi+mk5wide::kExtra>first && lo+mk5wide::kExtra<last){   // its arcade pixels are the HUD's
         r[16]=first;r[17]=last-1;Blit(r,d,gfx,[&](size_t dest,uint16_t){if(dest<wide.fixed.size())wide.fixed[dest]|=mk5wide::Layer<uint8_t>::kFixed;},mk5wide::kLayerWidth);
+    }
+}
+// The waiting list's blocks (F2): each one's cache key, and the context of a key not handed yet, from the list drawn whole
+// on the measuring canvas (draws: the list's registers there, canvas: its columns) in the ROM palettes' colours.
+void Mk5LiveVideo::WidePieces(const std::vector<std::array<uint16_t,18>>& draws,int canvas){
+    const auto rom=[&](uint32_t bit)->unsigned{const size_t at=(bit-0xff800000u)/8;return wide_rom&&bit>=0xff800000u&&at+1<wide_rom->size()?unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8):0;};
+    const auto pointer=[&](const std::array<uint16_t,18>& r){const unsigned slot=(r[8]>>8)&0x7f;return wide.booked[slot]?wide.booked_pointer[slot]:WidePalette(slot);};
+    std::vector<int16_t> who;std::vector<uint16_t> pens;
+    for(size_t i=0;i<wide_plane.size();++i){
+        auto& e=wide_plane[i];const auto& r=draws[i];DmaShape d;
+        if(!Shape(r,gfx,d)||d.xstep!=0x100||d.ystep!=0x100)continue;
+        const auto art=Record(r,d,pointer(r),mk5draw::Class::scenery,false).art;
+        e.piece=mk5draw::PieceKey(e.layer,art,r[1],r[5],mk5draw::ArtCorner(r[1],e.regs[4]&0x3ff,r[5],art,r[0]).first+wide_camera);
+        constexpr int b=int(mk5draw::kBorder);
+        const auto [lo,top]=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);   // the art's whole box (Context)
+        // Handed only in a fight (the slice of plan F2), whole (no skipped column: the picture is the whole art), in its
+        // ROM palette as shown, and with its border inside the canvas (the shadow's clip: else neighbours are cut off).
+        const bool whole=!mk5draw::StartSkip(r[1],r[0])&&!((r[1]&0x40?r[0]>>8:r[0])&0xff);
+        if(!wide.fight||!whole||!art.palette||!WideSlotExact((r[8]>>8)&0x7f)||lo-b<0||lo+int(art.width)+b>canvas||!wide.Wants(e.piece))continue;
+        if(who.empty()){   // the list drawn whole, once: each pixel's draw and pen
+            who.assign(size_t(canvas)*512,-1);pens.assign(who.size(),0);
+            for(size_t k=0;k<draws.size();++k){DmaShape dk;if(Shape(draws[k],gfx,dk))Blit(draws[k],dk,gfx,[&](size_t at,uint16_t pen){
+                if(at<who.size()){who[at]=int16_t(k);pens[at]=pen;}},size_t(canvas));}
+        }
+        mk5draw::Context ctx{e.piece,uint16_t(art.width+2*b),uint16_t(art.height+2*b),{}};ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
+        // Its own pixels drawn alone (a later block of the list over it does not take them), its list's around them.
+        std::vector<int> own(ctx.argb.size(),-1);
+        Blit(r,d,gfx,[&](size_t at,uint16_t pen){
+            const int y=int(((at/size_t(canvas))-unsigned(top-b))&511),c=int(at%size_t(canvas))-(lo-b);
+            if(y<ctx.height&&c>=0&&c<ctx.width)own[size_t(y)*ctx.width+c]=pen;},size_t(canvas));
+        const auto expand=[](unsigned v){return (v<<3)|(v>>2);};
+        for(int y=0;y<ctx.height;++y)for(int c=0;c<ctx.width;++c){
+            const size_t to=size_t(y)*ctx.width+c;const int cy=(top-b+y)&511,cc=lo-b+c;
+            int k=own[to]>=0?int(i):cc>=0&&cc<canvas?who[size_t(cy)*canvas+cc]:-1;
+            if(k<0)continue;
+            const uint16_t pen=own[to]>=0?uint16_t(own[to]):pens[size_t(cy)*canvas+cc];const uint32_t at=pointer(draws[size_t(k)]);
+            if(!at||(pen&0xff)>=std::min(rom(at),256u))continue;
+            const unsigned c5=rom(at+16+16*(pen&0xff));
+            ctx.argb[to]=(k==int(i)?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
+        }
+        ctx.list=e.layer;wide.contexts.push_back(std::move(ctx));
     }
 }
 // The frame ends at the display interrupt: the margins without a scenery layer's art are masked.
@@ -455,6 +505,7 @@ bool Mk5LiveVideo::WidePlane(){
         DmaShape d;if(!Shape(r,gfx,d))return false;
         Blit(r,d,gfx,[&](size_t dest,uint16_t){put(dest);},kCanvas);return true;},[](size_t,int,int){},kCanvas,kOrigin,&wide.shapes,wide.debug);
     wide.Measured(wide_slot,wide_camera,std::move(band));
+    if(wide.book.On())WidePieces(draws,kCanvas);
     for(const auto& e:wide_plane)WideStage(e);
     wide_plane.clear();return true;
 }

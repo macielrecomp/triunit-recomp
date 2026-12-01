@@ -30,6 +30,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <memory>
 
 namespace {
@@ -58,7 +59,31 @@ struct Run{
     // The draw record (WIDE_DRAW_RECORD): frames with one, their pixels per writer, and of the drawn ones those the record
     // rebuilt to another pen or not at all (mk5draw::Decode and Place from the record alone, against the layer's pen).
     uint64_t record_frames=0,record_differ=0,record_unplaced=0;std::array<uint64_t,6> record_pixels{};
+    // The key's colours (F2): drawn pixels per kKeyNames, and the draws with no key.
+    std::array<uint64_t,6> key_pixels{};uint64_t keyless_draws=0,draws=0;
+    std::map<std::tuple<int,int,unsigned>,uint64_t> still;
+    // The scenery blocks' keys (F2, WIDE_DRAW_PIECES): per key the distinct contexts seen and its list; the context pixels.
+    std::map<uint64_t,std::pair<std::set<uint64_t>,int>> pieces;uint64_t piece_pixels=0;
+    // Placement (F2): each key's own pixels from its first context; later contexts whose own pixels differ (own_changed:
+    // the cache would draw other art) or only their border; drawn pixels checked against them, per [skip][target].
+    struct Own{uint16_t width=0,height=0;std::vector<uint32_t> rgb;};std::unordered_map<uint64_t,Own> own;
+    uint64_t own_changed=0,border_changed=0;std::array<std::array<uint64_t,2>,4> placed{};   // [skip*2+vram]: checked, differ   // diagnostics: still pixels per class, slot, 5-second bucket
 };
+constexpr const char* kKeyNames[]={"match","faded","still","keyless","booked","beyond"};
+// Each drawn pixel's colour by its key (the ROM palette at art.palette, the pen's index) against the palette RAM:
+// match; faded or still (it differs, its slot's fade below 256 or not); keyless (palette 0); booked (the layer shows the
+// ROM's colour itself); beyond (the index past the ROM palette's count).
+void KeyColours(const mk5draw::Frame& f,const std::vector<uint8_t>& rom,const std::vector<uint16_t>& palette,Run& run,unsigned frame){
+    const auto word=[&](uint32_t bit)->unsigned{const size_t at=(bit-0xff800000u)/8;return at+1<rom.size()?unsigned(rom[at]|rom[at+1]<<8):0x10000u;};
+    for(const auto& d:f.draws){++run.draws;run.keyless_draws+=!d.art.palette;}
+    for(size_t i=0;i<f.writer.size();++i){
+        if(f.writer[i]<mk5draw::kFirst)continue;
+        const auto& d=f.draws[f.writer[i]-mk5draw::kFirst];const uint16_t pen=f.pen[i];const unsigned slot=(pen>>8)&0x7f;
+        const int kind=!d.art.palette||d.art.palette<0xff800000u?3:pen&mk5wide::Layer<uint8_t>::kBooked?4:
+            (pen&0xff)>=std::min(word(d.art.palette),256u)?5:word(d.art.palette+16+16*(pen&0xff))==palette[pen&0x7fff]?0:f.fade[slot]<256?1:2;
+        ++run.key_pixels[size_t(kind)];if(kind==2)++run.still[{int(d.cls),int(slot),frame/300}];
+    }
+}
 // A shown frame rebuilt at 1x from its draw record: each draw's art decoded from its key alone, placed where the record
 // says (layer columns, or VRAM ones moved by dx), with the layer's booked mark; compared with the pen the layer showed at
 // every pixel the draw is the last writer of. Returns the differing pixels; unplaced: drawn pixels the record cannot place.
@@ -122,6 +147,32 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
         if(const auto& f=screen.draw_frame();f.serial){
             ++run.record_frames;for(size_t k=0;k<f.count.size();++k)run.record_pixels[k]+=f.count[k];
             uint64_t unplaced=0;const uint64_t differ=Rebuild(f,graphics.graphics,W,unplaced);run.record_differ+=differ;run.record_unplaced+=unplaced;
+            KeyColours(f,program.bytes,m.palette,run,before);
+            for(const auto& c:f.contexts){auto& [seen,list]=run.pieces[c.key];list=c.list;if(seen.empty())run.piece_pixels+=c.argb.size();
+                const bool fresh=seen.insert(Fnv(Fnv(kBasis,std::array<uint16_t,2>{c.width,c.height}),c.argb)).second;
+                constexpr unsigned b=mk5draw::kBorder;Run::Own o{uint16_t(c.width-2*b),uint16_t(c.height-2*b),{}};o.rgb.resize(size_t(o.width)*o.height);
+                for(unsigned y=0;y<o.height;++y)for(unsigned x=0;x<o.width;++x){const uint32_t p=c.argb[size_t(y+b)*c.width+x+b];o.rgb[size_t(y)*o.width+x]=p>>24==255?p:0;}
+                const auto [at,first]=run.own.try_emplace(c.key,o);
+                if(!first&&fresh){if(at->second.rgb!=o.rgb)++run.own_changed;else ++run.border_changed;}
+            }
+            for(size_t i=0;i<f.writer.size();++i){
+                if(f.writer[i]<mk5draw::kFirst)continue;
+                const auto& d=f.draws[f.writer[i]-mk5draw::kFirst];const auto o=run.own.find(d.piece);
+                const uint16_t pen=f.pen[i];
+                if(!d.piece||o==run.own.end()||(pen&mk5wide::Layer<uint8_t>::kBooked)||!f.exact[(pen>>8)&0x7f])continue;
+                const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
+                const int tx=int(i%W)-(column+(d.layer?0:d.dx)),ty=int((f.row[i/W]-unsigned(top))&511);
+                auto& slot=run.placed[size_t(mk5draw::StartSkip(d.command,d.lrskip)!=0)*2+!d.layer];++slot[0];
+                const uint16_t c5=m.palette[pen&0x7fff];const auto expand=[](unsigned v){return (v<<3)|(v>>2);};
+                const bool inside=tx>=0&&ty>=0&&tx<o->second.width&&ty<o->second.height;
+                const uint32_t want=inside?o->second.rgb[size_t(ty)*o->second.width+tx]:0,shown=0xff000000u|(screen.wide_pixels()[i]&0xffffff);   // as scanned out
+                (void)c5;(void)expand;
+                if(want==shown)continue;
+                ++slot[1];
+                if(static unsigned told=0;std::getenv("WIDE_PLACED_DEBUG")&&told<24){++told;   // diagnostics: the first misplaced pixels
+                    std::cerr<<"record misplaced frame "<<before<<" col "<<i%W<<" line "<<i/W<<" row "<<f.row[i/W]<<" x "<<d.x<<" y "<<d.y<<" cmd "<<std::hex<<d.command<<" skip "<<d.lrskip
+                             <<std::dec<<" art "<<d.art.width<<"x"<<d.art.height<<" layer "<<d.layer<<" cls "<<int(d.cls)<<" fixed "<<d.fixed<<" tx "<<tx<<" ty "<<ty<<std::hex<<" want "<<want<<" shown "<<shown<<std::dec<<char(10);}
+            }
             if(const char* list=std::getenv("WIDE_DRAW_FRAMES");(differ&&run.record_differ==differ)||(list&&(","+std::string(list)+",").find(","+std::to_string(before)+",")!=std::string::npos)){
                 std::cerr<<"record frame "<<before<<" draws "<<f.draws.size()<<" differ "<<differ<<" unplaced "<<unplaced;
                 for(size_t k=0;k<f.count.size();++k)std::cerr<<" "<<mk5draw::kWriterNames[k]<<" "<<f.count[k];
@@ -290,6 +341,7 @@ int wmain(int argc,wchar_t** argv){
         _wputenv(L"TRIUNIT_WIDE_DEBUG=1");
         const bool record=std::getenv("WIDE_DRAW_RECORD");   // the draw record on (mk5_draw_record.hpp): rebuilt and counted
         if(record)_wputenv(L"TRIUNIT_DRAW_RECORD=1");
+        if(record&&std::getenv("WIDE_DRAW_PIECES"))_wputenv(L"TRIUNIT_DRAW_PIECES_EVERY=1");   // every block's context each build (F2 key check)
         std::ifstream timeline(argv[2]);check(bool(timeline),"missing legal tape");std::string header;std::getline(timeline,header);
         std::vector<uint32_t> tape;unsigned frame,duration;uint32_t mask;
         while(timeline>>frame>>duration>>mask){if(tape.size()<frame+duration)tape.resize(frame+duration);for(unsigned k=0;k<duration;++k)tape[frame+k]=mask;}
@@ -309,7 +361,19 @@ int wmain(int argc,wchar_t** argv){
                  <<",\"streamer_skips\":"<<wide.streamer_skips<<",\"ring\":"<<wide.ring<<",\"pace_checked\":"<<wide.pace_checked<<",\"pace_off\":"<<wide.pace_off<<",\"parallax_checked\":"<<wide.parallax_checked<<",\"parallax_differ\":"<<wide.parallax_differ
                  <<",\"wide_hash\":\""<<std::hex<<wide.wide_hash<<std::dec<<"\",\"record_frames\":"<<wide.record_frames<<",\"record_differ\":"<<wide.record_differ<<",\"record_unplaced\":"<<wide.record_unplaced<<",\"record_pixels\":{";
         for(size_t k=0;k<wide.record_pixels.size();++k)std::cout<<(k?",":"")<<"\""<<mk5draw::kWriterNames[k]<<"\":"<<wide.record_pixels[k];
-        std::cout<<"},\"coverage\":[";
+        std::cout<<"},\"record_draws\":"<<wide.draws<<",\"record_keyless_draws\":"<<wide.keyless_draws<<",\"record_key_pixels\":{";
+        for(size_t k=0;k<wide.key_pixels.size();++k)std::cout<<(k?",":"")<<"\""<<kKeyNames[k]<<"\":"<<wide.key_pixels[k];
+        {std::map<int,std::array<uint64_t,2>> lists;uint64_t changing=0;
+         std::map<int,std::array<uint64_t,2>> sizes;   // per list: the keys' art widths and heights added up
+         for(const auto& [key,o]:wide.own)if(const auto p=wide.pieces.find(key);p!=wide.pieces.end()){sizes[p->second.second][0]+=o.width;sizes[p->second.second][1]+=o.height;}
+         for(const auto& [key,p]:wide.pieces){changing+=p.first.size()>1;++lists[p.second][0];lists[p.second][1]+=p.first.size()>1;}
+         std::cout<<"},\"record_own_changed\":"<<wide.own_changed<<",\"record_border_changed\":"<<wide.border_changed<<",\"record_placed\":[";
+         for(size_t k=0;k<wide.placed.size();++k)std::cout<<(k?",":"")<<"["<<wide.placed[k][0]<<","<<wide.placed[k][1]<<"]";
+         std::cout<<"],\"record_piece_keys\":"<<wide.pieces.size()<<",\"record_piece_changing\":"<<changing<<",\"record_piece_pixels\":"<<wide.piece_pixels<<",\"record_piece_lists\":[";
+         bool comma=false;for(const auto& [list,n]:lists){std::cout<<(comma?",":"")<<"["<<list<<","<<n[0]<<","<<n[1]<<","<<sizes[list][0]/n[0]<<","<<sizes[list][1]/n[0]<<"]";comma=true;}std::cout<<"]";}
+        std::cout<<",\"record_still\":[";
+        {bool comma=false;for(const auto& [k,n]:wide.still){std::cout<<(comma?",":"")<<"["<<std::get<0>(k)<<","<<std::get<1>(k)<<","<<std::get<2>(k)*300<<","<<n<<"]";comma=true;}}
+        std::cout<<"],\"coverage\":[";
         bool first=true;
         for(const auto& [key,c]:wide.coverage){
             std::cout<<(first?"":",")<<"["<<std::get<0>(key)<<","<<std::get<1>(key)<<","<<std::get<2>(key)<<","<<c.frames<<","<<c.camera_low<<","<<c.camera_high<<","<<c.left<<","<<c.right<<"]";first=false;
@@ -325,6 +389,8 @@ int wmain(int argc,wchar_t** argv){
         check(!wide.masked_frames,"7: a lit fight frame masks part of its margins");
         check(!wide.pace_off,"12: a far plane does not move at an even pace");
         check(!record || (wide.record_frames && !wide.record_differ),"the draw record does not rebuild the shown wide frame");
+        {uint64_t misplaced=0;for(const auto& p:wide.placed)misplaced+=p[1];   // F2: a block's picture stands on its block
+         check(!std::getenv("WIDE_DRAW_PIECES") || (!misplaced && !wide.own_changed && !wide.own.empty()),"a block's own pixels are not where its draw shows them, or change under one key");}
         check(!wide_only,"WIDE_ONLY: diagnostic run, criterion 1 not checked");
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -26,6 +26,12 @@ MARGIN = 8   # original pixels of empty border kept around the sprite, in which 
 KEEP = 2     # of them, the ones the game reads (mk5presentation::fighter_margin): coverage is 0 beyond 2 pixels
 MAGIC = int.from_bytes(b'L8X1', 'little')
 STRENGTH = .55   # the command line's default: the mix the user chose by eye on 29/11/2026, over .75 and 1
+# A scenery block (plan 2026-11-30, F2; mk5draw::Context): PIECE, width, height, then ARGB pixels of the block's art box with
+# BORDER pixels of its list around it: alpha 255 the block's own, 128 the list's other blocks, 0 empty. Drawn whole with
+# that border so it meets its neighbours without a seam, then cut to its own pixels (KEEP more where it meets empty).
+PIECE = int.from_bytes(b'P8X1', 'little')
+BORDER = 8               # mk5draw::kBorder
+PIECE_STRENGTH = .70     # everything but the fighters: the user's choice on 30/11/2026 (fighters stay at STRENGTH)
 LIMIT = 2 << 30  # bytes of pictures a game's folder holds (the user's choice, 29/11/2026): nothing is deleted to make room,
                  # because only the game knows which pictures it draws and the oldest are the commonest poses
 
@@ -47,7 +53,8 @@ def seen(folder):
 def queue(folder):
     """The pending layers, the ones seen in the most frames first: a few minutes of drawing cover most of the screen."""
     frames = seen(folder)
-    return sorted((Path(folder) / 'pending').glob('*.layer'), key=lambda p: (-frames.get(p.stem, 0), p.name))
+    pending = Path(folder) / 'pending'
+    return sorted([*pending.glob('*.layer'), *pending.glob('*.piece')], key=lambda p: (-frames.get(p.stem, 0), p.name))
 
 
 def plain(rgb, alpha):
@@ -88,6 +95,22 @@ def matte(rgb, alpha, large, light, strength=1.0):
     return part, cover[:, :, 0]
 
 
+def piece(argb, large=None, light=None, strength=PIECE_STRENGTH):
+    """A block's 8x picture from its context (PIECE): the list around it drawn with it, cut to the block's own pixels at 8x
+    (an empty pixel goes to the nearest block), KEEP pixels of border. Returns RGBA uint8, colour times coverage."""
+    rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
+    alpha = argb >> 24
+    part, cover = matte(rgb, alpha != 0, large, light, strength) if large else plain(rgb, alpha != 0)
+    cut = (MARGIN + BORDER - KEEP) * 8
+    part, cover = part[cut:-cut, cut:-cut], cover[cut:-cut, cut:-cut]
+    c = BORDER - KEEP
+    label = np.where(alpha == 255, 0, np.where(alpha != 0, 1, -1))[c:-c, c:-c]   # 0 the block, 1 its neighbours, -1 empty
+    if (label == -1).any() and (label >= 0).any():
+        index = ndimage.distance_transform_edt(label < 0, return_indices=True)[1]; label = label[index[0], index[1]]
+    mine = near((label == 0)[:, :, None].astype(np.float32), 8)[:, :, 0] > .5
+    return np.rint(np.dstack([part, cover]) * mine[:, :, None] * 255).astype(np.uint8)
+
+
 def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT, workers=WORKERS):
     """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
     <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
@@ -101,12 +124,17 @@ def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT, workers=W
     def draw(path):
         if held[0] >= limit: return 0
         raw = path.read_bytes(); data = np.frombuffer(raw[:len(raw) & ~3], '<u4')
-        if len(data) < 4 or data[0] != MAGIC or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): return 0   # not a whole layer
+        kind = PIECE if path.suffix == '.piece' else MAGIC
+        if len(data) < 4 or data[0] != kind or len(raw) != 4 * (3 + int(data[1]) * int(data[2])): return 0   # not a whole layer
         argb = data[3:].reshape(int(data[2]), int(data[1]))
-        rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
-        part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
-        cut = (MARGIN - KEEP) * 8
-        rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
+        if kind == PIECE:
+            if argb.shape[0] <= 2 * BORDER or argb.shape[1] <= 2 * BORDER: return 0
+            rgba = piece(argb, large, light)
+        else:
+            rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
+            part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
+            cut = (MARGIN - KEEP) * 8
+            rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
         target = Path(folder) / (path.stem + '.png'); partial = Path(folder) / (path.stem + '.tmp')   # whole or absent for the game
         Image.fromarray(rgba).save(partial, 'PNG')
         with lock:   # the limit holds exactly: a picture finished once the folder is full is dropped, its layer stays pending

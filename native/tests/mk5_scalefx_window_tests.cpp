@@ -115,7 +115,49 @@ int main(int argc,char** argv){try{
    do{window.Pump();report=window.presentation_json();Sleep(5);}while(!complete(report)&&GetTickCount64()<deadline);
    if(!complete(report))throw std::runtime_error("Widescreen presentation differs: "+report);
   }
-  std::cout<<"PASS widescreen 534-column frame at 16:9 and stretched over the window\n";return 0;
+  // The scenery at 8x (MK1_SCENERY_8X, mk5_pieces_8x.hpp): a recorded block whose context the game hands is left for the
+  // tool; once its picture exists it is drawn at 8x where the block is the pixels' last writer, read back equal to the
+  // CPU reference, and counted in the log.
+  {
+   SetEnvironmentVariableA("MK1_FILL","0");
+   const auto folder=std::filesystem::temp_directory_path()/("mk5-scenery-8x-"+std::to_string(GetCurrentProcessId()));
+   struct Remove{std::filesystem::path path;~Remove(){std::error_code ignored;std::filesystem::remove_all(path,ignored);}} remove{folder};
+   SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",folder.c_str());SetEnvironmentVariableA("MK1_SCENERY_8X","1");
+   constexpr uint64_t kKey=0x0123456789abcdefull;constexpr unsigned kSide=16,kBorder=mk5draw::kBorder,kLarge=(kSide+2*fighter_margin)*large_scale;
+   mk5draw::Frame draws;draws.serial=1;draws.row.resize(254);for(unsigned y=0;y<254;++y)draws.row[y]=uint16_t(y);
+   draws.writer.assign(wide.size(),mk5draw::kClear);draws.pen.assign(wide.size(),0);draws.exact[3]=1;draws.count={0,wide.size()-kSide*kSide,0,0,0,kSide*kSide};
+   mk5draw::Draw block;block.art.width=block.art.height=kSide;block.x=100;block.y=80;block.layer=true;block.piece=kKey;block.pal=0x300;
+   block.cls=mk5draw::Class::scenery;block.order=1;draws.draws.push_back(block);
+   for(unsigned y=80;y<80+kSide;++y)for(unsigned x=100;x<100+kSide;++x)draws.writer[y*534+x]=mk5draw::kFirst;
+   mk5draw::Context context{kKey,uint16_t(kSide+2*kBorder),uint16_t(kSide+2*kBorder),{},0};context.argb.assign(size_t(context.width)*context.height,0x80406080u);
+   const auto pending=folder/L"pending"/L"0123456789abcdef.piece";
+   const auto shown=[&](const char* field,bool offer){
+    Mk5Window window(false,mk5wide::kAcross,mk5wide::kDown);std::string report;
+    const auto deadline=GetTickCount64()+8000;
+    do{
+     auto frame_draws=draws;if(offer)frame_draws.contexts={context};
+     window.Present(wide,534,254,{},frame,{},frame_draws);
+     const auto until=GetTickCount64()+100;
+     do{window.Pump();report=window.presentation_json();Sleep(5);}while(GetTickCount64()<until);
+    }while(report.find(field)==std::string::npos&&GetTickCount64()<deadline);
+    return report;
+   };
+   {const auto report=shown("\"gpu_validation_frames\":1",true);
+    if(!std::filesystem::exists(pending)||report.find("\"scenery_8x_frames\":0")==std::string::npos)
+     throw std::runtime_error("A block without an 8x picture was not left for the tool and shown at 4x: "+report);}
+   std::vector<uint32_t> art(size_t(kLarge)*kLarge);
+   for(unsigned y=0;y<kLarge;++y)for(unsigned x=0;x<kLarge;++x){
+    const bool inside=x>=16&&x<kLarge-16&&y>=16&&y<kLarge-16;const uint32_t alpha=inside?255:(x*7+y*3)&255;
+    art[size_t(y)*kLarge+x]=alpha<<24|((30+x)*alpha/255)<<16|((220-y)*alpha/255)<<8|(((x^y)&127)*alpha/255);
+   }
+   write_png(folder/L"0123456789abcdef.png",kLarge,kLarge,art);
+   const auto report=shown("\"scenery_8x_validation_frames\":1",false);
+   if(report.find("\"scenery_8x_validation_frames\":1")==std::string::npos||report.find("\"gpu_validation_mismatches\":0")==std::string::npos||
+      report.find("\"scenery_8x_frames\":0")!=std::string::npos||report.find("\"scenery_8x_pixels\":0")!=std::string::npos)
+    throw std::runtime_error("A block's 8x picture was not shown or differs from the reference: "+report);
+   SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",nullptr);SetEnvironmentVariableA("MK1_SCENERY_8X",nullptr);
+  }
+  std::cout<<"PASS widescreen 534-column frame at 16:9 and stretched over the window, the scenery at 8x\n";return 0;
  }
  if(group=="fighter"){
   using namespace mk5presentation;

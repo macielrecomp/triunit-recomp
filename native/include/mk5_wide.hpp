@@ -290,6 +290,10 @@ struct Layer {
     mk5draw::Book book;uint32_t authoring=mk5draw::kUnknown;
     void Author(uint32_t id){authoring=id;}
     void VramAuthor(size_t vram_index,uint32_t id){if(book.On())book.vram[vram_index]=id;}
+    // The scenery blocks' contexts (mk5draw::Context) for the next frame: one per key a session (every: each build, for the
+    // tests). Not state and not in the book's copies: a load or run-ahead hands a block again at most.
+    mutable std::vector<mk5draw::Context> contexts;std::unordered_set<uint64_t> made;bool every=false;
+    bool Wants(uint64_t key){return book.On()&&(made.insert(key).second||every);}
     std::array<uint32_t,2> page_start{};   // the serial when each page's frame started (a later serial: written by the frame)
     std::array<bool,2> cleared{{true,true}};   // the page clear ran on the page since its last build
     unsigned page=0;
@@ -620,7 +624,8 @@ struct Layer {
     void Enable(const std::vector<uint16_t>& vram,bool with_blood){
         pens.assign(kLayerSize,0);fixed.assign(kLayerSize,0);blood.assign(with_blood?kLayerSize:0,Blood{});
         written.assign(kLayerSize,0);debug=std::getenv("TRIUNIT_WIDE_DEBUG")!=nullptr;origin.assign(debug?kLayerSize:0,Origin{});
-        if(std::getenv("TRIUNIT_DRAW_RECORD"))book.Enable(kLayerSize,vram.size());
+        if(std::getenv("TRIUNIT_DRAW_RECORD")||std::getenv("MK1_SCENERY_8X"))book.Enable(kLayerSize,vram.size());   // the 8x scenery reads it
+        every=std::getenv("TRIUNIT_DRAW_PIECES_EVERY")!=nullptr;   // tests: a block's context each build
         for(unsigned p=0;p<2;++p)PlainPage(p,vram,{},true);
     }
     // The layer index of a VRAM index's screen position (-1: outside the layer).

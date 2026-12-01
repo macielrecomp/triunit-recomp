@@ -18,6 +18,7 @@
 #include "mk5_audio_output.hpp"
 #include "mk5_training.hpp"
 #include "mk5_fighter_8x.hpp"
+#include "mk5_pieces_8x.hpp"
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -64,9 +65,9 @@ void arm_pace_timer(HANDLE timer,LONGLONG ticks,LONGLONG frequency){
 }
 constexpr UINT kFrontier=WM_APP+2;
 constexpr DWORD kOccludedRetryMs=100;
-constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8;
+constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8,kPieceSrv=9;   // kPieceSrv..+2: writers, placements, atlas (t3..t5)
 constexpr auto kHdrSpace=DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-constexpr UINT kShaderConstants=30;
+constexpr UINT kShaderConstants=31;
 // The game's area in the television frame: the 4:3 glass, or the Phosphor raster that fits inside it.
 mk5crt::Viewport bezel_area(const mk5bezel::Tv& tv,unsigned source_height,const mk5crt::Settings& crt){
     const float w=float(tv.right-tv.left),h=float(tv.bottom-tv.top);
@@ -105,29 +106,34 @@ std::vector<uint32_t> load_bezel(const mk5bezel::Tv& tv){
     for(auto& thread:threads)thread.join();
     return pixels;
 }
-// MK1_FIGHTERS_8X: the fighters' 8x versions (mk5_fighter_8x.hpp), read on a thread of its own so that no frame waits for
-// the disk: a layer is drawn at 4x until its picture is in memory. <folder>/<key>.png is the picture, made outside the game
-// (tools/remaster/sprites.py); a layer without one is left in <folder>/pending for that tool.
+// MK1_FIGHTERS_8X: the fighters' 8x versions (mk5_fighter_8x.hpp) and the scenery blocks' (mk5_draw_record.hpp, F2), read
+// on a thread of its own so that no frame waits for the disk: a layer or block is drawn at 4x until its picture is in
+// memory. <folder>/<key>.png is the picture, made outside the game (tools/remaster/sprites.py); one without it is left in
+// <folder>/pending for that tool (a block only when the game hands its context, once a session: Offer).
 // shortcut: a picture made while the game runs is seen on the next start, until the folder is watched.
 class LargeStore {
     using Art=std::shared_ptr<const mk5presentation::LargeFighter>;
     struct Entry{Art art;uint64_t used=0;};
     static constexpr size_t kBudget=size_t(512)<<20;   // bytes of pictures kept: the least recently drawn leave first
-    static constexpr unsigned kPending=4096;           // layers left for the tool at most (about 150 MB)
+    static constexpr unsigned kPending=4096;           // layers left for the tool at most (about 150 MB), and blocks apart
+    static constexpr uint32_t kLayerMagic=0x3158384c,kPieceMagic=0x31583850;   // "L8X1", "P8X1" (tools/remaster/sprites.py)
     const std::filesystem::path folder;
     std::mutex mutex;std::condition_variable wake;
     std::map<uint64_t,Entry> known;   // every layer asked for; without art: not read yet, or it has no picture
-    std::deque<std::pair<uint64_t,mk5presentation::FighterLayer>> asked;
+    // What the worker reads and, without a picture, leaves: the 32-bit words magic, width, height, then the ARGB pixels
+    // (none: nothing to leave), as <key><ext>; the picture must be large_w x large_h.
+    struct Ask{uint64_t key;uint32_t magic;const wchar_t* ext;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;};
+    std::deque<Ask> asked;
     std::unordered_map<uint64_t,uint64_t> shown;   // frames each layer was drawn in this session, for <folder>/seen.txt
-    size_t bytes=0;uint64_t clock=0;unsigned pending=0;bool stop=false;
+    size_t bytes=0;uint64_t clock=0;unsigned pending=0,pending_blocks=0;bool stop=false;
+    std::unordered_set<uint64_t> offered;   // blocks whose context was handed (left at most once a session)
     std::thread worker;
-    static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const mk5presentation::FighterLayer& layer){
+    static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const Ask& ask){
         if(!std::filesystem::exists(path))return nullptr;
         ComPtr<IWICBitmapDecoder> decoder;checked(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder),"8x fighter image");
         ComPtr<IWICBitmapFrameDecode> frame;checked(decoder->GetFrame(0,&frame),"8x fighter image frame");
         UINT w=0,h=0;checked(frame->GetSize(&w,&h),"8x fighter image size");
-        constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale;
-        if(w!=(layer.width+border)*scale||h!=(layer.height+border)*scale)return nullptr;
+        if(w!=ask.large_w||h!=ask.large_h)return nullptr;
         ComPtr<IWICFormatConverter> convert;checked(factory->CreateFormatConverter(&convert),"WIC converter");
         checked(convert->Initialize(frame.Get(),GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom),"8x fighter BGRA");
         auto art=std::make_shared<mk5presentation::LargeFighter>();art->width=w;art->height=h;art->pixels.resize(size_t(w)*h);
@@ -139,32 +145,35 @@ class LargeStore {
         }
         return art;
     }
-    // The layer as the tool reads it: 32-bit words "L8X1", width, height, then the ARGB pixels. Whole or absent.
-    void Leave(const std::wstring& name,const mk5presentation::FighterLayer& layer){
-        const auto directory=folder/L"pending",path=directory/(name+L".layer"),partial=directory/(name+L".tmp");
-        if(pending>=kPending||std::filesystem::exists(path))return;
+    // The layer or block as the tool reads it (Ask). Whole or absent.
+    void Leave(const std::wstring& name,const Ask& ask){
+        if(ask.argb.empty())return;
+        const auto directory=folder/L"pending",path=directory/(name+ask.ext),partial=directory/(name+L".tmp");
+        auto& count=ask.magic==kPieceMagic?pending_blocks:pending;   // blocks never take a fighter layer's place
+        if(count>=kPending||std::filesystem::exists(path))return;
         std::filesystem::create_directories(directory);
         {std::ofstream file(partial,std::ios::binary);
-         const uint32_t head[3]={0x3158384c,layer.width,layer.height};
+         const uint32_t head[3]={ask.magic,ask.width,ask.height};
          file.write(reinterpret_cast<const char*>(head),sizeof head);
-         file.write(reinterpret_cast<const char*>(layer.pixels.data()),std::streamsize(layer.pixels.size()*4));
+         file.write(reinterpret_cast<const char*>(ask.argb.data()),std::streamsize(ask.argb.size()*4));
          file.close();
          if(!file){std::error_code ignored;std::filesystem::remove(partial,ignored);return;}}
-        std::filesystem::rename(partial,path);++pending;
+        std::filesystem::rename(partial,path);++count;
     }
     void Work(){
         const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         ComPtr<IWICImagingFactory> factory;CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory));
         std::error_code failed;
-        for(std::filesystem::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))++pending;
+        for(std::filesystem::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
+            ++(file->path().extension()==L".piece"?pending_blocks:pending);
         std::unique_lock<std::mutex> lock(mutex);
         while(wake.wait(lock,[&]{return stop||!asked.empty();}),!stop){
-            const auto [key,layer]=std::move(asked.front());asked.pop_front();
+            const Ask ask=std::move(asked.front());asked.pop_front();const uint64_t key=ask.key;
             lock.unlock();
             wchar_t name[17];swprintf(name,17,L"%016llx",static_cast<unsigned long long>(key));
             Art art;
             // An unreadable picture or a full disk leaves the layer at 4x.
-            try{if(factory)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),layer);if(!art)Leave(name,layer);}catch(...){}
+            try{if(factory)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),ask);if(!art)Leave(name,ask);}catch(...){}
             lock.lock();
             if(!art)continue;
             known[key].art=art;bytes+=art->pixels.size()*4;
@@ -202,12 +211,34 @@ public:
     }
     // The layer's picture if it is in memory. The first call for a layer asks the worker for it.
     Art Find(const mk5presentation::FighterLayer& layer){
+        constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale;
         const auto key=mk5presentation::LayerKey(layer);
         std::lock_guard<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
-        if(fresh){asked.emplace_back(key,layer);wake.notify_one();}
+        if(fresh){asked.push_back({key,kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});wake.notify_one();}
         entry->second.used=++clock;++shown[key];
         return entry->second.art;
+    }
+    // A scenery block's picture (width, height: its art's) if it is in memory; the first call asks the worker for it.
+    Art FindPiece(uint64_t key,unsigned width,unsigned height){
+        constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale;
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto [entry,fresh]=known.try_emplace(key);
+        if(fresh){asked.push_back({key,kPieceMagic,L".piece",0,0,(width+border)*scale,(height+border)*scale,{}});wake.notify_one();}
+        entry->second.used=++clock;++shown[key];
+        return entry->second.art;
+    }
+    // A block's context, handed by the game once a session (on the producer's thread, before a frame asks for the block):
+    // its picture is read, or the context left for the tool.
+    void Offer(mk5draw::Context&& context){
+        constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale,around=2*mk5draw::kBorder;
+        if(context.width<=around||context.height<=around)return;
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto entry=known.try_emplace(context.key).first;   // asked before its context came: left now
+        if(entry->second.art||!offered.insert(context.key).second)return;
+        asked.push_back({context.key,kPieceMagic,L".piece",context.width,context.height,(context.width-around+border)*scale,
+                         (context.height-around+border)*scale,std::move(context.argb)});
+        wake.notify_one();
     }
 };
 // The user's own frame (custom_bezel/<game>/bezel.png, never shipped): scaled to fit the output, transparent where the
@@ -297,6 +328,7 @@ struct Mk5Window::Impl {
         std::vector<uint32_t> pixels,backdrop,scaled,overlay;
         mk5presentation::FighterFrame fighters;
         std::vector<mk5presentation::LargeTile> tiles;   // the fighters drawn at 8x (prepare_frame)
+        mk5draw::Frame draws;mk5presentation::PieceFrame pieces;   // the scenery drawn at 8x (MK1_SCENERY_8X)
         unsigned width=0,height=0;
         bool ready=false,scenery=false,actors=false;
     } pending,prepared,staged;
@@ -322,6 +354,18 @@ struct Mk5Window::Impl {
     ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
     std::vector<D3D12_BOX> large_boxes,large_copies;bool large_ready=false,large_shown=false;
     std::vector<mk5presentation::LargeTile> validation_large;
+    // The scenery at 8x (mk5_pieces_8x.hpp; MK1_SCENERY_8X=1 with MK1_FIGHTERS_8X): the blocks' pictures in an atlas kept on
+    // the GPU, filled as blocks show and started over when full; per frame the writers' map and the placements.
+    bool scenery_8x=false,pieces_shown=false,atlas_ready=false,writer_ready=false,place_ready=false,atlas_full=false;
+    ComPtr<ID3D12Resource> atlas,atlas_upload,writer_texture,writer_upload,place_texture,place_upload;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT writer_layout{},place_layout{};
+    std::map<const mk5presentation::LargeFighter*,std::pair<int,int>> atlas_at;      // a picture's place in the atlas
+    std::vector<std::shared_ptr<const mk5presentation::LargeFighter>> atlas_held;    // the pictures it holds (kept alive)
+    struct AtlasCopy{UINT64 offset;UINT pitch,width,height;int x,y;};std::vector<AtlasCopy> atlas_copies;
+    int shelf_x=0,shelf_y=0,shelf_h=0;
+    static constexpr UINT kAtlas=8192;static constexpr UINT64 kAtlasUpload=UINT64(96)<<20;
+    mk5presentation::PieceFrame validation_pieces;
+    std::atomic<uint64_t> piece_frames{0},piece_validation_frames{0},piece_pixels{0},piece_shown_pixels{0};
     std::atomic<uint64_t> large_frames{0},large_validation_frames{0};
     // The draw record (mk5_draw_record.hpp): frames presented with one, and their pixels per last writer.
     std::atomic<uint64_t> draw_frames{0};std::array<std::atomic<uint64_t>,6> draw_pixels{};
@@ -403,6 +447,7 @@ struct Mk5Window::Impl {
         // MK1_FIGHTERS_8X: the folder of the fighters' 8x versions (LargeStore); absent: every fighter is drawn at 4x.
         image.assign(32768,L'\0');image.resize(GetEnvironmentVariableW(L"MK1_FIGHTERS_8X",image.data(),DWORD(image.size())));
         if(!image.empty()&&image.size()<32768)large_store=std::make_unique<LargeStore>(image);
+        scenery_8x=large_store&&read("MK1_SCENERY_8X")=="1";   // F2 of plan 2026-11-30: off unless asked
         // MK1_CONTROLS: the launcher's player controls (mk5controls::format); absent: the original layout.
         std::string text(4096,'\0');text.resize(GetEnvironmentVariableA("MK1_CONTROLS",text.data(),DWORD(text.size())));
         if(!text.empty()&&(text.size()>=4096||!mk5controls::parse(text,controls)))throw std::runtime_error("MK1_CONTROLS is invalid");
@@ -565,17 +610,20 @@ struct Mk5Window::Impl {
         checked(factory->MakeWindowAssociation(hwnd.load(),DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_WINDOW_CHANGES),"DXGI window association");
         D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=UINT(targets.size())+prefilter_passes()+1;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtv_heap)),"D3D12 RTV heap");rtv_stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kLargeSrv+1;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kPieceSrv+3;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&srv_heap)),"D3D12 SRV heap");
-        D3D12_DESCRIPTOR_RANGE ranges[3]{};ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=1;
+        set_srv(kPieceSrv,nullptr,DXGI_FORMAT_R32_UINT);set_srv(kPieceSrv+1,nullptr,DXGI_FORMAT_R32G32B32A32_SINT);set_srv(kPieceSrv+2,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);
+        D3D12_DESCRIPTOR_RANGE ranges[4]{};ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=1;
         ranges[1]=ranges[0];ranges[1].BaseShaderRegister=1;ranges[2]=ranges[0];ranges[2].BaseShaderRegister=2;
-        D3D12_ROOT_PARAMETER params[4]{};params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[0].DescriptorTable.NumDescriptorRanges=1;params[0].DescriptorTable.pDescriptorRanges=&ranges[0];params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        ranges[3]=ranges[0];ranges[3].BaseShaderRegister=3;ranges[3].NumDescriptors=3;
+        D3D12_ROOT_PARAMETER params[5]{};params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[0].DescriptorTable.NumDescriptorRanges=1;params[0].DescriptorTable.pDescriptorRanges=&ranges[0];params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[1].Constants.Num32BitValues=kShaderConstants;params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         params[2]=params[0];params[2].DescriptorTable.pDescriptorRanges=&ranges[1];
         params[3]=params[0];params[3].DescriptorTable.pDescriptorRanges=&ranges[2];   // the 8x fighters
+        params[4]=params[0];params[4].DescriptorTable.pDescriptorRanges=&ranges[3];   // the 8x scenery
         D3D12_STATIC_SAMPLER_DESC sampler{};sampler.Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;sampler.ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;sampler.MaxLOD=D3D12_FLOAT32_MAX;sampler.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_ROOT_SIGNATURE_DESC signature{};signature.NumParameters=4;signature.pParameters=params;signature.NumStaticSamplers=1;signature.pStaticSamplers=&sampler;
+        D3D12_ROOT_SIGNATURE_DESC signature{};signature.NumParameters=5;signature.pParameters=params;signature.NumStaticSamplers=1;signature.pStaticSamplers=&sampler;
         ComPtr<ID3DBlob> serialized,errors;checked(D3D12SerializeRootSignature(&signature,D3D_ROOT_SIGNATURE_VERSION_1,&serialized,&errors),"D3D12 root signature serialization");
         checked(device->CreateRootSignature(0,serialized->GetBufferPointer(),serialized->GetBufferSize(),IID_PPV_ARGS(&root)),"D3D12 root signature");
         ComPtr<ID3DBlob> vs,ps;
@@ -813,6 +861,24 @@ struct Mk5Window::Impl {
         if(std::find(chosen.begin(),chosen.end(),1)!=chosen.end())
             mk5presentation::ComposeFighters8x(frame.fighters,frame.width,frame.height,large,chosen,frame.tiles);
         else frame.tiles.clear();
+        // The scenery blocks with a picture, where the palette their key names is the one shown (no fade, no cycle), and not
+        // beside a fighter drawn at 4x (its soft edge is in the 4x picture).
+        frame.pieces.places.clear();
+        if(scenery_8x&&frame.draws.serial&&frame.draws.writer.size()==size_t(frame.width)*frame.height){
+            std::vector<uint8_t> beside;constexpr int m=mk5presentation::fighter_margin;
+            if(frame.actors){
+                beside.assign(frame.draws.writer.size(),0);
+                for(size_t i=0;i<frame.fighters.layers.size();++i){
+                    if(i<chosen.size()&&chosen[i])continue;
+                    const auto& l=frame.fighters.layers[i];
+                    for(int y=std::max(0,l.y-m);y<std::min(int(frame.height),l.y+int(l.height)+m);++y)
+                        for(int x=std::max(0,l.x-m);x<std::min(int(frame.width),l.x+int(l.width)+m);++x)beside[size_t(y)*frame.width+x]=1;
+                }
+            }
+            mk5presentation::PlacePieces(frame.draws,frame.width,frame.height,[&](const mk5draw::Draw& d)->std::shared_ptr<const mk5presentation::LargeFighter>{
+                if(d.cls!=mk5draw::Class::scenery||d.fixed||!frame.draws.exact[(d.pal>>8)&0x7f])return nullptr;
+                return large_store->FindPiece(d.piece,d.art.width,d.art.height);},beside,frame.pieces);
+        }
         LARGE_INTEGER after{};QueryPerformanceCounter(&after);
         std::lock_guard<std::mutex> lock(stats_mutex);
         if(frames>=60)prepare_timing.duration(after.QuadPart-before.QuadPart,frequency);
@@ -914,6 +980,10 @@ struct Mk5Window::Impl {
             }
             large_upload->Unmap(0,nullptr);
         }
+        pieces_shown=!staged.pieces.places.empty();
+        if(scenery_8x&&staged.draws.serial)   // the share's whole: every shown pixel of every frame with a record
+            for(size_t k=0;k<staged.draws.count.size();++k)if(k!=mk5draw::kHidden)piece_shown_pixels+=staged.draws.count[k];
+        if(pieces_shown)upload_pieces(staged.pieces,w,h);
         overlay_shown=!staged.overlay.empty();
         if(overlay_shown){
             if(!overlay_texture || overlay_layout.Footprint.Width!=w || overlay_layout.Footprint.Height!=h){
@@ -926,13 +996,60 @@ struct Mk5Window::Impl {
             write_upload(overlay_upload.Get(),overlay_layout,staged.overlay,w,h);overlay_pending=true;
         }
         upload_pending=true;
-        if(validate_graphics && (large_shown?!large_validation_frames:fighters_scaled?!fighter_validation_frames:
+        if(validate_graphics && (pieces_shown?!piece_validation_frames:large_shown?!large_validation_frames:fighters_scaled?!fighter_validation_frames:
                                  scenery_scaled?!stage_validation_frames:!plain_validated)){
             validation_source=image;validation_overlay=overlay_shown?staged.overlay:std::vector<uint32_t>{};
-            validation_large=staged.tiles;
+            validation_large=staged.tiles;validation_pieces=staged.pieces;
             validation_stage.swap(staged.scaled);
         }
         return true;
+    }
+    // The frame's blocks into the atlas (the new ones copied to its upload buffer), their places and the writers' map.
+    // A block that does not fit this frame is left at 4x (size 0); a full atlas starts over on the next frame.
+    void upload_pieces(mk5presentation::PieceFrame& p,UINT w,UINT h){
+        const auto texture=[&](UINT tw,UINT th,DXGI_FORMAT format,ComPtr<ID3D12Resource>& image,ComPtr<ID3D12Resource>& upload,D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,UINT slot,bool& ready){
+            D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=tw;d.Height=th;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=format;d.SampleDesc.Count=1;
+            image=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);ready=false;
+            UINT64 bytes=0;device->GetCopyableFootprints(&d,0,1,0,&layout,nullptr,nullptr,&bytes);
+            upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(bytes),D3D12_RESOURCE_STATE_GENERIC_READ);set_srv(slot,image.Get(),format);
+        };
+        if(!atlas){
+            D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=kAtlas;d.Height=kAtlas;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;
+            atlas=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);atlas_ready=false;set_srv(kPieceSrv+2,atlas.Get(),d.Format);
+            atlas_upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(kAtlasUpload),D3D12_RESOURCE_STATE_GENERIC_READ);
+        }
+        if(!writer_texture||writer_layout.Footprint.Width!=w||writer_layout.Footprint.Height!=h)texture(w,h,DXGI_FORMAT_R32_UINT,writer_texture,writer_upload,writer_layout,kPieceSrv,writer_ready);
+        const UINT texels=UINT(2*p.places.size());
+        if(!place_texture||place_layout.Footprint.Width<texels)texture(std::max(512u,texels),1,DXGI_FORMAT_R32G32B32A32_SINT,place_texture,place_upload,place_layout,kPieceSrv+1,place_ready);
+        if(atlas_full){atlas_at.clear();atlas_held.clear();shelf_x=shelf_y=shelf_h=0;atlas_full=false;}
+        atlas_copies.clear();UINT64 used=0;
+        void* mapped=nullptr;D3D12_RANGE none{0,0};checked(atlas_upload->Map(0,&none,&mapped),"D3D12 atlas upload map");
+        for(auto& place:p.places){
+            auto at=atlas_at.find(place.art.get());
+            const int pw=int(place.width),ph=int(place.height);
+            if(at==atlas_at.end()){
+                if(shelf_x+pw>int(kAtlas)){shelf_x=0;shelf_y+=shelf_h;shelf_h=0;}
+                const UINT pitch=(UINT(pw)*4+D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1)&~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1);
+                const UINT64 offset=(used+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1)&~UINT64(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1);
+                if(pw>int(kAtlas)||shelf_y+ph>int(kAtlas)){atlas_full=true;place.width=place.height=0;continue;}
+                if(offset+UINT64(pitch)*UINT(ph)>kAtlasUpload){place.width=place.height=0;continue;}   // the next frame
+                for(int y=0;y<ph;++y)std::memcpy(static_cast<unsigned char*>(mapped)+offset+UINT64(pitch)*UINT(y),place.art->pixels.data()+size_t(y)*UINT(pw),size_t(pw)*4);
+                used=offset+UINT64(pitch)*UINT(ph);
+                atlas_copies.push_back({offset,pitch,UINT(pw),UINT(ph),shelf_x,shelf_y});
+                at=atlas_at.emplace(place.art.get(),std::make_pair(shelf_x,shelf_y)).first;atlas_held.push_back(place.art);
+                shelf_x+=pw;shelf_h=std::max(shelf_h,ph);
+            }
+            place.ax=at->second.first;place.ay=at->second.second;
+        }
+        atlas_upload->Unmap(0,nullptr);
+        write_upload(writer_upload.Get(),writer_layout,p.writers,w,h);
+        checked(place_upload->Map(0,&none,&mapped),"D3D12 placement upload map");
+        auto* texel=static_cast<unsigned char*>(mapped)+place_layout.Offset;
+        for(const auto& place:p.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay,int32_t(place.width),int32_t(place.height),0,0};std::memcpy(texel,a,sizeof a);texel+=sizeof a;}
+        place_upload->Unmap(0,nullptr);
+        uint64_t drawn=0;
+        for(const uint32_t writer:p.writers)if(const uint32_t at=writer&0xffff)drawn+=p.places[at-1].width!=0;
+        ++piece_frames;piece_pixels+=drawn;
     }
     static void write_upload(ID3D12Resource* buffer,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,
                              const std::vector<uint32_t>& image,unsigned w,unsigned h){
@@ -1054,6 +1171,11 @@ struct Mk5Window::Impl {
             const int y=std::clamp(mk5crt::sample_index(v*h),0,h-1);
             const uint32_t pixel=validation_stage[size_t(y)*w+x];
             StageTexel texel{{float((pixel>>16)&255)/255,float((pixel>>8)&255)/255,float(pixel&255)/255},pixel>>24};
+            if(!validation_pieces.places.empty()){   // the scenery at 8x under the fighters (the shader's piecesOver)
+                const int w8=int(image_width*mk5presentation::large_scale),h8=int(image_height*mk5presentation::large_scale);
+                if(mk5presentation::PiecesOver(validation_pieces,image_width,image_height,std::clamp(mk5crt::sample_index(u*w8),0,w8-1),std::clamp(mk5crt::sample_index(v*h8),0,h8-1),
+                    texel.rgb,[](const mk5presentation::PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty)*place.width+unsigned(tx)];}))texel.alpha=255;
+            }
             if(const uint32_t over=large_texel(u,v);over>>24){
                 for(unsigned c=0;c<3;++c)texel.rgb[c]=float((over>>(16-8*c))&255)/255+texel.rgb[c]*(1-float(over>>24)/255);
                 texel.alpha=255;
@@ -1136,7 +1258,14 @@ struct Mk5Window::Impl {
                     return unsigned(validation_overlay[size_t(oy)*image_width+ox]>>24);
                 }();
                 const unsigned large_alpha=large_texel(u,v)>>24;   // a fighter's edge at 8x is blended too
-                const bool blended=(overlay_alpha>0&&overlay_alpha<255)||(large_alpha>0&&large_alpha<255);
+                bool piece_edge=false;   // and a block's at 8x (a partial coverage among the pictures that reach the pixel)
+                if(!validation_pieces.places.empty()){
+                    const int w8=int(image_width*mk5presentation::large_scale),h8=int(image_height*mk5presentation::large_scale);
+                    std::array<float,3> rgb{};
+                    mk5presentation::PiecesOver(validation_pieces,image_width,image_height,std::clamp(mk5crt::sample_index(u*w8),0,w8-1),std::clamp(mk5crt::sample_index(v*h8),0,h8-1),rgb,
+                        [&](const mk5presentation::PiecePlace& place,int tx,int ty){const uint32_t c=place.art->pixels[size_t(ty)*place.width+unsigned(tx)];piece_edge|=(c>>24)>0&&(c>>24)<255;return c;});
+                }
+                const bool blended=(overlay_alpha>0&&overlay_alpha<255)||(large_alpha>0&&large_alpha<255)||piece_edge;
                 const auto expected_at=[&](float su,float sv){
                     std::array<float,3> rgb{};
                     if(crt.phosphor())rgb=phosphor_row[x-unsigned(viewport.TopLeftX)];
@@ -1222,7 +1351,7 @@ struct Mk5Window::Impl {
                     details<<" ["<<x<<","<<y<<" rgb="<<std::hex<<row[x]<<" expected="<<want<<std::dec<<" uv="<<u<<","<<v<<"]";}++mismatches;}
             }
         }
-        D3D12_RANGE none{0,0};readback->Unmap(0,&none);readback.Reset();validation_source.clear();validation_stage.clear();validation_overlay.clear();validation_large.clear();
+        D3D12_RANGE none{0,0};readback->Unmap(0,&none);readback.Reset();validation_source.clear();validation_stage.clear();validation_overlay.clear();validation_large.clear();validation_pieces={};
         validation_mismatches=mismatches;validation_max_error=max_error;validation_bezel_pixels=visible_bezel;validation_subtexel_pixels=subtexel_pixels;validation_image_hash=hash;++validation_frames;
         if(mismatches)throw std::runtime_error("D3D12 GPU pixel validation mismatches="+std::to_string(mismatches)+" max_error="+std::to_string(max_error)+details.str());
     }
@@ -1242,6 +1371,21 @@ struct Mk5Window::Impl {
                 D3D12_TEXTURE_COPY_LOCATION source{};source.pResource=large_upload.Get();source.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;source.PlacedFootprint=large_layout;
                 for(const auto& box:large_copies)commands->CopyTextureRegion(&dest,box.left,box.top,0,&source,&box);
                 barrier(large_texture.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);large_ready=true;large_copies.clear();
+            }
+            if(pieces_shown){
+                if(!atlas_copies.empty()){
+                    if(atlas_ready)barrier(atlas.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
+                    D3D12_TEXTURE_COPY_LOCATION dest{};dest.pResource=atlas.Get();dest.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    for(const auto& c:atlas_copies){
+                        D3D12_TEXTURE_COPY_LOCATION source{};source.pResource=atlas_upload.Get();source.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                        source.PlacedFootprint.Offset=c.offset;source.PlacedFootprint.Footprint={DXGI_FORMAT_B8G8R8A8_UNORM,c.width,c.height,1,c.pitch};
+                        commands->CopyTextureRegion(&dest,UINT(c.x),UINT(c.y),0,&source,nullptr);
+                    }
+                    barrier(atlas.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);atlas_ready=true;atlas_copies.clear();
+                }
+                if(!atlas_ready){barrier(atlas.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);atlas_ready=true;}
+                copy_upload(writer_texture.Get(),writer_upload.Get(),writer_layout,writer_ready);
+                copy_upload(place_texture.Get(),place_upload.Get(),place_layout,place_ready);
             }
             upload_pending=false;
         }
@@ -1287,10 +1431,11 @@ struct Mk5Window::Impl {
         commands->SetGraphicsRootDescriptorTable(0,srv_at(prefilter_passes()?kPrefilterSrv+prefilter_passes()-1:input));
         commands->SetGraphicsRootDescriptorTable(2,srv_at(stage_scaled?kStageSrv:kSourceSrv));
         commands->SetGraphicsRootDescriptorTable(3,srv_at(large_shown?kLargeSrv:kSourceSrv));
+        commands->SetGraphicsRootDescriptorTable(4,srv_at(kPieceSrv));
         const float settings[kShaderConstants]={float(image_height),scanlines,float(image_width),0,
             crt.scanline_strength,crt.beam_min,crt.beam_max,crt.mask_strength,crt.mask_scale,crt.horizontal_blend,crt.halation,crt.gamma_in,
              crt.gamma_out,crt.gain,crt.curvature,viewport.Height/image_height,crt.horizontal_sharpness,float(color_mode),float(brightness)/100,scalefx?3.f:0.f,
-             viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown)};
+             viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown),float(pieces_shown&&stage_scaled)};
         commands->SetGraphicsRoot32BitConstants(1,kShaderConstants,settings,0);commands->DrawInstanced(3,1,0,0);
         if(overlay_shown && overlay_pipeline){
             commands->SetPipelineState(overlay_pipeline.Get());commands->SetGraphicsRootDescriptorTable(0,srv_at(kOverlaySrv));
@@ -1323,6 +1468,7 @@ struct Mk5Window::Impl {
             validate_pixels(viewport);
             if(scenery_scaled)++stage_validation_frames;
             if(large_shown)++large_validation_frames;
+            if(pieces_shown)++piece_validation_frames;
             else if(fighters_scaled)++fighter_validation_frames;
             if(!stage_scaled)plain_validated=true;
         }
@@ -1448,6 +1594,7 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
                         const mk5draw::Frame& draws){
     impl->check_failure();if(!impl->running)return;
     if(draws.serial){++impl->draw_frames;for(size_t k=0;k<draws.count.size();++k)impl->draw_pixels[k]+=draws.count[k];}
+    if(impl->scenery_8x)for(const auto& context:draws.contexts){auto copy=context;impl->large_store->Offer(std::move(copy));}   // read, or left for the tool
     if(!width || !height || pixels.size()!=size_t(width)*height)throw std::runtime_error("MK5 window requires complete RGB frame");
     if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
     // The game's thread runs a step above normal: the picture's workers and the rest of the desktop do not hold a frame.
@@ -1484,6 +1631,7 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
             pending.fighters.layers.clear();
         }
         else pending.fighters=fighters;
+        if(impl->scenery_8x){pending.draws=draws;pending.draws.contexts.clear();}
         pending.width=width;pending.height=height;pending.ready=true;
         if(impl->controls.training){
             for(unsigned p=0;p<2;++p)impl->history.Push(p,mk5training::held[p]);
@@ -1525,6 +1673,8 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_stage_frames\":"<<impl->stage_frames<<",\"bicubic_stage_validation_frames\":"<<impl->stage_validation_frames
       <<",\"bicubic_fighter_frames\":"<<impl->fighter_frames
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
+      <<",\"scenery_8x_frames\":"<<impl->piece_frames<<",\"scenery_8x_validation_frames\":"<<impl->piece_validation_frames<<",\"scenery_8x_pixels\":"<<impl->piece_pixels
+      <<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
       <<",\"large_fighter_frames\":"<<impl->large_frames<<",\"large_fighter_validation_frames\":"<<impl->large_validation_frames
       <<",\"draw_record_frames\":"<<impl->draw_frames<<",\"draw_record_pixels\":{"<<[&]{std::string s;
           for(size_t k=0;k<impl->draw_pixels.size();++k)s+=std::string(k?",":"")+"\""+mk5draw::kWriterNames[k]+"\":"+std::to_string(impl->draw_pixels[k].load());

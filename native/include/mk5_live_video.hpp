@@ -52,7 +52,7 @@ class Mk5LiveVideo {
     bool wide_walk_drawn=false,wide_walk=false;
     // A staged draw: its registers (VRAM x), its object, whether it is screen-fixed (the HUD) and its scenery layer (the
     // walk's list it belongs to, mk5wide::Band; -1: none).
-    struct WideEntry{std::array<uint16_t,18> regs;uint32_t object;bool fixed;int layer;
+    struct WideEntry{std::array<uint16_t,18> regs;uint32_t object;bool fixed;int layer;uint64_t piece=0;   // piece: the draw record's key (not state)
         template<class A> friend void Fields(A& a,WideEntry& e){a(e.regs,e.object,e.fixed,e.layer);}};
     std::vector<WideEntry> wide_staged;size_t wide_cursor=0;
     // The shadow's draw being staged: a screen-fixed object (the drawer's test); the list's scenery draws wait for its end
@@ -73,9 +73,14 @@ class Mk5LiveVideo {
     void WidePalettes(std::array<uint32_t,64>& to)const;
 public:
     unsigned WideDim()const;   // the game's fade right now, of 256 (mk5wide::Layer::Colour)
+    void WidePieces(const std::vector<std::array<uint16_t,18>>& draws,int canvas);
+    // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).
+    std::vector<mk5draw::Context> WideContexts()const{return std::exchange(wide.contexts,{});}
     uint32_t WidePalette(unsigned slot)const;   // the ROM pointer of the palette a slot holds (0: no slot)
     uint16_t WideFade(unsigned slot)const;      // one slot's fade (mk5draw::SlotFade)
     void WideFades(std::array<uint16_t,128>& to)const;
+    void WideExact(std::array<uint8_t,128>& to)const;   // per slot: the palette RAM holds its ROM palette exactly
+    bool WideSlotExact(unsigned slot)const;
 private:
     void WideStage(const WideEntry& e);
     const WideEntry* WideMerge(uint32_t object);

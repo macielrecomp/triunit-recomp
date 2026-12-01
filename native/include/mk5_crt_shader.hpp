@@ -29,6 +29,9 @@ V vs(uint id:SV_VertexID){V o;o.uv=float2((id<<1)&2,id&2);o.pos=float4(o.uv*floa
 Texture2D image:register(t0);SamplerState imageSampler:register(s0);
 Texture2D backdrop:register(t1);
 Texture2D large:register(t2); // the fighters at 8x (mk5_fighter_8x.hpp); read only where large_visible
+// The scenery at 8x (mk5_pieces_8x.hpp; read only where pieces_visible): per frame pixel its writer (placement + 1, rank
+// << 16), two texels per placement (picture's corner in the 8x frame, place in the atlas; size), the atlas.
+Texture2D<uint> writers:register(t3);Texture2D<int4> places:register(t4);Texture2D atlas:register(t5);
 // A session keeps its preset and sampler fixed. Compile away unused kernels.
 static const int crtMode=MK5_CRT_MODE,sample_mode=MK5_SAMPLE_MODE;
 cbuffer Settings:register(b0){
@@ -39,7 +42,7 @@ cbuffer Settings:register(b0){
  float horizontal_sharpness,color_mode,brightness,sample_scale;
  float viewport_x,viewport_y,viewport_width,viewport_height;
  float decode_phosphor,cas_strength,bilateral_strength,stage_visible;
- float fighters_visible,large_visible;
+ float fighters_visible,large_visible,pieces_visible;
 };
 int2 sampleSize(){return int2(sourceWidth,sourceHeight)*(int)max(1,sample_scale);}
 float3 loadPixel(int2 p,int2 size){return image.Load(int3(clamp(p,int2(0,0),size-1),0)).rgb;}
@@ -54,22 +57,53 @@ float3 encodeSrgb(float3 rgb){
  rgb=saturate(rgb);
  return lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-.055,step(.0031308,rgb));
 }
+// mk5presentation::PiecesOver: the blocks among the writers of q's 3x3 neighbourhood at 1x whose rank is not below its own
+// writer's, in their ranks' order (a writer word is rank << 16 | placement + 1), over rgb. True when one reached q.
+bool piecesOver(int2 q,inout float3 rgb){
+ int2 frame=int2(sourceWidth,sourceHeight),p=q>>3;
+ uint own=writers.Load(int3(clamp(p,int2(0,0),frame-1),0))>>16;
+ uint chosen[9];
+ [unroll] for(int k=0;k<9;++k){
+  int2 c=p+int2(k%3-1,k/3-1);
+  uint w=all(c>=0)&&all(c<frame)?writers.Load(int3(clamp(c,int2(0,0),frame-1),0)):0;
+  chosen[k]=(w&0xffff)!=0&&(w>>16)>=own?w:0;
+ }
+ bool reached=false;uint last=0;
+ [unroll] for(int n=0;n<9;++n){
+  uint next=0xffffffff;
+  [unroll] for(int k=0;k<9;++k)if(chosen[k]>last&&chosen[k]<next)next=chosen[k];
+  if(next!=0xffffffff){
+   last=next;
+   int index=int(next&0xffff);
+   int4 a=places.Load(int3(2*index-2,0,0)),b=places.Load(int3(2*index-1,0,0));
+   int2 t=q-a.xy;
+   if(all(t>=0)&&all(t<b.xy)){
+    float4 c=atlas.Load(int3(a.zw+t,0));
+    if(c.a>0){rgb=c.rgb+rgb*(1-c.a);reached=true;}
+   }
+  }
+ }
+ return reached;
+}
 float4 stagePixel(float2 uv){
  if(stage_visible==0)return 0;
  int2 size=int2(sourceWidth,sourceHeight)*4;
  int2 p=int2(floor(uv*size+1.0/512.0));
  float4 stage=backdrop.Load(int3(clamp(p,int2(0,0),size-1),0));
+ if(large_visible==0&&pieces_visible==0)return stage;
+ // The scenery at 8x, then a fighter at 8x (colour times coverage, coverage), over the 4x picture, in encoded values as
+ // the 4x fighters are laid.
+ bool decoded=crtMode==4&&decode_phosphor==0; // there the 4x picture is read through an sRGB view
+ int2 q=int2(floor(uv*(size*2)+1.0/512.0));
+ float3 rgb=decoded?encodeSrgb(stage.rgb):stage.rgb;
+ bool reached=false;   // HLSL's && evaluates both sides: a branch keeps the last frame's blocks out of a frame without any
+ if(pieces_visible!=0)reached=piecesOver(clamp(q,int2(0,0),size*2-1),rgb);
  if(large_visible!=0){
-  // A fighter at 8x (colour times coverage, coverage) over the 4x picture, in encoded values as the 4x fighters are laid.
-  int2 q=int2(floor(uv*(size*2)+1.0/512.0));
   float4 fighter=large.Load(int3(clamp(q,int2(0,0),size*2-1),0));
-  if(fighter.a>0){
-   bool decoded=crtMode==4&&decode_phosphor==0; // there the 4x picture is read through an sRGB view
-   float3 rgb=fighter.rgb+(decoded?encodeSrgb(stage.rgb):stage.rgb)*(1-fighter.a);
-   return float4(decoded?decodeSrgb(rgb):rgb,1);
-  }
+  if(fighter.a>0){rgb=fighter.rgb+rgb*(1-fighter.a);reached=true;}
  }
- return stage;
+ if(!reached)return stage;
+ return float4(decoded?decodeSrgb(rgb):rgb,1);
 }
 float4 beamStage(float u,float v,float fine_v){
  float4 stage=stagePixel(float2(u,v));

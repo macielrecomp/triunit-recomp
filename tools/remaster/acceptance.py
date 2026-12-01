@@ -33,7 +33,9 @@ struct Accept8x{Mk5Window* window;uint64_t state=14695981039346656037ull;
 '''
 
 
-def settings(folder):return dict(WINDOW,**({'MK1_FIGHTERS_8X':str(folder)} if folder else {}))
+def settings(folder,scenery=False):
+    """scenery: MK1's scenery at 8x too (MK1_SCENERY_8X, plan 2026-11-30 F2; it turns the draw record on)."""
+    return dict(WINDOW,**({'MK1_FIGHTERS_8X':str(folder)} if folder else {}),**({'MK1_SCENERY_8X':'1'} if folder and scenery else {}))
 
 
 def shown(text):
@@ -56,15 +58,17 @@ def mk1(scratch):
     source=(ROOT/'native/tests/mk5_widescreen_tests.cpp').read_text('utf-8')
     source=sub(source,'#include "mk5_widescreen.hpp"\n','#include "mk5_widescreen.hpp"\n'+SHOWN)
     source=sub(source,'if(!widescreen)continue;','{static Accept8x shown(16,9);shown.state=Fnv(shown.state,std::array<uint64_t,1>{state});shown.window->Pump();'
-               'shown.window->Present(screen.wide_presentation(),W,screen.height(),screen.wide_backdrop_pixels(),screen.wide_fighter_frame());}if(!widescreen)continue;')
+               'shown.window->Present(screen.wide_presentation(),W,screen.height(),screen.wide_backdrop_pixels(),screen.wide_fighter_frame(),{},screen.draw_frame());}if(!widescreen)continue;')
     test=scratch/'mk5_widescreen_tests.cpp';test.write_text(source,encoding='utf-8')
     exe,_=routes.build(scratch,[test,ROOT/'native/src/mk5_window.cpp']+[ROOT/p for p in objects if Path(p).stem not in routes.EXCLUDE],
                        libs=('-ld3d12','-ldxgi','-ld3dcompiler','-ldxguid','-lgdi32','-lwindowscodecs','-lole32','-luuid'))
     tape=scratch/'mk1.tsv';tape.write_bytes(routes.render_tape(routes.HERE/'tapes'/'versus-walls.json'))
     def play(folder):
         r=q.command([exe,ROOT,tape,seed],scratch,cwd=ROOT,timeout=3600,output_limit=1<<20,
-                    env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH'],'TEMP':str(scratch),'TMP':str(scratch),'WIDE_ONLY':'1',**settings(folder)})
-        return shown((r.get('stderr') or '')+r['stdout'])
+                    env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH'],'TEMP':str(scratch),'TMP':str(scratch),'WIDE_ONLY':'1',**settings(folder,True)})
+        text=(r.get('stderr') or '')+r['stdout']
+        if 'fighters8x ' not in text:raise RuntimeError('MK1 run ended without the counters of the window: '+text[-1500:])
+        return shown(text)
     return play
 
 
@@ -112,18 +116,26 @@ def judge(name,play,scratch):
     from tools.remaster import sprites
     folder=scratch/f'{name}-8x';folder.mkdir()
     off=play(None);empty=play(folder)
-    pending=len(list((folder/'pending').glob('*.layer')));made=sprites.convert(folder)
+    pending=len(list((folder/'pending').glob('*.layer')));blocks=len(list((folder/'pending').glob('*.piece')))
+    made=sprites.convert(folder)
     full=play(folder);bad=[]
     if not (off[0]==empty[0]==full[0]):bad.append('1: the 8x fighters changed the game')
     if off[1]['large_fighter_frames'] or empty[1]['large_fighter_frames']:bad.append('2: a frame was drawn at 8x without pictures')
-    if not pending or made!=pending:bad.append(f'2: {pending} layers were left pending and {made} became pictures')
+    if not pending or made!=pending+blocks:bad.append(f'2: {pending} layers and {blocks} blocks were left pending and {made} became pictures')
+    if name=='mk1':   # the scenery at 8x (MK1 only so far): blocks left, drawn with their pictures, a frame of them validated
+        if not blocks:bad.append('2: no scenery block was left pending')
+        if empty[1].get('scenery_8x_pixels'):bad.append('2: scenery was drawn at 8x without pictures')
+        if not full[1].get('scenery_8x_pixels'):bad.append('2: no scenery was drawn at 8x with the pictures')
+        if not full[1].get('scenery_8x_validation_frames'):bad.append('3: no frame with 8x scenery was validated')
     if not full[1]['large_fighter_frames']:bad.append('2: no frame was drawn at 8x with the pictures')
     for label,(_,window) in (('off',off),('empty',empty),('pictures',full)):
         if window['gpu_validation_mismatches'] or not window['gpu_validation_frames']:
             bad.append(f"3: {label}: {window['gpu_validation_mismatches']} GPU mismatches in {window['gpu_validation_frames']} validated frames")
     if not full[1]['large_fighter_validation_frames']:bad.append('3: no frame with 8x fighters was validated')
     print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
-          'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames']})
+          'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames'],
+          **({'blocks':blocks,'scenery_frames':full[1].get('scenery_8x_frames'),'scenery_share':full[1].get('scenery_8x_share'),
+              'scenery_validated':full[1].get('scenery_8x_validation_frames')} if name=='mk1' else {})})
     return [f'{name.upper()} {m}' for m in bad]
 
 

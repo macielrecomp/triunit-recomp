@@ -39,6 +39,22 @@ class Exchange(unittest.TestCase):
         deep = rgba[(4 + k) * 8:(5 + k) * 8, (6 + k) * 8:(7 + k) * 8, :3].reshape(-1, 3).mean(0)
         self.assertTrue(np.abs(deep - (0xe0, 0xa0, 0x10)).max() <= 8, deep)          # red first: the game's ARGB word order
 
+    def test_a_pending_block_becomes_its_own_pixels_at_8x(self):
+        b, k, w, h = sprites.BORDER, sprites.KEEP, 6, 5   # the block's art box; its neighbour on the right, empty above
+        argb = np.zeros((h + 2 * b, w + 2 * b), '<u4')
+        argb[b + 1:b + h, b:b + w] = 0xff306090                     # the block (its top row empty)
+        argb[b + 1:b + h, b + w:b + w + 4] = 0x80c08020             # the list's next block
+        with tempfile.TemporaryDirectory() as folder:
+            pending = Path(folder) / 'pending'; pending.mkdir()
+            (pending / '00000000000000ef.piece').write_bytes(np.array([sprites.PIECE, argb.shape[1], argb.shape[0]], '<u4').tobytes() + argb.tobytes())
+            self.assertEqual(sprites.convert(folder), 1)
+            rgba = np.asarray(Image.open(Path(folder) / '00000000000000ef.png'))
+        self.assertEqual(rgba.shape, ((h + 2 * k) * 8, (w + 2 * k) * 8, 4))
+        cover = rgba[:, :, 3].reshape(h + 2 * k, 8, w + 2 * k, 8).max((1, 3))
+        self.assertTrue((cover[k + 2:k + h - 1, k + 1:k + w - 1] == 255).all())   # its own pixels, deep inside
+        self.assertTrue((cover[k + 1:k + h, k + w:] == 0).all())                  # never its neighbour's
+        self.assertTrue((rgba[:, :, :3] <= rgba[:, :, 3:]).all())
+
     def test_the_layers_seen_in_the_most_frames_are_drawn_first(self):
         with tempfile.TemporaryDirectory() as folder:
             pending = Path(folder) / 'pending'; pending.mkdir()

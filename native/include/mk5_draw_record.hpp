@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace mk5draw {
@@ -43,7 +45,32 @@ struct Draw {
     bool fixed = false;                         // screen-fixed (the HUD's)
     uint32_t frame = 0;                         // the build it belongs to (Book::frame)
     uint64_t order = 0;                         // the board's order of the draws
+    uint64_t piece = 0;                         // a scenery block's cache key (PieceKey), 0: none
 };
+// A scenery block's cache key (F2): its list, its art key and flips, where it stands in its list's world (the row folded
+// to a page, the x plus the list's camera). Its 8x picture is made with the neighbours' border it has there (Context).
+inline uint64_t PieceKey(int list, const Art& a, uint16_t command, unsigned row, int world_x) {
+    uint64_t h = 14695981039346656037ull;
+    for (const uint64_t v : {uint64_t(uint32_t(list)), uint64_t(a.source), uint64_t(a.palette), uint64_t(a.width) << 16 | a.height,
+                             uint64_t(a.command), uint64_t(command & 0x30), uint64_t(row & 0xff), uint64_t(uint32_t(world_x))})
+        for (unsigned s = 0; s < 64; s += 8) h = (h ^ ((v >> s) & 255)) * 1099511628211ull;
+    return h ? h : 1;
+}
+// A block as its 8x picture is made from it: its art's whole box (ArtCorner, width x height) with kBorder more on every
+// side, in the key's colours (the ROM palette), 0xAARRGGBB with alpha 255 on the block's own pixels, 128 on its list's
+// other pixels, 0 empty.
+inline constexpr unsigned kBorder = 8;
+// The art's box's top left column and row for a draw at x, y (flips 0x10, 0x20 in the command): what the block's piece
+// is placed by. x, y as the record holds them (10 and 9 bits); the column is signed, the row taken modulo 512. A start
+// skip (command 0x40, lrskip's low byte) puts the skipped column, not the first, at x (Place: the column it starts from
+// moves, the screen column does not).
+inline int StartSkip(uint16_t command, uint16_t lrskip) { return command & 0x40 ? lrskip & 0xff : 0; }
+inline std::pair<int, int> ArtCorner(uint16_t command, unsigned x, unsigned y, const Art& a, uint16_t lrskip = 0) {
+    int c = int(x & 0x3ff); if (c >= 768) c -= 1024;
+    const int skip = StartSkip(command, lrskip);
+    return {command & 0x10 ? c + skip - int(a.width) + 1 : c - skip, int(command & 0x20 ? (y - a.height + 1) & 0x1ff : y & 0x1ff)};
+}
+struct Context { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; int list = -1; };
 // The graphics a draw reads: bits LSB first, two bytes at a time as the boards' EXTRACTGEN.
 inline unsigned Bits(const std::vector<uint8_t>& gfx, uint64_t bit, unsigned mask) {
     const size_t at = size_t(bit >> 3);
@@ -150,7 +177,9 @@ struct Frame {
     std::vector<uint32_t> writer;
     std::vector<uint16_t> pen, row;
     std::array<uint16_t, 128> fade{};
+    std::array<uint8_t, 128> exact{};  // per palette slot: its colours in the palette RAM are the ROM palette's, exactly
     std::array<uint64_t, 6> count{};   // the frame's pixels per writer (kWriterNames; hidden: masked, not shown)
+    std::vector<Context> contexts;     // blocks first seen since the frame before (Book::contexts)
 };
 // The scanout's side of a Frame being sampled: a line at a time, the records it names copied in (ids are reused after a
 // sweep, a frame's draws are not).
@@ -173,8 +202,9 @@ struct Sampler {
         work.writer[dest] = kFirst + it->second;
     }
     // The frame is complete: it becomes `to` (a frame begun before a load is no record).
-    void Complete(uint64_t serial, Frame& to) {
+    void Complete(uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}) {
         if (!valid) { to.serial = 0; return; }
+        work.contexts = std::move(contexts);
         work.count = {};
         for (const uint32_t w : work.writer) ++work.count[std::min<uint32_t>(w, kFirst)];
         work.serial = serial; std::swap(work, to); valid = false;
