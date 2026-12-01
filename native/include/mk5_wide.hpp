@@ -295,6 +295,29 @@ struct Layer {
     mutable std::vector<mk5draw::Context> contexts;std::unordered_set<uint64_t> made;bool every=false;
     std::unordered_map<uint64_t,int> stood;std::unordered_set<uint32_t> walking;   // scenery objects' parts' first world x; objects that moved
     bool Wants(uint64_t key){return book.On()&&(made.insert(key).second||every);}
+    // F2: a floor line's pictures (mk5draw::FloorTileKey): the context of each tile not handed yet, from the graphics: the
+    // tile's columns and kBorder more on each side over the picture's rows (and kBorder empty rows above and below), read
+    // as the board reads the picture (one strip); alpha 255 the tile's own pixels, 128 the picture's others, 0 a zero
+    // pixel (the board does not draw it). rom(bit): the program ROM's word at a palette bit.
+    template<class Rom>
+    void FloorTiles(const mk5draw::Draw& d,const std::vector<uint8_t>& gfx,Rom&& rom){
+        const auto& f=d.floor;if(f.row<0||!f.width||!f.height||!d.art.palette)return;
+        const unsigned bpp=(d.art.command>>12)&7?(d.art.command>>12)&7:8,mask=(1u<<bpp)-1,count=std::min(rom(d.art.palette),256u);
+        constexpr int b=int(mk5draw::kBorder);const auto expand=[](unsigned v){return (v<<3)|(v>>2);};
+        for(unsigned t=0;t*mk5draw::kFloorTile<f.width;++t){
+            const uint64_t key=mk5draw::FloorTileKey(d,t);if(!Wants(key))continue;
+            const int first=int(t*mk5draw::kFloorTile),w=int(std::min(mk5draw::kFloorTile,f.width-t*mk5draw::kFloorTile));
+            mk5draw::Context ctx;ctx.key=key;ctx.width=uint16_t(w+2*b);ctx.height=uint16_t(f.height+2*b);ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
+            for(int y=0;y<int(f.height);++y)for(int c=-b;c<w+b;++c){
+                const int64_t at=int64_t(y)*f.width+first+c;if(at<0)continue;
+                const unsigned v=mk5draw::Bits(gfx,uint64_t(f.base)+uint64_t(at)*bpp,mask);
+                if(!v||v>=count)continue;
+                const unsigned c5=rom(d.art.palette+16+16*v);
+                ctx.argb[size_t(y+b)*ctx.width+size_t(c+b)]=(c>=0&&c<w?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
+            }
+            ctx.list=-1;ctx.art=d.art;ctx.world=-2;ctx.row=int(t);contexts.push_back(std::move(ctx));
+        }
+    }
     // F2: a waiting list's blocks, in the list's order: r, its registers on the measuring canvas; x, the x the game gave it
     // (its place in the list's world with the camera); object (0: none), list, art and the ROM palette its slot holds;
     // shaped: the board takes it; unscaled; still: the game says the object does not move (its velocities are 0: an address

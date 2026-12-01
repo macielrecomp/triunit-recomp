@@ -182,9 +182,9 @@ FRAME=r'''
                                 (pen&0xff)>=std::min(word(d.art.palette),256u)?5:word(d.art.palette+16+16*(pen&0xff))==video.palette_ram[pen&0x7fff]?0:f.fade[slot]<256?1:2;
                             ++key[size_t(kind)];
                             const auto o=own.find(d.piece);
-                            if(video.wide.fight)++fight[d.cls==mk5draw::Class::scenery?(d.piece?(o!=own.end()?0:1):d.art.height==1&&d.art.width>=400?3:2):
+                            if(video.wide.fight)++fight[d.cls==mk5draw::Class::scenery?(d.floor.row!=-1||(d.art.height==1&&d.art.width>=400)?3:d.piece?(o!=own.end()?0:1):2):
                                                        d.cls==mk5draw::Class::fill?4:d.cls==mk5draw::Class::fighter?5:d.cls==mk5draw::Class::shadow?6:7];
-                            if(!d.piece||o==own.end()||(pen&mk5wide::Layer<uint16_t>::kBooked)||f.exact[slot]!=d.art.palette)continue;
+                            if(!d.piece||d.floor.row!=-1||o==own.end()||(pen&mk5wide::Layer<uint16_t>::kBooked)||f.exact[slot]!=d.art.palette)continue;
                             const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
                             const int tx=int(i%W)-(column+(d.layer?0:d.dx)),ty=int((f.row[i/W]-unsigned(top))&511);
                             const bool inside=tx>=0&&ty>=0&&tx<o->second.width&&ty<o->second.height;

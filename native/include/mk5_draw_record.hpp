@@ -74,6 +74,19 @@ inline std::pair<int, int> ArtCorner(uint16_t command, unsigned x, unsigned y, c
     const int skip = StartSkip(command, lrskip);
     return {command & 0x10 ? c + skip - int(a.width) + 1 : c - skip, int(command & 0x20 ? (y - a.height + 1) & 0x1ff : y & 0x1ff)};
 }
+// The floor's 8x pictures (F2): kFloorTile of its picture's columns each (a 1200-pixel floor is 9600 at 8x, wider than
+// the atlas); a tile's key names the picture (its first row's bit, palette, size, bits per pixel) and the tile.
+inline constexpr unsigned kFloorTile = 300;
+inline uint64_t FloorTileKey(const Draw& d, unsigned tile) {
+    return PieceKey(0x50000000 | int(tile), Art{d.floor.base, d.art.palette, d.floor.width, d.floor.height, d.art.command}, 0, 0, 0);
+}
+// A floor line's pixel at layer column x: the picture's row and column it shows (the board reads the picture as one
+// strip: past a row's end is the next row's start).
+inline std::pair<int, int> FloorCell(const Draw& d, int x) {
+    const int64_t w = d.floor.width, at = int64_t(d.floor.row) * w + d.floor.column + (x - int(d.x & 0x3ff));
+    const int64_t row = at >= 0 ? at / w : -1 - (-at - 1) / w;
+    return {int(row), int(at - row * w)};
+}
 struct Context { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; int list = -1; Art art; int world = 0, row = 0; };   // art, world, row: its key's (diagnostics)
 // The graphics a draw reads: bits LSB first, two bytes at a time as the boards' EXTRACTGEN.
 inline unsigned Bits(const std::vector<uint8_t>& gfx, uint64_t bit, unsigned mask) {

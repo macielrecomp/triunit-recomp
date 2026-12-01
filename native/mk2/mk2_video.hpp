@@ -613,12 +613,20 @@ struct BootVideo {
                 k.pointer=slot<wide_palettes.size()?(wide.booked[slot]?wide.booked_pointer[slot]:wide_palettes[slot]):0;
                 k.art=Record(r[1],r,r[8],k.pointer,mk5draw::Class::scenery,false).art;
             }
+            const auto exact=[&](unsigned slot){return slot<wide_palettes.size()&&!wide.booked[slot]&&wide_palettes[slot]==wide_slots[slot]&&WideSlotExact(slot);};
             // The picture is the whole art: drawn without the board's vertical clip (r12/r13), which cuts some builds' rows.
             wide.Pieces(blocks,kCanvas,wide_camera,[&](size_t i,auto&& put){
                     auto r=draws[i];r[12]=0;r[13]=0x1ff;
                     try{Render(r[1],r,r[8],graphics,[&](size_t index,uint16_t pen,bool write){if(write)put(index,pen);},[]{},kCanvas,Passes::write);}
                     catch(const std::runtime_error&){}},
-                rom,[&](unsigned slot){return slot<wide_palettes.size()&&!wide.booked[slot]&&wide_palettes[slot]==wide_slots[slot]&&WideSlotExact(slot);},wide_camera_y);
+                rom,exact,wide_camera_y);
+            for(size_t i=0;i<wide_plane.size();++i){   // a floor line: its key names its picture's first tile (the window finds each)
+                const auto& line=wide_plane[i].line;if(line.row<0)continue;
+                auto d=Record(draws[i][1],draws[i],draws[i][8],blocks[i].pointer,mk5draw::Class::scenery,false);d.floor=line;
+                if(!d.art.palette)continue;
+                blocks[i].piece=mk5draw::FloorTileKey(d,0);
+                if(wide.fight&&exact((draws[i][8]>>8)&0x7f))wide.FloorTiles(d,graphics,rom);
+            }
         }
         bool placed=true;
         // A build whose world is the shadow's draws alone (an offset window, far planes at their even pace) has no arcade

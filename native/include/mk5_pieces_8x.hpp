@@ -9,12 +9,15 @@
 #include "mk5_fighter_8x.hpp"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numeric>
+#include <tuple>
 
 namespace mk5presentation {
 // One block of the frame drawn at 8x: its picture's top left in the 8x frame (the art's box less KEEP pixels), its size,
 // its draw's rank, the picture and where the atlas holds it (ax, ay: the window's).
-struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0;};
+// sy: the first row of the picture the place shows (a floor line shows 8 rows of its tile's picture).
+struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0,sy=0;};
 // writers: per frame pixel, the placement + 1 of its writer's picture (low 16 bits, 0: none) and the writer's rank (high
 // 16 bits: 0 the page's clear, draws 1.. in the board's order, kTop a writer no block may cover: the CPU's, a generated
 // margin, a pixel beside a fighter drawn at 4x).
@@ -22,7 +25,9 @@ struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::
 struct PieceFrame {std::vector<uint32_t> writers,shadow;std::vector<PiecePlace> places;};
 inline constexpr uint32_t kPieceTop=0xffff;
 
-// The frame's blocks with a picture (find(draw) gives it, or null) and the writers' map. near_4x: per frame pixel, not zero
+// The frame's blocks with a picture (find(draw, key, width, height) gives the picture of that key, made for an art of
+// that size, or null) and the writers' map. A floor line (Draw::floor) has a place per picture row and tile it shows:
+// its 8 rows of the tile's picture, at the line. near_4x: per frame pixel, not zero
 // beside a fighter layer drawn at 4x (its soft edge is in the 4x picture: no block goes over it). A shadow's pixel over a
 // block with a picture is that block's, with the shadow's colour laid over it (rgb: per frame pixel, 0xff000000 | RGB
 // where the shadow's colour is known, 0 elsewhere).
@@ -36,6 +41,19 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
     std::vector<uint32_t> rank(f.draws.size()),place(f.draws.size(),0);std::vector<uint8_t> tried(f.draws.size(),0);
     for(size_t k=0;k<by.size();++k)rank[by[k]]=uint32_t(std::min<size_t>(k+1,kPieceTop-1));
     constexpr int keep=fighter_margin,scale=int(large_scale);
+    std::map<std::tuple<uint32_t,int,int>,uint32_t> floor;   // (draw, picture row, tile): its place + 1 (0: no picture)
+    const auto floored=[&](uint32_t k,size_t i)->uint32_t{
+        const auto& d=f.draws[k];const int x=int(i%width);const auto [row,column]=mk5draw::FloorCell(d,x);
+        if(row<0||row>=int(d.floor.height))return 0;
+        const int tile=column/int(mk5draw::kFloorTile);
+        const auto [at,fresh]=floor.try_emplace({k,row,tile},0);
+        if(fresh)if(auto art=find(d,mk5draw::FloorTileKey(d,unsigned(tile)),std::min(mk5draw::kFloorTile,d.floor.width-unsigned(tile)*mk5draw::kFloorTile),d.floor.height)){
+            const int ox=x-(column-tile*int(mk5draw::kFloorTile))-keep,oy=int(i/width);
+            out.places.push_back({ox*scale,oy*scale,art->width,unsigned(scale),rank[k],std::move(art),0,0,(row+keep)*scale});
+            at->second=uint32_t(out.places.size());
+        }
+        return at->second;
+    };
     for(size_t i=0;i<f.writer.size();++i){
         const uint32_t w=f.writer[i];
         if(w==mk5draw::kClear)continue;
@@ -43,7 +61,7 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
         const auto placed=[&](uint32_t k){   // draw k's place + 1 (0: no picture), found from this pixel's line
             if(!tried[k]){
                 tried[k]=1;const auto& d=f.draws[k];
-                if(auto art=d.piece?find(d):nullptr){
+                if(auto art=d.piece?find(d,d.piece,d.art.width,d.art.height):nullptr){
                     const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
                     const unsigned line=unsigned(i/width);   // this pixel's frame line holds layer row f.row[line]
                     const int y=int(line)-int((f.row[line]-unsigned(top))&511),x=column+(d.layer?0:d.dx);
@@ -53,11 +71,12 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
             }
             return place[k];
         };
+        const auto at=[&](uint32_t k){return f.draws[k].floor.row>=0?floored(k,i):placed(k);};   // a floor line's place is per pixel
         uint32_t k=w-mk5draw::kFirst;
-        if(rgb&&((*rgb)[i]>>24)&&f.draws[k].cls==mk5draw::Class::shadow&&i<f.under.size()&&f.under[i]>=mk5draw::kFirst&&placed(f.under[i]-mk5draw::kFirst)){
+        if(rgb&&((*rgb)[i]>>24)&&f.draws[k].cls==mk5draw::Class::shadow&&i<f.under.size()&&f.under[i]>=mk5draw::kFirst&&at(f.under[i]-mk5draw::kFirst)){
             k=f.under[i]-mk5draw::kFirst;out.shadow[i]=(*rgb)[i];
         }
-        out.writers[i]=rank[k]<<16|placed(k);
+        out.writers[i]=rank[k]<<16|at(k);
     }
 }
 

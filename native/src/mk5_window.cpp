@@ -903,9 +903,9 @@ struct Mk5Window::Impl {
                         for(int x=std::max(0,l.x-m);x<std::min(int(frame.width),l.x+int(l.width)+m);++x)beside[size_t(y)*frame.width+x]=1;
                 }
             }
-            mk5presentation::PlacePieces(f,frame.width,frame.height,[&](const mk5draw::Draw& d)->std::shared_ptr<const mk5presentation::LargeFighter>{
+            mk5presentation::PlacePieces(f,frame.width,frame.height,[&](const mk5draw::Draw& d,uint64_t key,unsigned w,unsigned h)->std::shared_ptr<const mk5presentation::LargeFighter>{
                 if(d.cls!=mk5draw::Class::scenery||d.fixed||!d.art.palette||f.exact[(d.pal>>8)&0x7f]!=d.art.palette)return nullptr;
-                return large_store->FindPiece(d.piece,d.art.width,d.art.height);},beside,frame.pieces,shade.empty()?nullptr:&shade);
+                return large_store->FindPiece(key,w,h);},beside,frame.pieces,shade.empty()?nullptr:&shade);
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
         }
@@ -1079,7 +1079,7 @@ struct Mk5Window::Impl {
         void* mapped=nullptr;D3D12_RANGE none{0,0};checked(atlas_upload->Map(0,&none,&mapped),"D3D12 atlas upload map");
         for(auto& place:p.places){
             auto at=atlas_at.find(place.art.get());
-            const int pw=int(place.width),ph=int(place.height);
+            const int pw=int(place.art->width),ph=int(place.art->height);   // the whole picture (a place may show some of its rows)
             if(at==atlas_at.end()){
                 if(shelf_x+pw>int(kAtlas)){shelf_x=0;shelf_y+=shelf_h;shelf_h=0;}
                 const UINT pitch=(UINT(pw)*4+D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1)&~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1);
@@ -1098,7 +1098,7 @@ struct Mk5Window::Impl {
         write_upload(writer_upload.Get(),writer_layout,p.writers,w,h);write_upload(shadow_upload.Get(),shadow_layout,p.shadow,w,h);
         checked(place_upload->Map(0,&none,&mapped),"D3D12 placement upload map");
         auto* texel=static_cast<unsigned char*>(mapped)+place_layout.Offset;
-        for(const auto& place:p.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay,int32_t(place.width),int32_t(place.height),0,0};std::memcpy(texel,a,sizeof a);texel+=sizeof a;}
+        for(const auto& place:p.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay+place.sy,int32_t(place.width),int32_t(place.height),0,0};std::memcpy(texel,a,sizeof a);texel+=sizeof a;}
         place_upload->Unmap(0,nullptr);
         uint64_t drawn=0,shaded=0;
         for(const uint32_t writer:p.writers)if(const uint32_t at=writer&0xffff)drawn+=p.places[at-1].width!=0;
@@ -1230,7 +1230,7 @@ struct Mk5Window::Impl {
                 const int w8=int(image_width*mk5presentation::large_scale),h8=int(image_height*mk5presentation::large_scale);
                 const int qx=std::clamp(mk5crt::sample_index(u*w8),0,w8-1),qy=std::clamp(mk5crt::sample_index(v*h8),0,h8-1);
                 if(mk5presentation::PiecesOver(validation_pieces,image_width,image_height,qx,qy,
-                    texel.rgb,[](const mk5presentation::PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty)*place.width+unsigned(tx)];})){
+                    texel.rgb,[](const mk5presentation::PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty+place.sy)*place.art->width+unsigned(tx)];})){
                     texel.alpha=255;mk5presentation::ShadowOver(validation_pieces,image_width,image_height,qx,qy,texel.rgb);
                 }
             }
@@ -1341,7 +1341,7 @@ struct Mk5Window::Impl {
                     const int w8=int(image_width*mk5presentation::large_scale),h8=int(image_height*mk5presentation::large_scale);
                     std::array<float,3> rgb{};const int qx=std::clamp(mk5crt::sample_index(u*w8),0,w8-1),qy=std::clamp(mk5crt::sample_index(v*h8),0,h8-1);
                     if(mk5presentation::PiecesOver(validation_pieces,image_width,image_height,qx,qy,rgb,
-                        [&](const mk5presentation::PiecePlace& place,int tx,int ty){const uint32_t c=place.art->pixels[size_t(ty)*place.width+unsigned(tx)];piece_edge|=(c>>24)>0&&(c>>24)<255;return c;})){
+                        [&](const mk5presentation::PiecePlace& place,int tx,int ty){const uint32_t c=place.art->pixels[size_t(ty+place.sy)*place.art->width+unsigned(tx)];piece_edge|=(c>>24)>0&&(c>>24)<255;return c;})){
                         const float cover=mk5presentation::ShadowOver(validation_pieces,image_width,image_height,qx,qy,rgb);piece_edge|=cover>0&&cover<1;
                     }
                 }
