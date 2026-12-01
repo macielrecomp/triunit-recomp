@@ -20,6 +20,10 @@ constexpr uint32_t kDrawerStage=0xff804410,kFloorStage=0xff800490;
 // kFloorPerspective) takes that velocity shifted right by its own count (its SRA) from the long that each floor line
 // adds to the x of the line before it.
 constexpr uint32_t kFloorX=0x0105ec00,kFloorSlope=0x0105ebe0,kFloorVelocity=0x0105ecb0,kFloorRoutine=0x0105ec70;
+// The floor's picture (F2): its first row's graphics bit (the long at kFloorImage, taken at FF8002E0) and its rows (the
+// word at kFloorHeight, FF800280); each line reads the next row, kFloorRowBits further (FF8004D0: 1200 pixels of 6 bits),
+// from its x on; when a line is staged (kFloorStage) A12 holds its row's start.
+constexpr uint32_t kFloorImage=0x0105ec90,kFloorHeight=0x0105ec30,kFloorRowBits=0x1c20;constexpr unsigned kFloorWidth=1200;
 struct FloorRoutine{uint32_t pc;unsigned shift;};
 constexpr FloorRoutine kFloorPerspective[]={{0xff9fe770,7},{0xff9ffa50,7},{0xffa026f0,7},{0xffa047a0,7},{0xffa04e50,7},{0xffa07850,8},{0xffa08f10,7}};
 // Scenery streamer: entry, the return of its only call, and the object pool resets that end its planes.

@@ -32,6 +32,9 @@ struct Art {
     static constexpr uint16_t kBits = 0x7f8f;
     bool operator==(const Art& o) const { return source == o.source && palette == o.palette && width == o.width && height == o.height && command == o.command; }
 };
+// A floor line (F2): the floor is one picture read a line at a time; the line shows row `row` of that picture (graphics
+// bit `base`, `height` rows of `width` pixels) from its column `column` on at the draw's x. Not part of the art's key.
+struct FloorLine { uint32_t base = 0; int16_t row = -1, column = 0; uint16_t width = 0, height = 0; };
 struct Draw {
     Art art;
     uint16_t command = 0;                       // the whole command (flips 0x30, start/end skip encoding 0x40)
@@ -46,6 +49,7 @@ struct Draw {
     uint32_t frame = 0;                         // the build it belongs to (Book::frame)
     uint64_t order = 0;                         // the board's order of the draws
     uint64_t piece = 0;                         // a scenery block's cache key (PieceKey), 0: none
+    FloorLine floor;                            // a floor line's place in its picture (row -1: not a floor line)
 };
 // A scenery block's cache key (F2): its list, its art key and flips, where it stands in its list's world (the row folded
 // to a page, the x plus the list's camera). Its 8x picture is made with the neighbours' border it has there (Context).
@@ -193,7 +197,9 @@ struct Frame {
     std::vector<uint32_t> writer, under;   // under: where the writer is a shadow, the writer it covers (as writer)
     std::vector<uint16_t> pen, row;
     std::array<uint16_t, 128> fade{};
-    std::array<uint8_t, 128> exact{};  // per palette slot: its colours in the palette RAM are the ROM palette's, exactly
+    // Per palette slot: the ROM palette it holds when its colours in the palette RAM are that palette's exactly, else 0 (a
+    // draw's key colours are shown only where this is its art's palette: a slot can hold another palette by scanout).
+    std::array<uint32_t, 128> exact{};
     std::array<uint64_t, 6> count{};   // the frame's pixels per writer (kWriterNames; hidden: masked, not shown)
     std::vector<Context> contexts;     // blocks first seen since the frame before (Book::contexts)
 };

@@ -79,7 +79,7 @@ public:
     uint32_t WidePalette(unsigned slot)const;   // the ROM pointer of the palette a slot holds (0: no slot)
     uint16_t WideFade(unsigned slot)const;      // one slot's fade (mk5draw::SlotFade)
     void WideFades(std::array<uint16_t,128>& to)const;
-    void WideExact(std::array<uint8_t,128>& to)const;   // per slot: the palette RAM holds its ROM palette exactly
+    void WideExact(std::array<uint32_t,128>& to)const;   // per slot: the ROM palette it holds when the palette RAM is it exactly, else 0
     bool WideSlotExact(unsigned slot)const;
 private:
     void WideStage(const WideEntry& e);

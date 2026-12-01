@@ -378,7 +378,7 @@ bool Mk5LiveVideo::WideSlotExact(unsigned slot)const{
     for(unsigned k=0;k<count&&same;++k)same=rom(pointer+16+16*k)==m.palette[slot*256+k];
     return same;
 }
-void Mk5LiveVideo::WideExact(std::array<uint8_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideSlotExact(slot);}
+void Mk5LiveVideo::WideExact(std::array<uint32_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideSlotExact(slot)?WidePalette(slot):0;}
 unsigned Mk5LiveVideo::WideDim()const{
     std::vector<unsigned> slots;
     for(unsigned slot=0;slot<mk5widescreen::kPaletteSlots;++slot){

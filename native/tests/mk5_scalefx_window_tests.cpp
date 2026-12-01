@@ -125,8 +125,8 @@ int main(int argc,char** argv){try{
    SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",folder.c_str());SetEnvironmentVariableA("MK1_SCENERY_8X","1");
    constexpr uint64_t kKey=0x0123456789abcdefull;constexpr unsigned kSide=16,kBorder=mk5draw::kBorder,kLarge=(kSide+2*fighter_margin)*large_scale;
    mk5draw::Frame draws;draws.serial=1;draws.row.resize(254);for(unsigned y=0;y<254;++y)draws.row[y]=uint16_t(y);
-   draws.writer.assign(wide.size(),mk5draw::kClear);draws.pen.assign(wide.size(),0);draws.exact[3]=1;draws.count={0,wide.size()-kSide*kSide,0,0,0,kSide*kSide};
-   mk5draw::Draw block;block.art.width=block.art.height=kSide;block.x=100;block.y=80;block.layer=true;block.piece=kKey;block.pal=0x300;
+   draws.writer.assign(wide.size(),mk5draw::kClear);draws.pen.assign(wide.size(),0);draws.exact[3]=0xff812340u;draws.count={0,wide.size()-kSide*kSide,0,0,0,kSide*kSide};
+   mk5draw::Draw block;block.art.width=block.art.height=kSide;block.x=100;block.y=80;block.layer=true;block.piece=kKey;block.pal=0x300;block.art.palette=0xff812340u;
    block.cls=mk5draw::Class::scenery;block.order=1;draws.draws.push_back(block);
    for(unsigned y=80;y<80+kSide;++y)for(unsigned x=100;x<100+kSide;++x)draws.writer[y*534+x]=mk5draw::kFirst;
    mk5draw::Context context;context.key=kKey;context.width=context.height=uint16_t(kSide+2*kBorder);context.list=0;context.argb.assign(size_t(context.width)*context.height,0x80406080u);

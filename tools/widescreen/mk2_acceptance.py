@@ -184,7 +184,7 @@ FRAME=r'''
                             const auto o=own.find(d.piece);
                             if(video.wide.fight)++fight[d.cls==mk5draw::Class::scenery?(d.piece?(o!=own.end()?0:1):d.art.height==1&&d.art.width>=400?3:2):
                                                        d.cls==mk5draw::Class::fill?4:d.cls==mk5draw::Class::fighter?5:d.cls==mk5draw::Class::shadow?6:7];
-                            if(!d.piece||o==own.end()||(pen&mk5wide::Layer<uint16_t>::kBooked)||!f.exact[slot])continue;
+                            if(!d.piece||o==own.end()||(pen&mk5wide::Layer<uint16_t>::kBooked)||f.exact[slot]!=d.art.palette)continue;
                             const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
                             const int tx=int(i%W)-(column+(d.layer?0:d.dx)),ty=int((f.row[i/W]-unsigned(top))&511);
                             const bool inside=tx>=0&&ty>=0&&tx<o->second.width&&ty<o->second.height;
@@ -193,12 +193,34 @@ FRAME=r'''
                                 if(static unsigned told=0;std::getenv("WIDE_PLACED_DEBUG")&&told<24){++told;
                                     std::cerr<<"OUT misplaced frame "<<scanout.frames()<<" col "<<i%W<<" line "<<i/W<<" x "<<d.x<<" y "<<d.y<<" cmd "<<std::hex<<d.command<<" skip "<<d.lrskip<<std::dec<<" art "<<d.art.width<<"x"<<d.art.height<<" layer "<<d.layer<<" tx "<<tx<<" ty "<<ty<<std::hex<<" want "<<want<<" shown "<<shown<<std::dec<<char(10);}}
                         }
+                        // The floor (F2): every pixel a floor line wrote against its picture's pen at (row, column) from the ROM bits;
+                        // floor: pixels, wrong, column outside the picture, row outside it, row not the line's count in the frame,
+                        // pixels of a floor line the board drew itself (mirrored, no place in the picture).
+                        static std::array<uint64_t,6> floor{};
+                        {std::vector<uint32_t> lines;for(uint32_t k=0;k<f.draws.size();++k)if(f.draws[k].floor.row!=-1)lines.push_back(k);
+                         std::sort(lines.begin(),lines.end(),[&](uint32_t a,uint32_t b){return f.draws[a].order<f.draws[b].order;});
+                         std::vector<int> count(f.draws.size(),-1);for(size_t n=0;n<lines.size();++n)count[lines[n]]=int(n);
+                         for(size_t i=0;i<f.writer.size();++i){
+                             if(f.writer[i]<mk5draw::kFirst)continue;
+                             const uint32_t k=f.writer[i]-mk5draw::kFirst;const auto& d=f.draws[k];
+                             if(d.floor.row==-1){if(!d.layer&&d.art.width==400&&d.art.height==1&&(d.command&0xf00f)==0xe002)++floor[5];continue;}
+                             ++floor[0];
+                             if(d.floor.row<0||d.floor.row>=int(d.floor.height)){++floor[3];continue;}
+                             floor[4]+=count[k]!=d.floor.row;
+                             const int column=d.floor.column+int(i%W)-int(d.x&0x3ff);
+                             if(column<0||column>=int(d.floor.width)){++floor[2];continue;}
+                             const unsigned v=mk5draw::Bits(program.graphics,uint64_t(d.floor.base)+(uint64_t(d.floor.row)*d.floor.width+unsigned(column))*6,63);
+                             if(v!=(f.pen[i]&0xffu)){++floor[1];
+                                 if(static unsigned told=0;std::getenv("WIDE_PLACED_DEBUG")&&told<12){++told;
+                                     std::cerr<<"OUT floor frame "<<scanout.frames()<<" col "<<i%W<<" line "<<i/W<<" row "<<d.floor.row<<" column "<<column<<" x "<<d.x<<" want "<<v<<" pen "<<(f.pen[i]&0xff)<<char(10);}}
+                         }}
                         accept_log<<"P\t"<<scanout.frames()<<"\t"<<own.size()<<"\t"<<own_changed<<"\t"<<border_changed<<"\t"<<handed_px;
                         for(auto v:key)accept_log<<"\t"<<v;
                         for(auto v:fight)accept_log<<"\t"<<v;
                         for(auto v:placed)accept_log<<"\t"<<v;
                         accept_log<<"\t";for(const auto& [l,k]:lists){size_t worlds=0,rows=0;for(const auto& [a,pl]:places[l]){worlds+=pl.first.size();rows+=pl.second.size();}
                             accept_log<<l<<":"<<k.size()<<"/"<<walkers[l].size()<<"/"<<places[l].size()<<"/"<<worlds<<"/"<<rows<<",";}   // keys / walkers / still arts / their worlds / their rows (summed)
+                        for(auto v:floor)accept_log<<"\t"<<v;
                         accept_log<<"\n";
                     }
                     accept_log<<"R\t"<<scanout.frames()<<"\t"<<fnv(basis,scanout.wide_pixels())<<"\t"<<record<<"\t"<<(record?f.draws.size():0)<<"\t"<<differ<<"\t"<<unplaced;
@@ -337,7 +359,9 @@ def run(all_replays,table):
                 record.update(piece_keys=n[0],piece_own_changed=n[1],piece_border_changed=n[2],piece_handed_pixels=n[3],
                               key_pixels=dict(zip(('match','faded','still','keyless','booked','beyond'),n[4:10])),
                               fight_pixels=dict(zip(('handed','not_handed','keyless_scenery','floor','fill','fighter','shadow','other'),n[10:18])),
-                              placed_layer=n[18:20],placed_vram=n[20:22],piece_lists=p[24],piece_growth=[(int(x[1]),int(x[2])) for x in pieces[::500]])   # keys so far, every 500 frames
+                              placed_layer=n[18:20],placed_vram=n[20:22],piece_lists=p[24],piece_growth=[(int(x[1]),int(x[2])) for x in pieces[::500]],
+                              floor_pixels=dict(zip(('pixels','wrong','outside_column','outside_row','row_not_count','board_drawn'),map(int,p[25:31]))))   # keys so far, every 500 frames
+                if int(p[26]) or int(p[28]):bad.append(f"F2: floor pixels differ from their picture ({p[26]}) or name a row outside it ({p[28]})")
                 if n[19] or n[21] or n[1]:bad.append(f"F2: a block's own pixels are not where its draw shows them ({n[19]}+{n[21]}) or change under one key ({n[1]})")
             if bad:   # where: the first frames with a margin fault, with their live chunk's camera, limits and mode
                 shown=0

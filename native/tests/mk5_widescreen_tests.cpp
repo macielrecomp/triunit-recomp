@@ -160,7 +160,7 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
                 if(f.writer[i]<mk5draw::kFirst)continue;
                 const auto& d=f.draws[f.writer[i]-mk5draw::kFirst];const auto o=run.own.find(d.piece);
                 const uint16_t pen=f.pen[i];
-                if(!d.piece||o==run.own.end()||(pen&mk5wide::Layer<uint8_t>::kBooked)||!f.exact[(pen>>8)&0x7f])continue;
+                if(!d.piece||o==run.own.end()||(pen&mk5wide::Layer<uint8_t>::kBooked)||f.exact[(pen>>8)&0x7f]!=d.art.palette)continue;
                 const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
                 const int tx=int(i%W)-(column+(d.layer?0:d.dx)),ty=int((f.row[i/W]-unsigned(top))&511);
                 auto& slot=run.placed[size_t(mk5draw::StartSkip(d.command,d.lrskip)!=0)*2+!d.layer];++slot[0];
@@ -183,7 +183,7 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
                      if(i>=f.under.size()||f.under[i]<mk5draw::kFirst){continue;}
                      ++under;
                      const auto& u=f.draws[f.under[i]-mk5draw::kFirst];scenery+=u.cls==mk5draw::Class::scenery;keyed+=u.piece!=0;handed+=run.own.count(u.piece)!=0;
-                     skipped+=mk5draw::StartSkip(u.command,u.lrskip)!=0||((u.command&0x40?u.lrskip>>8:u.lrskip)&0xff)!=0;exact+=f.exact[(u.pal>>8)&0x7f];}
+                     skipped+=mk5draw::StartSkip(u.command,u.lrskip)!=0||((u.command&0x40?u.lrskip>>8:u.lrskip)&0xff)!=0;exact+=f.exact[(u.pal>>8)&0x7f]!=0;}
                  std::cerr<<" shadow "<<shadow<<" under "<<under<<" scenery "<<scenery<<" keyed "<<keyed<<" handed "<<handed<<" skipped "<<skipped<<" exact "<<exact<<" classes";for(const auto& [c,n]:classes)std::cerr<<" "<<c<<":"<<n;}
                 for(size_t k=0;k<f.count.size();++k)std::cerr<<" "<<mk5draw::kWriterNames[k]<<" "<<f.count[k];
                 std::cerr<<char(10);

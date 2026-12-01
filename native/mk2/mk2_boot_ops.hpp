@@ -864,7 +864,16 @@ public:
                 const uint32_t source=(entry[2]|uint32_t(entry[3])<<16)-uint32_t(lead)*bpp;
                 entry[2]=uint16_t(source);entry[3]=uint16_t(source>>16);entry[4]=uint16_t(entry[4]-lead);entry[6]=mk5wide::kLayerWidth;
             }
-            if(!WideBooked(entry)&&!out.video.WideEntry(entry,program.graphics,false,0,true))shadow_fault=true;
+            // The line's place in the floor's picture (mk5draw::FloorLine): its row from A12, its first column from its source.
+            mk5draw::FloorLine line;
+            {const auto fold=[](uint32_t bit){return bit>=0xf8000000u?bit-0xf8000000u:bit;};
+             const uint32_t base=fold(uint32_t(out.main_ram[(mk2::wide::kFloorImage-0x01000000u)/16])|uint32_t(out.main_ram[(mk2::wide::kFloorImage-0x01000000u)/16+1])<<16),start=fold(s.a[12]),source=fold(entry[2]|uint32_t(entry[3])<<16);
+             const int64_t rows=int64_t(start)-int64_t(base),columns=int64_t(source)-int64_t(start);
+             if(rows>=0&&rows%mk2::wide::kFloorRowBits==0&&columns%6==0){
+                 line.base=base;line.row=int16_t(rows/mk2::wide::kFloorRowBits);line.column=int16_t(columns/6);line.width=uint16_t(mk2::wide::kFloorWidth);
+                 line.height=uint16_t(out.main_ram[(mk2::wide::kFloorHeight-0x01000000u)/16]);
+             }else line.row=-2;}   // not where the producer's law puts it (counted by the acceptance)
+            if(!WideBooked(entry)&&!out.video.WideEntry(entry,program.graphics,false,0,true,false,line))shadow_fault=true;
         }
         // Widescreen: the real walk's entries (their queue cursors); the shadow's own copies replace them when it drew this frame.
         if(!shadow && out.video.WideEnabled() && (s.next_pc==mk2::wide::kDrawerStage || s.next_pc==mk2::wide::kFloorStage)){

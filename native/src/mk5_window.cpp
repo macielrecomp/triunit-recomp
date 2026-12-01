@@ -904,7 +904,7 @@ struct Mk5Window::Impl {
                 }
             }
             mk5presentation::PlacePieces(f,frame.width,frame.height,[&](const mk5draw::Draw& d)->std::shared_ptr<const mk5presentation::LargeFighter>{
-                if(d.cls!=mk5draw::Class::scenery||d.fixed||!f.exact[(d.pal>>8)&0x7f])return nullptr;
+                if(d.cls!=mk5draw::Class::scenery||d.fixed||!d.art.palette||f.exact[(d.pal>>8)&0x7f]!=d.art.palette)return nullptr;
                 return large_store->FindPiece(d.piece,d.art.width,d.art.height);},beside,frame.pieces,shade.empty()?nullptr:&shade);
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;

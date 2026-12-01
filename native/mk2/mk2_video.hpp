@@ -416,7 +416,7 @@ struct BootVideo {
         for(unsigned k=0;k<count&&same;++k)same=rom(pointer+16+16*k)==palette_ram[slot*256+k];
         return same;
     }
-    void WideExact(std::array<uint8_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideSlotExact(slot);}
+    void WideExact(std::array<uint32_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideSlotExact(slot)?wide_slots[slot]:0;}
     // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).
     std::vector<mk5draw::Context> WideContexts()const{return std::exchange(wide.contexts,{});}
     void WideFades(std::array<uint16_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideFade(slot);}
@@ -442,12 +442,12 @@ struct BootVideo {
     bool wide_shadow_post=false,wide_real_post=false;uint32_t wide_post_key=0;bool wide_post_keyed=false;
     // An entry for the layer: fixed, a screen-fixed (HUD) draw; outside, an object the arcade has not built yet (WideFresh):
     // its margin columns only; layer, its scenery layer (the walk's table entry, mk5wide::Band; -1: none).
-    struct WideDraw{std::array<uint16_t,12> entry;bool fixed;bool outside=false;int layer=-1;uint64_t piece=0;   // piece: the draw record's key (not state)
+    struct WideDraw{std::array<uint16_t,12> entry;bool fixed;bool outside=false;int layer=-1;uint64_t piece=0;mk5draw::FloorLine line{};   // piece, line: the draw record's (not state)
         template<class A> friend void Fields(A& a,WideDraw& d){a(d.entry,d.fixed,d.outside,d.layer);}};
     std::vector<WideDraw> wide_pending;
     // A scenery layer's entries (a list or a callback of the walk's table) wait in wide_plane until it ends (WidePlane), so
     // its art is measured whole (mk5wide::MeasureBand).
-    struct WideStaged{std::array<uint16_t,12> entry;bool fresh;uint32_t object;bool floor;bool still;};   // object: the drawer's (0: none); floor: a floor line; still: its x velocity is 0
+    struct WideStaged{std::array<uint16_t,12> entry;bool fresh;uint32_t object;bool floor;bool still;mk5draw::FloorLine line;};   // object: the drawer's (0: none); floor: a floor line; still: its x velocity is 0
     int wide_layer=0;int16_t wide_camera=0,wide_camera_y=0;int wide_slot=-1;std::vector<WideStaged> wide_plane;   // the waiting list's camera x and y (mk2::wide::kCameraY) and far plane slot (-1: none)
     // The objects on the pool's free list when the shadow pass starts (sorted): one the shadow walk stages was built by the
     // shadow's own streamer run. The real streamer builds only every 8 frames, so such an object that reaches the arcade's
@@ -560,9 +560,10 @@ struct BootVideo {
     uint32_t WideBloodPixel(size_t index)const{const auto pixel=wide.blood.empty()?0:wide.blood[index];return pixel?ExpandRgb555(pixel):0;}
     // One entry staged by the shadow walk (r0..r11 as the queue holds them) with the board's current clip; false when the
     // board's DMA would refuse it (it then draws nothing). A scenery entry waits for its layer's end.
-    bool WideEntry(const std::array<uint16_t,12>& entry,const std::vector<uint8_t>& graphics,bool fresh=false,uint32_t object=0,bool floor=false,bool still=false){
-        if(!wide_hud){wide_plane.push_back({entry,fresh,object,floor,still});return true;}
-        return WidePlace({entry,true,fresh&&WideOnArcade(entry),-1,0},graphics);
+    bool WideEntry(const std::array<uint16_t,12>& entry,const std::vector<uint8_t>& graphics,bool fresh=false,uint32_t object=0,bool floor=false,bool still=false,
+                   const mk5draw::FloorLine& line={}){
+        if(!wide_hud){wide_plane.push_back({entry,fresh,object,floor,still,line});return true;}
+        return WidePlace({entry,true,fresh&&WideOnArcade(entry),-1,0,{}},graphics);
     }
     bool WidePlace(const WideDraw& draw,const std::vector<uint8_t>& graphics){
         if(wide_shadow_post){wide_pending.push_back(draw);return true;}
@@ -622,8 +623,8 @@ struct BootVideo {
         bool placed=true;
         // A build whose world is the shadow's draws alone (an offset window, far planes at their even pace) has no arcade
         // columns to keep to: its planes stand elsewhere, and an object the arcade has not built yet is drawn whole.
-        for(size_t i=0;i<wide_plane.size();++i){const auto& [e,fresh,object,floor,still]=wide_plane[i];
-            placed&=WidePlace({e,false,fresh&&!wide.whole&&WideOnArcade(e),wide_layer,blocks.empty()?0:blocks[i].piece},graphics);}
+        for(size_t i=0;i<wide_plane.size();++i){const auto& [e,fresh,object,floor,still,line]=wide_plane[i];
+            placed&=WidePlace({e,false,fresh&&!wide.whole&&WideOnArcade(e),wide_layer,blocks.empty()?0:blocks[i].piece,line},graphics);}
         wide_plane.clear();return placed;
     }
     // An entry's registers for the layer: x in layer columns, the layer's own clip.
@@ -652,7 +653,7 @@ struct BootVideo {
             const unsigned slot=(r[8]>>8)&0x7f;const bool held=draw&&draw->fixed;
             const auto cls=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5draw::Class::shadow:held?mk5draw::Class::fixed:draw&&draw->layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;
             auto e=Record(r[1],r,r[8],wide.booked[slot]?wide.booked_pointer[slot]:slot<wide_palettes.size()?wide_palettes[slot]:0,cls,held);
-            e.layer=true;e.booked=wide.booked[slot];e.piece=draw?draw->piece:0;wide.Author(wide.book.Add(e));
+            e.layer=true;e.booked=wide.booked[slot];e.piece=draw?draw->piece:0;if(draw)e.floor=draw->line;wide.Author(wide.book.Add(e));
         }
         // mk5wide::Layer::Write through plain pointers (the render's stores cannot move the layer).
         uint16_t* const pens=wide.pens.data();uint8_t* const marks=wide.fixed.data();uint16_t* const stains=wide.blood.empty()?nullptr:wide.blood.data();
