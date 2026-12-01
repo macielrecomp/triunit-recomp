@@ -160,7 +160,11 @@ FRAME=r'''
                         static std::unordered_map<uint64_t,Own> own;static std::map<uint64_t,std::set<uint64_t>> seen;static std::map<int,std::set<uint64_t>> lists,walkers;static std::map<int,std::map<std::tuple<uint32_t,uint16_t,uint16_t>,std::pair<std::set<int>,std::set<int>>>> places;   // per list, per still art: its worlds, its rows
                         static std::array<uint64_t,6> key{};static std::array<uint64_t,8> fight{};static std::array<uint64_t,4> placed{};static uint64_t own_changed=0,border_changed=0,handed_px=0;
                         const auto word=[&](uint32_t bit)->unsigned{const size_t at=(bit-0xff800000u)/8;return at+1<program.bytes.size()?unsigned(program.bytes[at]|program.bytes[at+1]<<8):0x10000u;};
-                        for(const auto& c:f.contexts){lists[c.list].insert(c.key);if(c.world==-1)walkers[c.list].insert(c.key);else{auto& pl=places[c.list][{c.art.source,c.art.width,c.art.height}];pl.first.insert(c.world);pl.second.insert(c.row);}
+                        for(const auto& c:f.contexts){lists[c.list].insert(c.key);if(c.world==-1)walkers[c.list].insert(c.key);else{auto& pl=places[c.list][{c.art.source,c.art.width,c.art.height}];pl.first.insert(c.world);
+                                if(pl.second.insert(c.row).second&&pl.second.size()>1)if(static unsigned told=0;std::getenv("WIDE_ROWS_DEBUG")&&told<80){++told;   // diagnostics: a still art at another row
+                                    std::cerr<<"OUT row frame "<<scanout.frames()<<" list "<<c.list<<" art "<<std::hex<<c.art.source<<std::dec<<" "<<c.art.width<<"x"<<c.art.height<<" world "<<c.world<<" row "<<c.row<<" rows";
+                                    for(int r:pl.second){std::cerr<<" "<<r;}
+                                    std::cerr<<" worlds "<<pl.first.size()<<char(10);}}
                             const bool fresh=seen[c.key].insert(fnv(fnv(basis,std::array<uint16_t,2>{c.width,c.height}),c.argb)).second;if(seen[c.key].size()==1&&fresh)handed_px+=c.argb.size();
                             constexpr unsigned b=mk5draw::kBorder;Own o{uint16_t(c.width-2*b),uint16_t(c.height-2*b),{}};o.rgb.resize(size_t(o.width)*o.height);
                             for(unsigned y=0;y<o.height;++y)for(unsigned x=0;x<o.width;++x){const uint32_t p=c.argb[size_t(y+b)*c.width+x+b];o.rgb[size_t(y)*o.width+x]=p>>24==255?p:0;}

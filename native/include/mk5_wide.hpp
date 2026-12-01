@@ -297,7 +297,7 @@ struct Layer {
     bool Wants(uint64_t key){return book.On()&&(made.insert(key).second||every);}
     // F2: a waiting list's blocks, in the list's order: r, its registers on the measuring canvas; x, the x the game gave it
     // (its place in the list's world with the camera); object (0: none), list, art and the ROM palette its slot holds;
-    // shaped: the board takes it; unscaled; still: the game says the object does not move (its x velocity is 0: an address
+    // shaped: the board takes it; unscaled; still: the game says the object does not move (its velocities are 0: an address
     // the game reuses for another object takes that one's place, it does not walk). piece: out, its cache key (0: none).
     struct Block{std::array<uint16_t,18> r{};uint16_t x=0;uint32_t object=0;int list=-1;mk5draw::Art art;uint32_t pointer=0;bool shaped=false,unscaled=false,still=false;uint64_t piece=0;};
     // Each block's key, and the context of a key not handed yet (contexts), from the list drawn whole on the measuring
@@ -311,15 +311,18 @@ struct Layer {
         for(size_t i=0;i<blocks.size();++i){
             auto& e=blocks[i];const auto& r=e.r;const auto& art=e.art;
             if(!e.shaped||!e.unscaled)continue;
-            // An object a part of which has stood at two places of its list's world walks (a monk, a guard, a cloud): a
-            // part's key is its art and its object's other parts (their arts and where they stand from it), and its picture
-            // is made with those parts only; a block that stays keeps its place in the key and its list around it.
+            // An object a part of which has stood at two places of its list's world (x or row) walks (a monk, a guard, a
+            // cloud, a falling drop): a part's key is its art and its object's other parts (their arts and where they stand
+            // from it), and its picture is made with those parts only; a block that stays keeps its place in the key and
+            // its list around it.
             const int world=mk5draw::ArtCorner(r[1],e.x&0x3ff,r[5],art,r[0]).first+camera;
+            const unsigned row=unsigned(int(r[5]&0xff)+camera_y)&0xff;   // its row in the world, folded to a page as the screen's
+            const int place=world*256+int(row);
             bool walks=false;uint64_t parts=14695981039346656037ull;
-            if(e.object&&e.still){walking.erase(e.object);stood[uint64_t(e.object)<<32^art.source]=world;}
+            if(e.object&&e.still){walking.erase(e.object);stood[uint64_t(e.object)<<32^art.source]=place;}
             else if(e.object){
-                const auto [at,first]=stood.try_emplace(uint64_t(e.object)<<32^art.source,world);
-                if(!first&&at->second!=world)walking.insert(e.object);
+                const auto [at,first]=stood.try_emplace(uint64_t(e.object)<<32^art.source,place);
+                if(!first&&at->second!=place)walking.insert(e.object);
                 walks=walking.count(e.object)!=0;
             }
             if(walks)for(size_t j=0;j<blocks.size();++j){   // the object's other parts, in its order
@@ -328,7 +331,6 @@ struct Layer {
                 for(const uint64_t v:{uint64_t(o.art.source),uint64_t(o.art.palette),uint64_t(o.art.width)<<16|o.art.height,uint64_t(o.art.command|(o.r[1]&0x30)),
                                       uint64_t(uint32_t(cj.first-ci.first)),uint64_t((cj.second-ci.second)&511)})parts=(parts^v)*1099511628211ull;
             }
-            const unsigned row=unsigned(int(r[5]&0xff)+camera_y)&0xff;   // its row in the world, folded to a page as the screen's
             e.piece=walks?mk5draw::PieceKey(e.list|0x40000000,art,r[1],unsigned(parts),int(parts>>32)):mk5draw::PieceKey(e.list,art,r[1],row,world);
             constexpr int b=int(mk5draw::kBorder);
             const auto corner=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);const int lo=corner.first,top=corner.second;   // the art's whole box (Context)

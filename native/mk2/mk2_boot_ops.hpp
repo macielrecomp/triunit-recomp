@@ -849,9 +849,9 @@ public:
             const uint32_t object=s.a[0];int32_t velocity=0,x=0;
             const auto ram_long=[&](uint32_t bit){const size_t i=(bit-0x01000000u)/16;return i+1<out.main_ram.size()?int32_t(out.main_ram[i]|uint32_t(out.main_ram[i+1])<<16):0;};
             if(out.video.wide_slot>=0&&object>=0x01000000u&&object<0x01400000u&&!(object&15)){velocity=ram_long(object+mk2::wide::kObjectXVelocity);x=ram_long(object+mk2::wide::kObjectX);}
-            // The draw record's walking rule (mk5wide::Layer::Pieces): the object stands still while its x velocity is 0 (a flight
+            // The draw record's walking rule (mk5wide::Layer::Pieces): the object stands still while its velocities are 0 (a flight
             // WideMove draws away from it moves).
-            const bool still=object>=0x01000000u&&object<0x01400000u&&!(object&15)&&!ram_long(object+mk2::wide::kObjectXVelocity);
+            const bool still=object>=0x01000000u&&object<0x01400000u&&!(object&15)&&!ram_long(object+mk2::wide::kObjectXVelocity)&&!ram_long(object+mk2::wide::kObjectYVelocity);
             for(const auto& shown:out.video.WideMove(object,velocity,x,(x>>16)-out.video.wide_camera,entry))
                 if(!WideBooked(shown)&&!out.video.WideEntry(shown,program.graphics,out.video.WideFresh(object),object,false,still&&shown==entry))shadow_fault=true;
         } else if(shadow && s.next_pc==mk2::wide::kFloorStage){   // the floor producer: A9 r0/r1, A8 r2/r3, A7 r4/r5, A6 r6/r7, A3 r8/r9, A2 r10/r11

@@ -35,8 +35,9 @@ constexpr uint32_t kPaletteTable=0x0105bb30,kPaletteEntry=0x40;constexpr unsigne
 // The object pool's free list: its head long; each free object's first long links the next (0 ends it; FF8090D0).
 constexpr uint32_t kFreeList=0x01060130;constexpr size_t kPoolObjects=4096;
 // An object's x velocity and x position longs (16.16), their offsets from the object (bits): each frame's move adds the
-// velocity to the position.
-constexpr uint32_t kObjectXVelocity=0x40,kObjectX=0x80;
+// velocity to the position. The y velocity is the long after the x velocity (the walk's move reads the x and y
+// velocities and positions from 40h on at FF804030 and adds each velocity to its position at FF804070/FF804080).
+constexpr uint32_t kObjectXVelocity=0x40,kObjectYVelocity=0x60,kObjectX=0x80;
 // RAM: the clip longs (top-left, bottom-right as y<<16|x) and the page origin long (its high word: the page's first row).
 constexpr uint32_t kClipTopLeft=0x01060150,kClipBottomRight=0x01060170,kPageOrigin=0x0105d050;
 constexpr uint32_t kArcadeBottomRight=0x00fe0190;   // x 400
