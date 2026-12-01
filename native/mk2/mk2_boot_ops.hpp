@@ -849,8 +849,11 @@ public:
             const uint32_t object=s.a[0];int32_t velocity=0,x=0;
             const auto ram_long=[&](uint32_t bit){const size_t i=(bit-0x01000000u)/16;return i+1<out.main_ram.size()?int32_t(out.main_ram[i]|uint32_t(out.main_ram[i+1])<<16):0;};
             if(out.video.wide_slot>=0&&object>=0x01000000u&&object<0x01400000u&&!(object&15)){velocity=ram_long(object+mk2::wide::kObjectXVelocity);x=ram_long(object+mk2::wide::kObjectX);}
+            // The draw record's walking rule (mk5wide::Layer::Pieces): the object stands still while its x velocity is 0 (a flight
+            // WideMove draws away from it moves).
+            const bool still=object>=0x01000000u&&object<0x01400000u&&!(object&15)&&!ram_long(object+mk2::wide::kObjectXVelocity);
             for(const auto& shown:out.video.WideMove(object,velocity,x,(x>>16)-out.video.wide_camera,entry))
-                if(!WideBooked(shown)&&!out.video.WideEntry(shown,program.graphics,out.video.WideFresh(object)))shadow_fault=true;
+                if(!WideBooked(shown)&&!out.video.WideEntry(shown,program.graphics,out.video.WideFresh(object),object,false,still&&shown==entry))shadow_fault=true;
         } else if(shadow && s.next_pc==mk2::wide::kFloorStage){   // the floor producer: A9 r0/r1, A8 r2/r3, A7 r4/r5, A6 r6/r7, A3 r8/r9, A2 r10/r11
             std::array<uint16_t,12> entry{};const unsigned regs[6]={9,8,7,6,3,2};
             for(unsigned k=0;k<6;++k){entry[2*k]=uint16_t(s.a[regs[k]]);entry[2*k+1]=uint16_t(s.a[regs[k]]>>16);}
@@ -861,7 +864,7 @@ public:
                 const uint32_t source=(entry[2]|uint32_t(entry[3])<<16)-uint32_t(lead)*bpp;
                 entry[2]=uint16_t(source);entry[3]=uint16_t(source>>16);entry[4]=uint16_t(entry[4]-lead);entry[6]=mk5wide::kLayerWidth;
             }
-            if(!WideBooked(entry)&&!out.video.WideEntry(entry,program.graphics))shadow_fault=true;
+            if(!WideBooked(entry)&&!out.video.WideEntry(entry,program.graphics,false,0,true))shadow_fault=true;
         }
         // Widescreen: the real walk's entries (their queue cursors); the shadow's own copies replace them when it drew this frame.
         if(!shadow && out.video.WideEnabled() && (s.next_pc==mk2::wide::kDrawerStage || s.next_pc==mk2::wide::kFloorStage)){

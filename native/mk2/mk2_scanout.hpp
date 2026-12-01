@@ -162,8 +162,8 @@ public:
                 if(scenery_visible_)backdrop_=backdrop_work_;
                 else backdrop_.clear();
                 ++frames_;
-                if(draw_sampler_.valid)video.WideFades(draw_sampler_.work.fade);
-                draw_sampler_.Complete(frames_,draw_frame_);   // serial 0 when the frame has no record (begun before a load)
+                if(draw_sampler_.valid){video.WideFades(draw_sampler_.work.fade);video.WideExact(draw_sampler_.work.exact);}
+                draw_sampler_.Complete(frames_,draw_frame_,video.WideContexts());   // serial 0 when the frame has no record (begun before a load)
                 if(fighter_capture_started_){
                     fighter_work_.Complete(frames_,fighters_);
                     if(fighters_.serial)for(const auto pixel:fighter_blood_)
@@ -249,7 +249,7 @@ public:
                 added+=side&&pen!=own;centre+=!wide_whole_work_&&!side&&pen!=own;
                 out[dest_x]=enabled?ExpandRgb555(pen&0x8000?video.wide.Colour(base+dest_x,pen,palette):palette[pen&0x7fff]):0xff000000;   // Layer::Book
                 if(enabled&&!shown)out[dest_x]=video.wide.debug&&!video.wide.written[base+dest_x]?mk5wide::kSentinel:mk5wide::kMasked;
-                if(draw_sampler_.valid)draw_sampler_.Pixel(video.wide.book,line+dest_x,video.wide.book.layer[base+dest_x],pen,enabled&&shown);
+                if(draw_sampler_.valid)draw_sampler_.Pixel(video.wide.book,line+dest_x,video.wide.book.layer[base+dest_x],pen,enabled&&shown,video.wide.book.layer_under[base+dest_x]);
                 if(sources){
                     const int16_t source=!enabled?kBlank:same&&shown?int16_t(at):kRaw;
                     sources[dest_x]=source;

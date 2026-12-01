@@ -18,6 +18,8 @@ FIGHT_MODES={2,3,5,6,7}
 
 HEADER=r'''#include <algorithm>
 #include <map>
+#include <set>
+#include <unordered_map>
 '''
 FRAME=r'''
             if(scanout.frames()!=before){
@@ -149,6 +151,52 @@ FRAME=r'''
                         }
                         for(size_t i=0;i<f.writer.size();++i)if(f.writer[i]>=mk5draw::kFirst)differ+=canvas[i]!=f.pen[i];
                     }
+                    if(record&&std::getenv("WIDE_DRAW_PIECES")){   // F2: the scenery blocks' census and placement (as MK1's, mk5_widescreen_tests.cpp)
+                        // key: drawn pixels by their key's colour (match, faded, still, keyless, booked, beyond); fight: shown pixels
+                        // in a fight by what draws them (block handed, block not handed, scenery without a key, floor line, fill,
+                        // fighter, shadow, other); placed: [layer, vram] checked, differ; own/border: contexts whose own pixels or only
+                        // border changed under a key.
+                        struct Own{uint16_t width=0,height=0;std::vector<uint32_t> rgb;};
+                        static std::unordered_map<uint64_t,Own> own;static std::map<uint64_t,std::set<uint64_t>> seen;static std::map<int,std::set<uint64_t>> lists,walkers;static std::map<int,std::map<std::tuple<uint32_t,uint16_t,uint16_t>,std::pair<std::set<int>,std::set<int>>>> places;   // per list, per still art: its worlds, its rows
+                        static std::array<uint64_t,6> key{};static std::array<uint64_t,8> fight{};static std::array<uint64_t,4> placed{};static uint64_t own_changed=0,border_changed=0,handed_px=0;
+                        const auto word=[&](uint32_t bit)->unsigned{const size_t at=(bit-0xff800000u)/8;return at+1<program.bytes.size()?unsigned(program.bytes[at]|program.bytes[at+1]<<8):0x10000u;};
+                        for(const auto& c:f.contexts){lists[c.list].insert(c.key);if(c.world==-1)walkers[c.list].insert(c.key);else{auto& pl=places[c.list][{c.art.source,c.art.width,c.art.height}];pl.first.insert(c.world);pl.second.insert(c.row);}
+                            const bool fresh=seen[c.key].insert(fnv(fnv(basis,std::array<uint16_t,2>{c.width,c.height}),c.argb)).second;if(seen[c.key].size()==1&&fresh)handed_px+=c.argb.size();
+                            constexpr unsigned b=mk5draw::kBorder;Own o{uint16_t(c.width-2*b),uint16_t(c.height-2*b),{}};o.rgb.resize(size_t(o.width)*o.height);
+                            for(unsigned y=0;y<o.height;++y)for(unsigned x=0;x<o.width;++x){const uint32_t p=c.argb[size_t(y+b)*c.width+x+b];o.rgb[size_t(y)*o.width+x]=p>>24==255?p:0;}
+                            const auto [at,first]=own.try_emplace(c.key,o);
+                            if(!first&&fresh){if(at->second.rgb!=o.rgb){++own_changed;
+                                if(static unsigned told=0;std::getenv("WIDE_PLACED_DEBUG")&&told<24){++told;int lo=-1,hi=-1;unsigned n=0;   // diagnostics: rows whose own pixels changed
+                                    for(unsigned k=0;k<o.rgb.size();++k)if(o.rgb[k]!=at->second.rgb[k]){++n;const int y=int(k/o.width);if(lo<0)lo=y;hi=y;}
+                                    std::cerr<<"OUT own frame "<<scanout.frames()<<" list "<<c.list<<" art "<<std::hex<<c.art.source<<std::dec<<" "<<c.art.width<<"x"<<c.art.height<<" world "<<c.world<<" differ "<<n<<" rows "<<lo<<".."<<hi
+                                             <<" was_empty "<<std::count(at->second.rgb.begin(),at->second.rgb.end(),0u)<<" now_empty "<<std::count(o.rgb.begin(),o.rgb.end(),0u)<<char(10);}}
+                                else ++border_changed;}}
+                        for(size_t i=0;i<f.writer.size();++i){
+                            if(f.writer[i]<mk5draw::kFirst){if(video.wide.fight)++fight[7];continue;}
+                            const auto& d=f.draws[f.writer[i]-mk5draw::kFirst];const uint16_t pen=f.pen[i];const unsigned slot=(pen>>8)&0x7f;
+                            const int kind=!d.art.palette||d.art.palette<0xff800000u?3:pen&mk5wide::Layer<uint16_t>::kBooked?4:
+                                (pen&0xff)>=std::min(word(d.art.palette),256u)?5:word(d.art.palette+16+16*(pen&0xff))==video.palette_ram[pen&0x7fff]?0:f.fade[slot]<256?1:2;
+                            ++key[size_t(kind)];
+                            const auto o=own.find(d.piece);
+                            if(video.wide.fight)++fight[d.cls==mk5draw::Class::scenery?(d.piece?(o!=own.end()?0:1):d.art.height==1&&d.art.width>=400?3:2):
+                                                       d.cls==mk5draw::Class::fill?4:d.cls==mk5draw::Class::fighter?5:d.cls==mk5draw::Class::shadow?6:7];
+                            if(!d.piece||o==own.end()||(pen&mk5wide::Layer<uint16_t>::kBooked)||!f.exact[slot])continue;
+                            const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
+                            const int tx=int(i%W)-(column+(d.layer?0:d.dx)),ty=int((f.row[i/W]-unsigned(top))&511);
+                            const bool inside=tx>=0&&ty>=0&&tx<o->second.width&&ty<o->second.height;
+                            const uint32_t want=inside?o->second.rgb[size_t(ty)*o->second.width+tx]:0,shown=0xff000000u|(scanout.wide_pixels()[i]&0xffffff);
+                            ++placed[size_t(!d.layer)*2];if(want!=shown){++placed[size_t(!d.layer)*2+1];
+                                if(static unsigned told=0;std::getenv("WIDE_PLACED_DEBUG")&&told<24){++told;
+                                    std::cerr<<"OUT misplaced frame "<<scanout.frames()<<" col "<<i%W<<" line "<<i/W<<" x "<<d.x<<" y "<<d.y<<" cmd "<<std::hex<<d.command<<" skip "<<d.lrskip<<std::dec<<" art "<<d.art.width<<"x"<<d.art.height<<" layer "<<d.layer<<" tx "<<tx<<" ty "<<ty<<std::hex<<" want "<<want<<" shown "<<shown<<std::dec<<char(10);}}
+                        }
+                        accept_log<<"P\t"<<scanout.frames()<<"\t"<<own.size()<<"\t"<<own_changed<<"\t"<<border_changed<<"\t"<<handed_px;
+                        for(auto v:key)accept_log<<"\t"<<v;
+                        for(auto v:fight)accept_log<<"\t"<<v;
+                        for(auto v:placed)accept_log<<"\t"<<v;
+                        accept_log<<"\t";for(const auto& [l,k]:lists){size_t worlds=0,rows=0;for(const auto& [a,pl]:places[l]){worlds+=pl.first.size();rows+=pl.second.size();}
+                            accept_log<<l<<":"<<k.size()<<"/"<<walkers[l].size()<<"/"<<places[l].size()<<"/"<<worlds<<"/"<<rows<<",";}   // keys / walkers / still arts / their worlds / their rows (summed)
+                        accept_log<<"\n";
+                    }
                     accept_log<<"R\t"<<scanout.frames()<<"\t"<<fnv(basis,scanout.wide_pixels())<<"\t"<<record<<"\t"<<(record?f.draws.size():0)<<"\t"<<differ<<"\t"<<unplaced;
                     for(size_t k=0;k<f.count.size();++k)accept_log<<"\t"<<(record?f.count[k]:0);
                     accept_log<<"\n";
@@ -196,6 +244,7 @@ def play(exe,tape,out,wide):
     env={**os.environ,'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']}
     if wide:env.update(TRIUNIT_WIDE='1',TRIUNIT_WIDE_DEBUG='1')
     if wide and os.environ.get('WIDE_DRAW_RECORD'):env['TRIUNIT_DRAW_RECORD']='1'   # the draw record (mk5_draw_record.hpp): rebuilt and counted
+    if wide and os.environ.get('WIDE_DRAW_PIECES'):env.update(TRIUNIT_DRAW_RECORD='1',TRIUNIT_DRAW_PIECES_EVERY='1')   # F2: every block's context each build
     r=subprocess.run([str(exe),str(ROOT/'roms/mk2'),'--smoke',str(cap.get('end_cycles')),'replay',str(out),'2000000',str(out/'inputs.txt'),
                       str(out/'cmos.bin'),cap['cmos_sha256']],cwd=str(ROOT),env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=14400)
     rows=[l.split('\t') for l in (out/'accept.tsv').read_text().splitlines()]
@@ -278,6 +327,14 @@ def run(all_replays,table):
                 for x in rec:
                     if x[1] in wanted or x is first:print(f'   record frame {x[1]} draws {x[4]} differ {x[5]} unplaced {x[6]}',' '.join(f'{n} {v}' for n,v in zip(names,x[7:13])))
                 if not rec or record['record_differ']:bad.append(f"the draw record does not rebuild the shown wide frame ({len(rec)} frames, {record['record_differ']} pixels differ)")
+            pieces=[x for x in wide if x[0]=='P']
+            if os.environ.get('WIDE_DRAW_PIECES') and pieces:   # F2: the last row holds the replay's totals
+                p=pieces[-1];n=list(map(int,p[2:24]))
+                record.update(piece_keys=n[0],piece_own_changed=n[1],piece_border_changed=n[2],piece_handed_pixels=n[3],
+                              key_pixels=dict(zip(('match','faded','still','keyless','booked','beyond'),n[4:10])),
+                              fight_pixels=dict(zip(('handed','not_handed','keyless_scenery','floor','fill','fighter','shadow','other'),n[10:18])),
+                              placed_layer=n[18:20],placed_vram=n[20:22],piece_lists=p[24],piece_growth=[(int(x[1]),int(x[2])) for x in pieces[::500]])   # keys so far, every 500 frames
+                if n[19] or n[21] or n[1]:bad.append(f"F2: a block's own pixels are not where its draw shows them ({n[19]}+{n[21]}) or change under one key ({n[1]})")
             if bad:   # where: the first frames with a margin fault, with their live chunk's camera, limits and mode
                 shown=0
                 for x,c in chunk(fw):

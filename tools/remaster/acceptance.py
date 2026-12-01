@@ -34,7 +34,7 @@ struct Accept8x{Mk5Window* window;uint64_t state=14695981039346656037ull;
 
 
 def settings(folder,scenery=False):
-    """scenery: MK1's scenery at 8x too (MK1_SCENERY_8X, plan 2026-11-30 F2; it turns the draw record on)."""
+    """scenery: the scenery at 8x too (MK1_SCENERY_8X, plan 2026-11-30 F2; it turns the draw record on)."""
     return dict(WINDOW,**({'MK1_FIGHTERS_8X':str(folder)} if folder else {}),**({'MK1_SCENERY_8X':'1'} if folder and scenery else {}))
 
 
@@ -84,13 +84,13 @@ def mk2(scratch):
                'generated.OnVideoReady([&](mk2::BootVideo& v){v.EnableWide();v.EnableBlood(program);v.EnableBackdrop();v.EnableFighters();});')
     source=sub(source,'const auto before=scanout.frames();scanout.Line(edge,video);','const auto before=scanout.frames();scanout.Line(edge,video);'
                'if(scanout.frames()!=before){static Accept8x shown(mk5wide::kAcross,mk5wide::kDown);shown.window->Pump();'
-               'shown.window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame());}')
+               'shown.window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),{},scanout.draw_frame());}')
     (scratch/'accept8x.cpp').write_text(source);exe=scratch/'accept8x.exe'
     b=q.command([q.DEFAULT_CC,*package.FLAGS,scratch/'accept8x.cpp',*[ROOT/p for p in package.SOURCES if p!='native/mk2/mk2_native_check.cpp'],
                  *package.LIBRARIES,'-o',exe],scratch,cwd=ROOT,env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']},timeout=3600)
     if not b['passed']:raise RuntimeError('MK2 build: '+' '.join(u.get('output_tail','')[-1500:] for u in b.get('build_units',[]) if not u['passed']))
     def play(folder):
-        saved=dict(os.environ);os.environ.update(settings(folder))   # mk2_acceptance.play passes this process's environment
+        saved=dict(os.environ);os.environ.update(settings(folder,True))   # mk2_acceptance.play passes this process's environment
         try:r,rows=mk2_acceptance.play(exe,ROOT/'tools/mk2'/f'{MK2_REPLAY}.json',scratch/'mk2-run',False)
         finally:os.environ.clear();os.environ.update(saved)
         if r.returncode:raise RuntimeError('MK2 replay: '+r.stderr[-800:])
@@ -122,7 +122,7 @@ def judge(name,play,scratch):
     if not (off[0]==empty[0]==full[0]):bad.append('1: the 8x fighters changed the game')
     if off[1]['large_fighter_frames'] or empty[1]['large_fighter_frames']:bad.append('2: a frame was drawn at 8x without pictures')
     if not pending or made!=pending+blocks:bad.append(f'2: {pending} layers and {blocks} blocks were left pending and {made} became pictures')
-    if name=='mk1':   # the scenery at 8x (MK1 only so far): blocks left, drawn with their pictures, a frame of them validated
+    if name in ('mk1','mk2'):   # the scenery at 8x (MK1 and MK2 so far): blocks left, drawn with their pictures, a frame of them validated
         if not blocks:bad.append('2: no scenery block was left pending')
         if empty[1].get('scenery_8x_pixels'):bad.append('2: scenery was drawn at 8x without pictures')
         if not full[1].get('scenery_8x_pixels'):bad.append('2: no scenery was drawn at 8x with the pictures')
@@ -135,7 +135,7 @@ def judge(name,play,scratch):
     print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
           'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames'],
           **({'blocks':blocks,'scenery_frames':full[1].get('scenery_8x_frames'),'scenery_share':full[1].get('scenery_8x_share'),
-              'scenery_validated':full[1].get('scenery_8x_validation_frames')} if name=='mk1' else {})})
+              'scenery_validated':full[1].get('scenery_8x_validation_frames')} if name in ('mk1','mk2') else {})})
     return [f'{name.upper()} {m}' for m in bad]
 
 

@@ -295,6 +295,69 @@ struct Layer {
     mutable std::vector<mk5draw::Context> contexts;std::unordered_set<uint64_t> made;bool every=false;
     std::unordered_map<uint64_t,int> stood;std::unordered_set<uint32_t> walking;   // scenery objects' parts' first world x; objects that moved
     bool Wants(uint64_t key){return book.On()&&(made.insert(key).second||every);}
+    // F2: a waiting list's blocks, in the list's order: r, its registers on the measuring canvas; x, the x the game gave it
+    // (its place in the list's world with the camera); object (0: none), list, art and the ROM palette its slot holds;
+    // shaped: the board takes it; unscaled; still: the game says the object does not move (its x velocity is 0: an address
+    // the game reuses for another object takes that one's place, it does not walk). piece: out, its cache key (0: none).
+    struct Block{std::array<uint16_t,18> r{};uint16_t x=0;uint32_t object=0;int list=-1;mk5draw::Art art;uint32_t pointer=0;bool shaped=false,unscaled=false,still=false;uint64_t piece=0;};
+    // Each block's key, and the context of a key not handed yet (contexts), from the list drawn whole on the measuring
+    // canvas (canvas columns, 512 rows; blit(i, put(index, pen)) draws block i there). rom(bit): the program ROM's word at
+    // a palette bit; exact(slot): the slot's palette RAM holds its ROM palette; camera: the list's camera x.
+    template<class Blit,class Rom,class Exact>
+    void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Exact&& exact){
+        if(!fight){stood.clear();walking.clear();}   // objects are told apart per fight (their addresses are reused)
+        std::vector<int16_t> who;std::vector<uint16_t> pens;
+        for(size_t i=0;i<blocks.size();++i){
+            auto& e=blocks[i];const auto& r=e.r;const auto& art=e.art;
+            if(!e.shaped||!e.unscaled)continue;
+            // An object a part of which has stood at two places of its list's world walks (a monk, a guard, a cloud): a
+            // part's key is its art and its object's other parts (their arts and where they stand from it), and its picture
+            // is made with those parts only; a block that stays keeps its place in the key and its list around it.
+            const int world=mk5draw::ArtCorner(r[1],e.x&0x3ff,r[5],art,r[0]).first+camera;
+            bool walks=false;uint64_t parts=14695981039346656037ull;
+            if(e.object&&e.still){walking.erase(e.object);stood[uint64_t(e.object)<<32^art.source]=world;}
+            else if(e.object){
+                const auto [at,first]=stood.try_emplace(uint64_t(e.object)<<32^art.source,world);
+                if(!first&&at->second!=world)walking.insert(e.object);
+                walks=walking.count(e.object)!=0;
+            }
+            if(walks)for(size_t j=0;j<blocks.size();++j){   // the object's other parts, in its order
+                const auto& o=blocks[j];if(j==i||o.object!=e.object||!o.shaped)continue;
+                const auto cj=mk5draw::ArtCorner(o.r[1],o.r[4]&0x3ff,o.r[5]&0x1ff,o.art,o.r[0]),ci=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);
+                for(const uint64_t v:{uint64_t(o.art.source),uint64_t(o.art.palette),uint64_t(o.art.width)<<16|o.art.height,uint64_t(o.art.command|(o.r[1]&0x30)),
+                                      uint64_t(uint32_t(cj.first-ci.first)),uint64_t((cj.second-ci.second)&511)})parts=(parts^v)*1099511628211ull;
+            }
+            e.piece=walks?mk5draw::PieceKey(e.list|0x40000000,art,r[1],unsigned(parts),int(parts>>32)):mk5draw::PieceKey(e.list,art,r[1],r[5],world);
+            constexpr int b=int(mk5draw::kBorder);
+            const auto corner=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);const int lo=corner.first,top=corner.second;   // the art's whole box (Context)
+            // Handed only in a fight, whole (no skipped column: the picture is the whole art), in its ROM palette as shown,
+            // and with its border inside the canvas (the shadow's clip: else neighbours are cut off).
+            const bool whole=!mk5draw::StartSkip(r[1],r[0])&&!((r[1]&0x40?r[0]>>8:r[0])&0xff);
+            if(!fight||!whole||!art.palette||!exact((r[8]>>8)&0x7f)||lo-b<0||lo+int(art.width)+b>canvas||!Wants(e.piece))continue;
+            if(who.empty()){   // the list drawn whole, once: each pixel's draw and pen
+                who.assign(size_t(canvas)*512,-1);pens.assign(who.size(),0);
+                for(size_t k=0;k<blocks.size();++k)if(blocks[k].shaped)blit(k,[&](size_t at,uint16_t pen){if(at<who.size()){who[at]=int16_t(k);pens[at]=pen;}});
+            }
+            mk5draw::Context ctx;ctx.key=e.piece;ctx.width=uint16_t(art.width+2*b);ctx.height=uint16_t(art.height+2*b);ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
+            // Its own pixels drawn alone (a later block of the list over it does not take them), its list's around them.
+            std::vector<int> own(ctx.argb.size(),-1);
+            blit(i,[&](size_t at,uint16_t pen){
+                const int y=int(((at/size_t(canvas))-unsigned(top-b))&511),c=int(at%size_t(canvas))-(lo-b);
+                if(y<ctx.height&&c>=0&&c<ctx.width)own[size_t(y)*ctx.width+c]=pen;});
+            const auto expand=[](unsigned v){return (v<<3)|(v>>2);};
+            for(int y=0;y<ctx.height;++y)for(int c=0;c<ctx.width;++c){
+                const size_t to=size_t(y)*ctx.width+c;const int cy=(top-b+y)&511,cc=lo-b+c;
+                int k=own[to]>=0?int(i):cc>=0&&cc<canvas?who[size_t(cy)*canvas+cc]:-1;
+                if(walks&&k>=0&&blocks[size_t(k)].object!=e.object)k=-1;   // a walker's picture has its own parts only
+                if(k<0)continue;
+                const uint16_t pen=own[to]>=0?uint16_t(own[to]):pens[size_t(cy)*canvas+cc];const uint32_t at=blocks[size_t(k)].pointer;
+                if(!at||(pen&0xff)>=std::min(rom(at),256u))continue;
+                const unsigned c5=rom(at+16+16*(pen&0xff));
+                ctx.argb[to]=(k==int(i)?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
+            }
+            ctx.list=e.list;ctx.art=art;ctx.world=walks?-1:world;ctx.row=walks?-1:int(r[5]&0xff);contexts.push_back(std::move(ctx));
+        }
+    }
     std::array<uint32_t,2> page_start{};   // the serial when each page's frame started (a later serial: written by the frame)
     std::array<bool,2> cleared{{true,true}};   // the page clear ran on the page since its last build
     unsigned page=0;

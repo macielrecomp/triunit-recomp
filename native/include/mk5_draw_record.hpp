@@ -70,7 +70,7 @@ inline std::pair<int, int> ArtCorner(uint16_t command, unsigned x, unsigned y, c
     const int skip = StartSkip(command, lrskip);
     return {command & 0x10 ? c + skip - int(a.width) + 1 : c - skip, int(command & 0x20 ? (y - a.height + 1) & 0x1ff : y & 0x1ff)};
 }
-struct Context { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; int list = -1; Art art; int world = 0; };   // art, world: its key's
+struct Context { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; int list = -1; Art art; int world = 0, row = 0; };   // art, world, row: its key's (diagnostics)
 // The graphics a draw reads: bits LSB first, two bytes at a time as the boards' EXTRACTGEN.
 inline unsigned Bits(const std::vector<uint8_t>& gfx, uint64_t bit, unsigned mask) {
     const size_t at = size_t(bit >> 3);

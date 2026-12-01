@@ -113,8 +113,10 @@ std::vector<uint32_t> load_bezel(const mk5bezel::Tv& tv){
 // shortcut: a picture made while the game runs is seen on the next start, until the folder is watched.
 class LargeStore {
     using Art=std::shared_ptr<const mk5presentation::LargeFighter>;
-    struct Entry{Art art;uint64_t used=0;};
-    static constexpr size_t kBudget=size_t(512)<<20;   // bytes of pictures kept: the least recently drawn leave first
+    struct Entry{Art art;uint64_t used=0;bool block=false;};
+    // Bytes of pictures kept, the least recently drawn leaving first: the fighters' and, apart, the scenery blocks' (as
+    // much as the GPU atlas holds), so that blocks never push a fighter out.
+    static constexpr size_t kBudget=size_t(512)<<20,kBlockBudget=size_t(256)<<20;
     static constexpr unsigned kPending=4096;           // layers left for the tool at most (about 150 MB), and blocks apart
     static constexpr uint32_t kLayerMagic=0x3158384c,kPieceMagic=0x31583850;   // "L8X1", "P8X1" (tools/remaster/sprites.py)
     const std::filesystem::path folder;
@@ -123,10 +125,12 @@ class LargeStore {
     // What the worker reads and, without a picture, leaves: the 32-bit words magic, width, height, then the ARGB pixels
     // (none: nothing to leave), as <key><ext>; the picture must be large_w x large_h.
     struct Ask{uint64_t key;uint32_t magic;const wchar_t* ext;unsigned width,height,large_w,large_h;std::vector<uint32_t> argb;};
-    std::deque<Ask> asked;
+    std::deque<Ask> asked,asked_blocks;   // the fighters' first: a block never makes a fighter wait
     std::unordered_map<uint64_t,uint64_t> shown;   // frames each layer was drawn in this session, for <folder>/seen.txt
-    size_t bytes=0;uint64_t clock=0;unsigned pending=0,pending_blocks=0;bool stop=false;
+    size_t bytes=0,block_bytes=0;uint64_t clock=0;unsigned pending=0,pending_blocks=0;bool stop=false;
     std::unordered_set<uint64_t> offered;   // blocks whose context was handed (left at most once a session)
+    // Diagnostics (the log): pictures dropped for the budget; draws of a fighter layer whose picture was still being read.
+    std::unordered_set<uint64_t> reading;uint64_t evicted=0,fighter_waits=0;
     std::thread worker;
     static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const Ask& ask){
         if(!std::filesystem::exists(path))return nullptr;
@@ -167,22 +171,24 @@ class LargeStore {
         for(std::filesystem::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
             ++(file->path().extension()==L".piece"?pending_blocks:pending);
         std::unique_lock<std::mutex> lock(mutex);
-        while(wake.wait(lock,[&]{return stop||!asked.empty();}),!stop){
-            const Ask ask=std::move(asked.front());asked.pop_front();const uint64_t key=ask.key;
+        while(wake.wait(lock,[&]{return stop||!asked.empty()||!asked_blocks.empty();}),!stop){
+            auto& queue=asked.empty()?asked_blocks:asked;
+            const Ask ask=std::move(queue.front());queue.pop_front();const uint64_t key=ask.key;
             lock.unlock();
             wchar_t name[17];swprintf(name,17,L"%016llx",static_cast<unsigned long long>(key));
             Art art;
             // An unreadable picture or a full disk leaves the layer at 4x.
             try{if(factory)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),ask);if(!art)Leave(name,ask);}catch(...){}
-            lock.lock();
+            lock.lock();reading.erase(key);
             if(!art)continue;
-            known[key].art=art;bytes+=art->pixels.size()*4;
-            while(bytes>kBudget){
+            const bool block=ask.magic==kPieceMagic;auto& kept=block?block_bytes:bytes;
+            known[key].art=art;known[key].block=block;kept+=art->pixels.size()*4;
+            while(kept>(block?kBlockBudget:kBudget)){
                 auto oldest=known.end();
                 for(auto entry=known.begin();entry!=known.end();++entry)
-                    if(entry->second.art&&entry->first!=key&&(oldest==known.end()||entry->second.used<oldest->second.used))oldest=entry;
+                    if(entry->second.art&&entry->second.block==block&&entry->first!=key&&(oldest==known.end()||entry->second.used<oldest->second.used))oldest=entry;
                 if(oldest==known.end())break;
-                bytes-=oldest->second.art->pixels.size()*4;known.erase(oldest);   // asked for again when drawn again
+                kept-=oldest->second.art->pixels.size()*4;known.erase(oldest);++evicted;   // asked for again when drawn again
             }
         }
         lock.unlock();factory.Reset();
@@ -205,6 +211,7 @@ class LargeStore {
     }
 public:
     explicit LargeStore(std::filesystem::path where):folder(std::move(where)),worker([this]{Work();}){}
+    std::pair<uint64_t,uint64_t> Counters(){std::lock_guard<std::mutex> lock(mutex);return {evicted,fighter_waits};}
     ~LargeStore(){
         {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();
         if(!shown.empty())try{Count();}catch(...){}   // a full disk loses this session's counts, nothing else
@@ -215,7 +222,8 @@ public:
         const auto key=mk5presentation::LayerKey(layer);
         std::lock_guard<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
-        if(fresh){asked.push_back({key,kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});wake.notify_one();}
+        if(fresh){asked.push_back({key,kLayerMagic,L".layer",layer.width,layer.height,(layer.width+border)*scale,(layer.height+border)*scale,layer.pixels});reading.insert(key);wake.notify_one();}
+        else if(!entry->second.art&&reading.count(key))++fighter_waits;
         entry->second.used=++clock;++shown[key];
         return entry->second.art;
     }
@@ -224,7 +232,7 @@ public:
         constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale;
         std::lock_guard<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
-        if(fresh){asked.push_back({key,kPieceMagic,L".piece",0,0,(width+border)*scale,(height+border)*scale,{}});wake.notify_one();}
+        if(fresh){asked_blocks.push_back({key,kPieceMagic,L".piece",0,0,(width+border)*scale,(height+border)*scale,{}});wake.notify_one();}
         entry->second.used=++clock;++shown[key];
         return entry->second.art;
     }
@@ -236,7 +244,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex);
         const auto entry=known.try_emplace(context.key).first;   // asked before its context came: left now
         if(entry->second.art||!offered.insert(context.key).second)return;
-        asked.push_back({context.key,kPieceMagic,L".piece",context.width,context.height,(context.width-around+border)*scale,
+        asked_blocks.push_back({context.key,kPieceMagic,L".piece",context.width,context.height,(context.width-around+border)*scale,
                          (context.height-around+border)*scale,std::move(context.argb)});
         wake.notify_one();
     }
@@ -369,6 +377,7 @@ struct Mk5Window::Impl {
     // MK1_SHOT_8X=<record serial>|<file>: with MK1_GRAPHICS_VALIDATE=1, that frame's picture at 8x (the stage, the scenery
     // and the fighters as the shader lays them, by the validation's reference) saved as a binary PPM. Diagnostics only.
     uint64_t shot_serial=0;std::wstring shot_path;bool shot_pending=false;
+    std::vector<uint32_t> shot_pixels;std::vector<uint8_t> shot_cut;   // the shot's frame at 1x, and its pixels within 2 of another writer's
     std::atomic<uint64_t> large_frames{0},large_validation_frames{0};
     // The draw record (mk5_draw_record.hpp): frames presented with one, and their pixels per last writer.
     std::atomic<uint64_t> draw_frames{0};std::array<std::atomic<uint64_t>,6> draw_pixels{};
@@ -1024,6 +1033,19 @@ struct Mk5Window::Impl {
         }
         upload_pending=true;
         const bool shot=!shot_path.empty()&&shot_serial&&staged.draws.serial==shot_serial;shot_pending|=shot;
+        if(shot&&staged.draws.writer.size()==size_t(w)*h){   // the rules are measured against these (tools/remaster/faithful.py)
+            shot_pixels=staged.actors?staged.fighters.underlay:staged.pixels;   // with the fighters' layers over it, as the arcade showed it
+            if(staged.actors){auto layers=staged.fighters.layers;std::stable_sort(layers.begin(),layers.end(),[](const auto& a,const auto& b){return a.order<b.order;});
+                for(const auto& l:layers)for(unsigned y=0;y<l.height;++y)for(unsigned x=0;x<l.width;++x){
+                    const int u=l.x+int(x),v=l.y+int(y);const uint32_t p=l.pixels[size_t(y)*l.width+x];
+                    if(u>=0&&v>=0&&u<int(w)&&v<int(h)&&p>>24)shot_pixels[size_t(v)*w+unsigned(u)]=p;}}
+            shot_cut.assign(size_t(w)*h,0);const auto& who=staged.draws.writer;
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)
+                for(int dy=-2;dy<=2&&!shot_cut[size_t(y)*w+x];++dy)for(int dx=-2;dx<=2;++dx){
+                    const int u=int(x)+dx,v=int(y)+dy;
+                    if(u>=0&&v>=0&&u<int(w)&&v<int(h)&&who[size_t(v)*w+unsigned(u)]!=who[size_t(y)*w+x]){shot_cut[size_t(y)*w+x]=255;break;}
+                }
+        }
         if(validate_graphics && (shot||pieces_shown?shot||!piece_validation_frames:large_shown?!large_validation_frames:fighters_scaled?!fighter_validation_frames:
                                  scenery_scaled?!stage_validation_frames:!plain_validated)){
             validation_source=image;validation_overlay=overlay_shown?staged.overlay:std::vector<uint32_t>{};
@@ -1230,6 +1252,12 @@ struct Mk5Window::Impl {
                 }
                 validation_pieces=pieces;
                 std::ofstream(std::filesystem::path(scenery?shot_path:shot_path+L".4x.ppm"),std::ios::binary).write(reinterpret_cast<const char*>(ppm.data()),std::streamsize(ppm.size()));
+            }
+            if(shot_pixels.size()==size_t(image_width)*image_height&&shot_cut.size()==shot_pixels.size()){   // <file>.1x.ppm and <file>.cut.pgm
+                std::string one="P6\n"+std::to_string(image_width)+" "+std::to_string(image_height)+"\n255\n",cut="P5\n"+std::to_string(image_width)+" "+std::to_string(image_height)+"\n255\n";
+                for(const uint32_t p:shot_pixels){one.push_back(char(p>>16));one.push_back(char(p>>8));one.push_back(char(p));}
+                cut.append(shot_cut.begin(),shot_cut.end());
+                std::ofstream(std::filesystem::path(shot_path+L".1x.ppm"),std::ios::binary)<<one;std::ofstream(std::filesystem::path(shot_path+L".cut.pgm"),std::ios::binary)<<cut;
             }
         }
         const auto stage_rgb=[](const StageTexel& texel,std::array<float,3>& rgb){
@@ -1728,6 +1756,7 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
       <<",\"scenery_8x_frames\":"<<impl->piece_frames<<",\"scenery_8x_validation_frames\":"<<impl->piece_validation_frames<<",\"scenery_8x_pixels\":"<<impl->piece_pixels
       <<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
+      <<",\"store_evicted\":"<<(impl->large_store?impl->large_store->Counters().first:0)<<",\"store_fighter_waits\":"<<(impl->large_store?impl->large_store->Counters().second:0)
       <<",\"large_fighter_frames\":"<<impl->large_frames<<",\"large_fighter_validation_frames\":"<<impl->large_validation_frames
       <<",\"draw_record_frames\":"<<impl->draw_frames<<",\"draw_record_pixels\":{"<<[&]{std::string s;
           for(size_t k=0;k<impl->draw_pixels.size();++k)s+=std::string(k?",":"")+"\""+mk5draw::kWriterNames[k]+"\":"+std::to_string(impl->draw_pixels[k].load());
