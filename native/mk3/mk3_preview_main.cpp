@@ -342,6 +342,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             wide->Attach(b, layers.get(), &cpu_tap, &layers->blood); scanout.EnableWide(&wide->layer, true);
             scanout.wide_dim = [&wide] { return wide->Dim(); };
             scanout.wide_fades = [&wide](std::array<uint16_t, 128>& to) { wide->Fades(to); };
+            scanout.wide_exact = [&wide](std::array<uint32_t, 128>& to) { wide->Exact(to); };
+            scanout.wide_contexts = [&wide] { return wide->Contexts(); };
         }
         mk3::Wide* state_wide = widescreen ? wide.get() : nullptr;
         WideChecks wide_checks;
@@ -596,6 +598,35 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                             std::printf(",\"record\":[%zu,%llu,%llu", f.draws.size(), (unsigned long long)differ, (unsigned long long)unplaced);
                             for (const uint64_t c : f.count) std::printf(",%llu", (unsigned long long)c);
                             std::printf("]");
+                            if (std::getenv("WIDE_DRAW_PIECES")) {   // F2: the blocks' keys and placement, as MK1's and MK2's acceptances
+                                // [keys, contexts whose own pixels changed under a key, pixels checked, pixels where a key's own
+                                // picture is not the shown colour]
+                                struct Own { uint16_t width = 0, height = 0; std::vector<uint32_t> rgb; };
+                                static std::unordered_map<uint64_t, Own> own; static std::unordered_map<uint64_t, std::set<uint64_t>> seen;
+                                static unsigned long long changed = 0, checked = 0, wrong = 0;
+                                constexpr unsigned bd = mk5draw::kBorder; constexpr size_t W = mk3::Scanout::kWideWidth;
+                                for (const auto& c : f.contexts) {
+                                    uint64_t h = 14695981039346656037ull; for (const uint32_t v : c.argb) h = (h ^ v) * kFnvPrime;
+                                    const bool fresh = seen[c.key].insert(h).second;
+                                    Own o{uint16_t(c.width - 2 * bd), uint16_t(c.height - 2 * bd), {}}; o.rgb.resize(size_t(o.width) * o.height);
+                                    for (unsigned y = 0; y < o.height; ++y) for (unsigned x = 0; x < o.width; ++x) {
+                                        const uint32_t p = c.argb[size_t(y + bd) * c.width + x + bd]; o.rgb[size_t(y) * o.width + x] = p >> 24 == 255 ? p : 0; }
+                                    const auto [at, first] = own.try_emplace(c.key, o);
+                                    if (!first && fresh && at->second.rgb != o.rgb) ++changed;
+                                }
+                                for (size_t i = 0; i < f.writer.size(); ++i) {
+                                    if (f.writer[i] < mk5draw::kFirst) continue;
+                                    const auto& d = f.draws[f.writer[i] - mk5draw::kFirst]; const uint16_t pen = f.pen[i];
+                                    const auto o = own.find(d.piece);
+                                    if (!d.piece || d.floor.row != -1 || o == own.end() || (pen & std::decay_t<decltype(wide->layer)>::kBooked) || f.exact[(pen >> 8) & 0x7f] != d.art.palette) continue;
+                                    const auto [column, top] = mk5draw::ArtCorner(d.command, d.x, d.y, d.art, d.lrskip);
+                                    const int tx = int(i % W) - (column + (d.layer ? 0 : d.dx)), ty = int((f.row[i / W] - unsigned(top)) & 511);
+                                    const bool inside = tx >= 0 && ty >= 0 && tx < o->second.width && ty < o->second.height;
+                                    const uint32_t want = inside ? o->second.rgb[size_t(ty) * o->second.width + size_t(tx)] : 0, shown = 0xff000000u | (s.wide_frame[i] & 0xffffff);
+                                    ++checked; wrong += want != shown;
+                                }
+                                std::printf(",\"pieces\":[%zu,%llu,%llu,%llu]", own.size(), changed, checked, wrong);
+                            }
                         }
                         std::printf("}");
                     }

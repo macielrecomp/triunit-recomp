@@ -106,7 +106,7 @@ def mk3(scratch,preview):
     tape=preview.temp/'fight-route.tape';tape.write_text(mk3_tapes.text(route),encoding='utf-8')
     def play(folder):
         out=preview.run('--edition','remastered','--hashes','--state-hash','--frames',3000,'--tape',tape,'--wide','--window','--linger',0,
-                        timeout=3600,output_limit=1<<30,window_env=settings(folder))
+                        timeout=3600,output_limit=1<<30,window_env=settings(folder,True))
         state=[[x.get(k) for k in ('rgb','palette','cycle','pcm','state')] for x in out['frames']]
         return state+[out['summary'].get(k) for k in ('cycles','frontier','last_frame')],out['summary']['window']
     return play
@@ -122,7 +122,7 @@ def judge(name,play,scratch):
     if not (off[0]==empty[0]==full[0]):bad.append('1: the 8x fighters changed the game')
     if off[1]['large_fighter_frames'] or empty[1]['large_fighter_frames']:bad.append('2: a frame was drawn at 8x without pictures')
     if not pending or made!=pending+blocks:bad.append(f'2: {pending} layers and {blocks} blocks were left pending and {made} became pictures')
-    if name in ('mk1','mk2'):   # the scenery at 8x (MK1 and MK2 so far): blocks left, drawn with their pictures, a frame of them validated
+    if name in ('mk1','mk2','mk3'):   # the scenery at 8x: blocks left, drawn with their pictures, a frame of them validated
         if not blocks:bad.append('2: no scenery block was left pending')
         if empty[1].get('scenery_8x_pixels'):bad.append('2: scenery was drawn at 8x without pictures')
         if not full[1].get('scenery_8x_pixels'):bad.append('2: no scenery was drawn at 8x with the pictures')
@@ -135,7 +135,7 @@ def judge(name,play,scratch):
     print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
           'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames'],
           **({'blocks':blocks,'scenery_frames':full[1].get('scenery_8x_frames'),'scenery_share':full[1].get('scenery_8x_share'),
-              'scenery_validated':full[1].get('scenery_8x_validation_frames')} if name in ('mk1','mk2') else {})})
+              'scenery_validated':full[1].get('scenery_8x_validation_frames')} if name in ('mk1','mk2','mk3') else {})})
     return [f'{name.upper()} {m}' for m in bad]
 
 

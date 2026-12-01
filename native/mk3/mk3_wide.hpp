@@ -53,6 +53,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         std::array<uint16_t, 12> entry{};
         bool fixed = false, fresh = false, stains = false;   // stains: no entry, the floor stains of the world pass (entry: camera, page)
         int16_t layer = -1;
+        uint64_t piece = 0;   // the draw record's block key (F2; not state)
         template<class A> friend void Fields(A& a, Draw& d) { a(d.entry, d.fixed, d.fresh, d.stains, d.layer); }
     };
     std::vector<Draw> pending;
@@ -102,6 +103,20 @@ struct Wide : DmaObserver, CpuVramObserver {
                                  [&](unsigned k) { return unsigned(o.palette[slot * 256 + k]); });
     }
     void Fades(std::array<uint16_t, 128>& to) const { for (unsigned slot = 0; slot < to.size(); ++slot) to[slot] = Fade(slot); }
+    // The slot's palette RAM holds the ROM palette it names exactly (no fade, no colour the game put there).
+    bool SlotExact(unsigned slot) const {
+        const auto& o = board->o;
+        const uint32_t pointer = RomPalette(slot);
+        if (!pointer) return false;
+        const unsigned count = std::min(unsigned(o.program.Word(pointer)), 256u);
+        bool same = count != 0;
+        for (unsigned k = 0; k < count && same; ++k) same = o.program.Word(pointer + 16 + 16 * k) == o.palette[slot * 256 + k];
+        return same;
+    }
+    // Per slot: the ROM palette it holds when its palette RAM is that palette exactly, else 0 (mk5draw::Frame::exact).
+    void Exact(std::array<uint32_t, 128>& to) const { for (unsigned slot = 0; slot < to.size(); ++slot) to[slot] = slot < wide::kPaletteSlots && SlotExact(slot) ? RomPalette(slot) : 0; }
+    // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).
+    std::vector<mk5draw::Context> Contexts() { return std::exchange(layer.contexts, {}); }
     // Before every TMS instruction of the game.
     void Step() {
         namespace w = wide;
@@ -287,7 +302,8 @@ private:
         return e;
     }
     // One pass (not state): the list being walked.
-    struct Staged { std::array<uint16_t, 12> entry; bool fixed, fresh; mk5draw::Class cls; };
+    // object: the drawer's (0: none); still: its velocities are 0; floor: a floor line (a neighbour, never a block).
+    struct Staged { std::array<uint16_t, 12> entry; bool fixed, fresh; mk5draw::Class cls; uint32_t object; bool still, floor; };
     std::vector<Staged> plane_;
     bool hud_ = false;
     int list_ = 0, slot_ = -1, wide_lines_ = 0;
@@ -422,8 +438,11 @@ private:
                     break;
                 case w::kDrawerStage: {   // A12 r0/r1, A11 r2/r3, A10 r4/r5, A9 r6/r7, A8 r8/r9, A6 r10/r11; A0: the object
                     const unsigned regs[6] = {12, 11, 10, 9, 8, 6};
+                    const uint32_t object = s.a[0];
+                    const bool still = object >= 0x01000000u && object < 0x01400000u && !(object & 15) &&
+                                       !Long(object + w::kObjectXVelocity) && !Long(object + w::kObjectYVelocity);
                     Stage(Entry(regs), hud_ || (s.a[7] & w::kFixedObject), std::binary_search(free_.begin(), free_.end(), s.a[0]),
-                          FighterObject(s.a[0], &o.ram) ? mk5draw::Class::fighter : mk5draw::Class::none);
+                          FighterObject(s.a[0], &o.ram) ? mk5draw::Class::fighter : mk5draw::Class::none, object, still);
                     break;
                 }
                 case w::kFloorStage: {    // the floor producer: A9 r0/r1, A8 r2/r3, A7 r4/r5, A6 r6/r7, A3 r8/r9, A2 r10/r11
@@ -437,7 +456,7 @@ private:
                         entry[2] = uint16_t(source); entry[3] = uint16_t(source >> 16);
                         entry[4] = uint16_t(entry[4] - mk5wide::kWideMargin); entry[6] = mk5wide::kLayerWidth;
                     }
-                    Stage(entry, false, false, mk5draw::Class::scenery);
+                    Stage(entry, false, false, mk5draw::Class::scenery, 0, false, true);
                     break;
                 }
                 }
@@ -453,7 +472,7 @@ private:
     // A staged entry waits for its list's end, so that the list's art is measured whole (mk5wide::MeasureBand). One in
     // a palette slot the pass itself booked for another palette takes its colours from the ROM (mk5wide::Layer::Book);
     // it is left out when the slot holds no ROM palette.
-    void Stage(const std::array<uint16_t, 12>& entry, bool fixed, bool fresh, mk5draw::Class cls) {
+    void Stage(const std::array<uint16_t, 12>& entry, bool fixed, bool fresh, mk5draw::Class cls, uint32_t object = 0, bool still = false, bool floor = false) {
         namespace w = wide;
         const unsigned slot = (entry[8] >> 8) & 0x7f;
         if (slot < w::kPaletteSlots) {
@@ -464,7 +483,7 @@ private:
                 layer.Book(slot, pointer, [&](uint32_t bit) { return board->o.program.Word(bit); });
             }
         }
-        plane_.push_back({entry, fixed || Frozen(), fresh, cls});   // over a frozen picture every draw is the screen's
+        plane_.push_back({entry, fixed || Frozen(), fresh, cls, object, still, floor});   // over a frozen picture every draw is the screen's
     }
     // An entry's registers for the layer: x in layer columns, the layer's own columns as its clip.
     std::array<uint16_t, 18> LayerRegisters(const std::array<uint16_t, 12>& entry) const {
@@ -551,10 +570,31 @@ private:
                 layer.Learn(unsigned(slot_), camera_, holed);
             }
         }
+        std::vector<uint64_t> pieces(plane_.size(), 0);
+        if (layer.book.On() && !draws.empty()) {   // F2: the measured blocks' keys and contexts (mk5wide::Layer::Pieces)
+            std::vector<Layer::Block> blocks(draws.size());
+            for (size_t k = 0; k < draws.size(); ++k) {
+                const auto& e = plane_[of[k]]; auto& b = blocks[k]; const auto& r = draws[k]; const unsigned slot = (r[Dma::PALETTE] >> 8) & 0x7f;
+                b.r = r; b.x = e.entry[4]; b.object = e.object; b.still = e.still; b.list = list_; b.shaped = !refused[of[k]];
+                b.unscaled = !e.floor && (!r[Dma::SCALE_X] || r[Dma::SCALE_X] == 0x100) && (!r[Dma::SCALE_Y] || r[Dma::SCALE_Y] == 0x100);
+                b.pointer = layer.booked[slot] ? layer.booked_pointer[slot] : RomPalette(slot);
+                uint32_t source = 0; Dma::Source(r[Dma::COMMAND], r[Dma::OFFSETLO], r[Dma::OFFSETHI], source);
+                b.art = Record(r, source, b.pointer, mk5draw::Class::scenery, false).art;
+            }
+            const auto& program = board->o.program;
+            // The picture is the whole art: drawn without the board's vertical clip, which cuts some builds' rows.
+            layer.Pieces(blocks, kCanvas, camera_, [&](size_t k, auto&& put) {
+                    auto r = draws[k]; r[Dma::TOPCLIP] = 0; r[Dma::BOTCLIP] = 0x1ff; Render(r, kCanvas, false, put); },
+                [&](uint32_t bit) -> unsigned { return bit >= kProgramBaseBit && size_t(bit - kProgramBaseBit) / 8 + 1 < program.bytes.size() ? unsigned(program.Word(bit)) : 0u; },
+                [&](unsigned slot) { return slot < wide::kPaletteSlots && !layer.booked[slot] && palettes_[slot] == RomPalette(slot) && SlotExact(slot); },
+                int(int16_t(Word(wide::kCameraY))));
+            for (size_t k = 0; k < draws.size(); ++k) pieces[of[k]] = blocks[k].piece;
+        }
         const uint32_t before = layer.serial;
         for (const auto& e : plane_) {
             if (refused[size_t(&e - plane_.data())]) continue;
             Draw d; d.entry = e.entry; d.fixed = e.fixed; d.fresh = e.fresh; d.layer = e.fixed ? int16_t(-1) : int16_t(list_);
+            d.piece = pieces[size_t(&e - plane_.data())];
             Place(d, e.cls != mk5draw::Class::none ? e.cls : slot_ >= 0 ? mk5draw::Class::scenery : mk5draw::Class::none);   // the record's class (a far plane: scenery)
         }
         if (backdrop && !draws.empty()) SoftBackdrop(before);
@@ -683,7 +723,7 @@ private:
             Dma::Source(r[Dma::COMMAND], r[Dma::OFFSETLO], r[Dma::OFFSETHI], source);
             auto e = Record(r, source, layer.booked[slot] ? layer.booked_pointer[slot] : RomPalette(slot),
                             Layer::ActorDraw(r[Dma::COMMAND]) ? mk5draw::Class::shadow : d.fixed ? mk5draw::Class::fixed : cls, d.fixed);
-            e.layer = true; e.booked = layer.booked[slot];
+            e.layer = true; e.booked = layer.booked[slot]; e.piece = d.piece;
             layer.Author(layer.book.Add(e));
         }
         if (layer.debug) {

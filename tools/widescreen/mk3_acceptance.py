@@ -58,7 +58,8 @@ def run(all_replays,table):
             tape=p.temp/f'{name}.tape';tape.write_text(mk3_tapes.text(rows),encoding='utf-8')
             options=('--edition','remastered','--hashes','--state-hash','--frames',frames,'--tape',tape)
             plain=p.run(*options,timeout=14400,output_limit=1<<30)
-            wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**({'TRIUNIT_DRAW_RECORD':'1'} if record else {})})
+            wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
+                       **({'WIDE_DRAW_PIECES':'1','TRIUNIT_DRAW_PIECES_EVERY':'1'} if os.environ.get('WIDE_DRAW_PIECES') else {})})
             bad=[];fp,fw=plain['frames'],wide['frames']
             first=next((a['frame'] for a,b in zip(fp,fw) if any(a.get(k)!=b.get(k) for k in SAME)),None)
             if len(fp)!=len(fw) or first is not None:bad.append(f'1: widescreen changed the game (first frame {first}, {len(fp)}/{len(fw)} frames)')
@@ -106,6 +107,10 @@ def run(all_replays,table):
                     if differ and first_differ is None:first_differ=x['frame']
                     print(f'  record frame {x["frame"]} draws {draws} differ {differ} unplaced {unplaced}',
                           ' '.join(f'{n} {c}' for n,c in zip(('unknown','clear','cpu','generated','hidden','draw'),count)))
+            pieces=[x['wide']['pieces'] for x in fw if 'pieces' in x.get('wide',{})]
+            if pieces:   # WIDE_DRAW_PIECES (F2): [keys, own changed, checked, differ] at the replay's end
+                keys,changed,checked,wrong=pieces[-1];print(f'  pieces: keys {keys} own_changed {changed} placed {checked} differ {wrong}')
+                if changed or wrong:bad.append(f"F2: a block's own pixels are not where its draw shows them ({wrong}) or change under one key ({changed})")
             if record and (not rec['frames'] or rec['differ']):bad.append(f"the draw record does not rebuild the shown wide frame ({rec['frames']} frames, {rec['differ']} pixels differ, first frame {first_differ})")
             last=fw[-1]['wide'] if fw else {};checks=fw[-1].get('checks',[0,0,0,0]) if fw else [0,0,0,0]
             if total['centre']:bad.append(f"2: the centre differs from the arcade frame ({total['centre']} pixels)")

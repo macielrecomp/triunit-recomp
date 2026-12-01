@@ -90,6 +90,9 @@ struct Scanout {
     // drops the frame begun). wide_fades: each palette slot's fade at the VBLANK (mk3::Wide::Fades).
     mk5draw::Sampler draw_sampler; mk5draw::Frame draw_frame_;
     std::function<void(std::array<uint16_t, 128>&)> wide_fades;
+    // F2: each slot's ROM palette when exact (mk3::Wide::Exact) and the blocks' contexts made since (mk3::Wide::Contexts).
+    std::function<void(std::array<uint32_t, 128>&)> wide_exact;
+    std::function<std::vector<mk5draw::Context>()> wide_contexts;
     const mk5draw::Frame& draw_frame() const { return draw_frame_; }   // the last complete wide frame's record (serial 0: none)
     std::vector<uint32_t> wide_pens, wide_frame;   // kWideWidth x kFrameHeight: pen codes; 0xffRRGGBB (raw colours, soft sides)
     std::vector<int16_t> wide_source;
@@ -161,7 +164,7 @@ struct Scanout {
                               (soft ? kWideSoftFlag : 0);
             sources[x] = same && shown && !soft ? int16_t(at) : kRaw;
             bloods[x] = !same && shown && !soft && stains ? stains[x] : uint16_t(0);
-            if (record) draw_sampler.Pixel(layer.book, line + size_t(x), layer.book.layer[base + size_t(x)], pen, shown);
+            if (record) draw_sampler.Pixel(layer.book, line + size_t(x), layer.book.layer[base + size_t(x)], pen, shown, layer.book.layer_under[base + size_t(x)]);
         }
         if (have) layer.AuditRow(wide_audit_work, unsigned(row_base >> 9));
     }
@@ -221,7 +224,8 @@ struct Scanout {
             mk5wide::SoftMargins(wide_frame.data(), unsigned(kFrameHeight), mk5wide::StraightEnd(wide_frame.data(), unsigned(kFrameHeight), kWideShort), [&](size_t i) { wide_source[i] = kRaw; wide_blood[i] = 0;
                 if (draw_sampler.valid) draw_sampler.work.writer[i] = mk5draw::kGenerated; }, kWideShort);
         if (draw_sampler.valid && wide_fades) wide_fades(draw_sampler.work.fade);
-        draw_sampler.Complete(frames + 1, draw_frame_);   // serial 0 when the frame has no record
+        if (draw_sampler.valid && wide_exact) wide_exact(draw_sampler.work.exact);
+        draw_sampler.Complete(frames + 1, draw_frame_, wide_contexts ? wide_contexts() : std::vector<mk5draw::Context>{});   // serial 0 when the frame has no record
         wide_shift = wide_shift_work; wide_whole = wide_whole_work; wide_soft = wide_soft_work;
         wide_centre = wide_centre_work; wide_filled = wide_filled_work; wide_audit = wide_audit_work;
         if (!wide_present || presentation.size() != frame.size()) return;

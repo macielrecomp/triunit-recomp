@@ -30,6 +30,10 @@ constexpr unsigned kFloorSlopeShift = 7;
 // The walk's next table entry (MOVE *A3+,A0: the previous list or callback has ended) and each list's camera: at
 // kCameraLoad A13 holds the address of the word the walk reads as the list's camera; at kListWalk A0 is the list.
 constexpr uint32_t kTableNext = 0xff804fc0, kCameraLoad = 0xff805000, kListWalk = 0xff805060, kWorldList = 0x0105dc10;
+// The draw record's block keys (F2), as in MK2's walk: the camera y word is the high half of the camera long the walk
+// loads at its start (FF804800), whose x half each list replaces; an object's x and y velocity longs follow each other
+// from 40h on, and each frame's move adds them to its position.
+constexpr uint32_t kCameraY = 0x0105d8a0, kObjectXVelocity = 0x40, kObjectYVelocity = 0x60;
 // Scenery updater: a process calls it every 8 ticks; it rebuilds every plane's blocks from its window (the clip longs
 // and 28h columns, 8 lines around them). kStreamerReturn: the return of that call; kStreamerEnd: its only RETS.
 // kPoolReset: the object pool's free list is made again (the planes are gone).
