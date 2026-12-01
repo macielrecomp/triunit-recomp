@@ -49,6 +49,10 @@ constexpr uint32_t kTableNext=0xff804f10;
 // The camera x word (WORLDTLX), the arena's camera limits (words) and the mode word (2: the fight): read by the
 // widescreen acceptance harness only; the layer never reads the camera.
 constexpr uint32_t kCameraX=0x0105d350,kCameraMin=0x0105ecf0,kCameraMax=0x0105ed00,kMode=0x010601d0;
+// The walk's camera y word: the high half of the XY long the walk loads into A4 at its start (FF8047F0); each list then
+// replaces only A4's x half with its camera (FF804FD0, MOVX) and each object's screen place is its world place minus A4
+// (FF804150, SUBXY): one vertical camera for every scenery list. Read by the draw record's block keys (F2).
+constexpr uint32_t kCameraY=0x0105d130;
 // The scroll longs (16.16, a camera word is the high word): the far planes' from kScrollFirst every 20h, the world's
 // (kCameraX's long, slot 7) and the front plane's (slot 8); each frame each adds its velocity long, kScrollVelocityGap
 // lower. In the fight's modes (2, 6, 7) the wide window follows the camera within the arena's limits

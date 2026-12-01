@@ -448,7 +448,7 @@ struct BootVideo {
     // A scenery layer's entries (a list or a callback of the walk's table) wait in wide_plane until it ends (WidePlane), so
     // its art is measured whole (mk5wide::MeasureBand).
     struct WideStaged{std::array<uint16_t,12> entry;bool fresh;uint32_t object;bool floor;bool still;};   // object: the drawer's (0: none); floor: a floor line; still: its x velocity is 0
-    int wide_layer=0;int16_t wide_camera=0;int wide_slot=-1;std::vector<WideStaged> wide_plane;   // the waiting list's camera x and far plane slot (-1: none)
+    int wide_layer=0;int16_t wide_camera=0,wide_camera_y=0;int wide_slot=-1;std::vector<WideStaged> wide_plane;   // the waiting list's camera x and y (mk2::wide::kCameraY) and far plane slot (-1: none)
     // The objects on the pool's free list when the shadow pass starts (sorted): one the shadow walk stages was built by the
     // shadow's own streamer run. The real streamer builds only every 8 frames, so such an object that reaches the arcade's
     // columns is not on the arcade screen yet: it draws only its margin columns (WideDraw::outside).
@@ -617,7 +617,7 @@ struct BootVideo {
                     auto r=draws[i];r[12]=0;r[13]=0x1ff;
                     try{Render(r[1],r,r[8],graphics,[&](size_t index,uint16_t pen,bool write){if(write)put(index,pen);},[]{},kCanvas,Passes::write);}
                     catch(const std::runtime_error&){}},
-                rom,[&](unsigned slot){return slot<wide_palettes.size()&&!wide.booked[slot]&&wide_palettes[slot]==wide_slots[slot]&&WideSlotExact(slot);});
+                rom,[&](unsigned slot){return slot<wide_palettes.size()&&!wide.booked[slot]&&wide_palettes[slot]==wide_slots[slot]&&WideSlotExact(slot);},wide_camera_y);
         }
         bool placed=true;
         // A build whose world is the shadow's draws alone (an offset window, far planes at their even pace) has no arcade

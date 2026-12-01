@@ -302,9 +302,10 @@ struct Layer {
     struct Block{std::array<uint16_t,18> r{};uint16_t x=0;uint32_t object=0;int list=-1;mk5draw::Art art;uint32_t pointer=0;bool shaped=false,unscaled=false,still=false;uint64_t piece=0;};
     // Each block's key, and the context of a key not handed yet (contexts), from the list drawn whole on the measuring
     // canvas (canvas columns, 512 rows; blit(i, put(index, pen)) draws block i there). rom(bit): the program ROM's word at
-    // a palette bit; exact(slot): the slot's palette RAM holds its ROM palette; camera: the list's camera x.
+    // a palette bit; exact(slot): the slot's palette RAM holds its ROM palette; camera, camera_y: the list's camera (a
+    // block keeps its key while the camera scrolls; 0: the game has no vertical camera the key needs).
     template<class Blit,class Rom,class Exact>
-    void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Exact&& exact){
+    void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Exact&& exact,int camera_y=0){
         if(!fight){stood.clear();walking.clear();}   // objects are told apart per fight (their addresses are reused)
         std::vector<int16_t> who;std::vector<uint16_t> pens;
         for(size_t i=0;i<blocks.size();++i){
@@ -327,7 +328,8 @@ struct Layer {
                 for(const uint64_t v:{uint64_t(o.art.source),uint64_t(o.art.palette),uint64_t(o.art.width)<<16|o.art.height,uint64_t(o.art.command|(o.r[1]&0x30)),
                                       uint64_t(uint32_t(cj.first-ci.first)),uint64_t((cj.second-ci.second)&511)})parts=(parts^v)*1099511628211ull;
             }
-            e.piece=walks?mk5draw::PieceKey(e.list|0x40000000,art,r[1],unsigned(parts),int(parts>>32)):mk5draw::PieceKey(e.list,art,r[1],r[5],world);
+            const unsigned row=unsigned(int(r[5]&0xff)+camera_y)&0xff;   // its row in the world, folded to a page as the screen's
+            e.piece=walks?mk5draw::PieceKey(e.list|0x40000000,art,r[1],unsigned(parts),int(parts>>32)):mk5draw::PieceKey(e.list,art,r[1],row,world);
             constexpr int b=int(mk5draw::kBorder);
             const auto corner=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);const int lo=corner.first,top=corner.second;   // the art's whole box (Context)
             // Handed only in a fight, whole (no skipped column: the picture is the whole art), in its ROM palette as shown,
@@ -355,7 +357,7 @@ struct Layer {
                 const unsigned c5=rom(at+16+16*(pen&0xff));
                 ctx.argb[to]=(k==int(i)?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
             }
-            ctx.list=e.list;ctx.art=art;ctx.world=walks?-1:world;ctx.row=walks?-1:int(r[5]&0xff);contexts.push_back(std::move(ctx));
+            ctx.list=e.list;ctx.art=art;ctx.world=walks?-1:world;ctx.row=walks?-1:int(row);contexts.push_back(std::move(ctx));
         }
     }
     std::array<uint32_t,2> page_start{};   // the serial when each page's frame started (a later serial: written by the frame)

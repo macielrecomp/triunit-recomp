@@ -199,6 +199,7 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
                 if(!o.out.video.WideList(o.program.graphics))o.shadow_fault=true;
                 const size_t camera=(s.a[13]-0x01000000u)/16;   // a scenery list's camera word (debug notes)
                 o.out.video.wide_camera=!o.out.video.wide_hud&&camera<o.out.main_ram.size()?int16_t(o.out.main_ram[camera]):int16_t(0);
+                o.out.video.wide_camera_y=int16_t(o.out.main_ram[(mk2::wide::kCameraY-0x01000000u)/16]);   // the draw record's block keys
                 o.out.video.wide_slot=o.out.video.wide_hud?-1:mk2::wide::FarSlot(s.a[13]);
             }
             // Each table entry (a list or a callback) ends the previous one: the waiting scenery layer is measured and placed.
