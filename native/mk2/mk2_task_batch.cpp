@@ -271,7 +271,7 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
         const auto instruction_pc = s.next_pc;
         if(!o.shadow){
         if(instruction_pc==mk2::wide::kMarker)o.out.video.wide_real_post=true;   // the real walk's marker entry
-        if(instruction_pc==mk2::wide::kDisplayIrq)o.out.video.EndWideFrame();   // a new frame
+        if(instruction_pc==mk2::wide::kDisplayIrq){o.out.video.EndWideFrame();o.WideSlots();}   // a new frame
         if(instruction_pc==mk2::wide::kStreamer)o.out.video.margin_streamer=o.out.video.margin_streaming=true;   // it streams
         else if(instruction_pc==mk2::wide::kStreamerReturn)o.out.video.margin_streaming=false;   // the streamer returned
         else if(instruction_pc==mk2::wide::kPoolReset[0]||instruction_pc==mk2::wide::kPoolReset[1]){o.out.video.margin_streamer=false;o.out.video.wide_moving.clear();}   // every object is freed: no flight goes on

@@ -365,9 +365,21 @@ struct BootVideo {
         const int mirror_extra=mk5wide::kExtra-(wide_mirror_world?wide.shift:0);
         if(wide_mirror){const auto [lo,hi]=mk5wide::Span(dma_registers[4],dma_registers[6],dma_registers[10],(command&0x10)!=0);
             wide.Draw(mk5wide::Kind::real,lo+mirror_extra,hi+mirror_extra);}
+        // The draw record: VRAM's writer, and the layer's when mirrored (at its own column offset; ROM colours when booked).
+        uint32_t vram_author=mk5draw::kUnknown;
+        if(wide.book.On()){
+            const unsigned slot=(dma_palette>>8)&0x7f;
+            const auto cls=fighter?mk5draw::Class::fighter:actor?mk5draw::Class::shadow:scenery?mk5draw::Class::scenery:mk5draw::Class::none;
+            auto e=Record(command,dma_registers,dma_palette,slot<wide_slots.size()?wide_slots[slot]:0,cls,wide_mirror&&!wide_mirror_world);
+            e.dx=mk5wide::kExtra;vram_author=wide.book.Add(e);
+            if(wide_mirror){
+                e.booked=wide.booked[slot];if(e.booked)e.art.palette=wide.booked_pointer[slot];e.dx=int16_t(mirror_extra);
+                wide.Author(e.booked||e.dx!=mk5wide::kExtra?wide.book.Add(e):vram_author);
+            }
+        }
         const auto pixels=Render(command,dma_registers,dma_palette,graphics,[&](size_t index,uint16_t pen,bool write){
             auto& dest=vram.at(index);
-            if(write){dest=pen;present_pixel(index);
+            if(write){dest=pen;present_pixel(index);wide.VramAuthor(index,vram_author);
                 if(wide_mirror){const int column=int(index&511)+mirror_extra;
                     if(column>=0&&column<mk5wide::kLayerWidth){const size_t at=(index>>9)*mk5wide::kLayerWidth+size_t(column);
                         wide.Write(at,pen,!wide_mirror_world);if(actor)wide.fixed[at]|=mk5wide::Layer<uint16_t>::kActor;}}}
@@ -375,6 +387,27 @@ struct BootVideo {
         board.dma_command=command; board.io[18]&=uint16_t(~2);
         return pixels;
     }
+    // A draw's record (mk5_draw_record.hpp) from the registers Render reads; palette: the ROM pointer its slot holds.
+    static mk5draw::Draw Record(uint16_t command,const std::array<uint16_t,18>& r,uint16_t palette_register,uint32_t palette,mk5draw::Class cls,bool fixed){
+        const bool fill=(command&15)==12;
+        uint32_t source=fill?0:r[2]|(uint32_t(r[3])<<16);if(source>=0xf8000000)source-=0xf8000000;
+        mk5draw::Draw e;
+        e.art={source,palette>=0xff800000u?palette:0,uint16_t(r[6]&0x3ff),uint16_t(r[7]&0x3ff),uint16_t(command&mk5draw::Art::kBits)};
+        e.command=command;e.x=r[4]&0x3ff;e.y=r[5]&0x1ff;e.left=r[16]&0x3ff;e.right=r[17]&0x3ff;e.top=r[12]&0x1ff;e.bottom=r[13]&0x1ff;
+        e.lrskip=r[0];e.xstep=r[10]?r[10]:0x100;e.ystep=r[11]?r[11]:0x100;e.pal=palette_register&0x7f00;e.colour=uint16_t(e.pal|(r[9]&255));
+        e.cls=fill?mk5draw::Class::fill:cls;e.fixed=fixed;return e;
+    }
+    // The ROM palette each slot holds (mk2::wide::kPaletteTable, read by BootOps::WideSlots) and the program ROM: the draw
+    // record's keys and fades; not state.
+    std::array<uint32_t,mk2::wide::kPaletteSlots> wide_slots{};const std::vector<uint8_t>* wide_rom=nullptr;
+    // One slot's fade (mk5draw::SlotFade): its colours in the palette RAM against the ROM palette it holds; kNoFade without one.
+    uint16_t WideFade(unsigned slot)const{
+        const uint32_t pointer=slot<wide_slots.size()?wide_slots[slot]:0;
+        if(!wide_rom||pointer<0xff800000u||size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return mk5draw::kNoFade;
+        const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
+        return mk5draw::SlotFade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(palette_ram[slot*256+k]);});
+    }
+    void WideFades(std::array<uint16_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideFade(slot);}
     // Widescreen (mk2_task_batch.cpp): the frame as the shadow pass composes it over all 512 VRAM columns. Each frame starts
     // from its page as VRAM holds it at the queue reset (after the page clear); the shadow walk draws its entries with the
     // wide clip; every other draw of the frame (DMAs not staged by the walk, the page clear, CPU writes) is mirrored as it
@@ -506,7 +539,12 @@ struct BootVideo {
         wide_seen_done.swap(wide_seen);wide_seen.clear();
         ++wide_frame;wide_moving.erase(std::remove_if(wide_moving.begin(),wide_moving.end(),[&](const WideMover& m){return wide_frame-m.seen>kMoverKeep;}),wide_moving.end());
     }
-    void MirrorWide(size_t start,size_t count){wide.Mirror(vram,start,count);}
+    // Every VRAM store that is no DMA (CPU words, the pixblt, the page clear's line copies) comes here: VRAM's writer is the
+    // CPU, or the clear for whole lines (as Layer::Mirror tells them).
+    void MirrorWide(size_t start,size_t count){
+        if(wide.book.On())std::fill_n(wide.book.vram.begin()+std::ptrdiff_t(start),count,!(start&511)&&count&&!(count&511)?mk5draw::kClear:mk5draw::kCpu);
+        wide.Mirror(vram,start,count);
+    }
     uint32_t WideBloodPixel(size_t index)const{const auto pixel=wide.blood.empty()?0:wide.blood[index];return pixel?ExpandRgb555(pixel):0;}
     // One entry staged by the shadow walk (r0..r11 as the queue holds them) with the board's current clip; false when the
     // board's DMA would refuse it (it then draws nothing). A scenery entry waits for its layer's end.
@@ -571,12 +609,19 @@ struct BootVideo {
         if(draw.outside){   // the margin columns only (an object the arcade has not built yet)
             const int first=mk5wide::kWideMargin-wide.shift,last=first+mk5wide::kVisible;   // the arcade's columns in the wide window
             auto left=r,right=r;left[17]=uint16_t(std::max(first,1)-1);right[16]=uint16_t(std::min(last,mk5wide::kLayerWidth-1));
-            return (first<=0||RenderLayer(left,graphics))&&(last>=mk5wide::kLayerWidth||RenderLayer(right,graphics));
+            return (first<=0||RenderLayer(left,graphics,false,&draw))&&(last>=mk5wide::kLayerWidth||RenderLayer(right,graphics,false,&draw));
         }
-        return RenderLayer(r,graphics,draw.fixed);
+        return RenderLayer(r,graphics,draw.fixed,&draw);
     }
-    // Layer registers drawn into the layer; fixed: screen-fixed pixels.
-    bool RenderLayer(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& graphics,bool fixed=false){
+    // Layer registers drawn into the layer; fixed: screen-fixed pixels. The draw record: the draw at these registers (its
+    // layer x and clip), its class from `draw`.
+    bool RenderLayer(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& graphics,bool fixed=false,const WideDraw* draw=nullptr){
+        if(wide.book.On()){
+            const unsigned slot=(r[8]>>8)&0x7f;const bool held=draw&&draw->fixed;
+            const auto cls=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5draw::Class::shadow:held?mk5draw::Class::fixed:draw&&draw->layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;
+            auto e=Record(r[1],r,r[8],wide.booked[slot]?wide.booked_pointer[slot]:slot<wide_palettes.size()?wide_palettes[slot]:0,cls,held);
+            e.layer=true;e.booked=wide.booked[slot];wide.Author(wide.book.Add(e));
+        }
         // mk5wide::Layer::Write through plain pointers (the render's stores cannot move the layer).
         uint16_t* const pens=wide.pens.data();uint8_t* const marks=wide.fixed.data();uint16_t* const stains=wide.blood.empty()?nullptr:wide.blood.data();
         const size_t size=wide.pens.size();const uint16_t booked=wide.booked[(r[8]>>8)&0x7f]?wide.kBooked:0;   // Layer::Book

@@ -8,12 +8,14 @@
 // scenery layer has no art the margin is masked (black), never filled.
 // Game facts (addresses) stay in each game's table (mk5_widescreen.hpp, mk2/mk2_widescreen.hpp).
 // Layer index: VRAM row (both 256-line pages) * kLayerWidth + layer column; layer column L shows screen x L-67.
+#include "mk5_draw_record.hpp"
 #include <stdexcept>
 #include <unordered_map>
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -282,6 +284,12 @@ struct Layer {
     // the layer is enabled) each pixel also keeps that draw's Origin, the scanouts show kSentinel for a margin pixel no draw
     // wrote and each build's scenery draws are noted (notes, the parallax check).
     std::vector<uint32_t> written;std::vector<Origin> origin;uint32_t serial=0;Origin drawing;bool debug=false;
+    // The draw record (mk5_draw_record.hpp; TRIUNIT_DRAW_RECORD): each pixel's last writer, beside `written`. Not state: a
+    // load forgets it (LayerFields). authoring: the writer of the pixels Stamp marks, from the Draw's kind until the game
+    // names its record (Author).
+    mk5draw::Book book;uint32_t authoring=mk5draw::kUnknown;
+    void Author(uint32_t id){authoring=id;}
+    void VramAuthor(size_t vram_index,uint32_t id){if(book.On())book.vram[vram_index]=id;}
     std::array<uint32_t,2> page_start{};   // the serial when each page's frame started (a later serial: written by the frame)
     std::array<bool,2> cleared{{true,true}};   // the page clear ran on the page since its last build
     unsigned page=0;
@@ -452,10 +460,11 @@ struct Layer {
     void Draw(Kind kind,int lo,int hi,int layer=-1){
         if(layer!=ending&&(layer>=0||kind==Kind::shadow)){Ends(ending);ending=layer;}
         if(!++serial)serial=1;
+        authoring=kind==Kind::clear?mk5draw::kClear:kind==Kind::cpu?mk5draw::kCpu:kind==Kind::continued||kind==Kind::generated?mk5draw::kGenerated:mk5draw::kUnknown;
         drawing={int16_t(std::clamp(lo,-32768,32767)),int16_t(std::clamp(hi,-32768,32767)),kind,uint8_t(page)};
         if(layer>=0)for(auto& b:bands)if(b.layer==layer&&!b.first)b.first=serial;
     }
-    void Stamp(size_t index){written[index]=serial;if(debug)origin[index]=drawing;}
+    void Stamp(size_t index){written[index]=serial;if(debug)origin[index]=drawing;if(book.On())book.layer[index]=authoring;}
     // Scenery layers measured this build (MeasureBand); applied when the frame ends (MaskBands).
     std::vector<Band> bands;
     std::vector<Note> notes,notes_done;   // debug: this build's scenery draws, and the last finished build's
@@ -583,7 +592,7 @@ struct Layer {
                 if(!whole&&!sliver){if(e.measured!=2&&!(open&&(fixed[at]&kClear)))fixed[at]|=kMask;continue;}
                 const int away=side<0?edge-L:L-edge;   // columns from the art's first column, outwards (>= 1)
                 pens[at]=e.pen[size_t(sliver?(width-away)%kSliver:dither?(away&1):0)];fixed[at]=0;if(!blood.empty())blood[at]=Blood{};
-                written[at]=b.first;if(debug)origin[at]={int16_t(L),int16_t(L+1),Kind::continued,uint8_t(page)};
+                written[at]=b.first;if(book.On())book.layer[at]=mk5draw::kGenerated;if(debug)origin[at]={int16_t(L),int16_t(L+1),Kind::continued,uint8_t(page)};
             }
         }
         if(debug)bands_done=bands;
@@ -611,6 +620,7 @@ struct Layer {
     void Enable(const std::vector<uint16_t>& vram,bool with_blood){
         pens.assign(kLayerSize,0);fixed.assign(kLayerSize,0);blood.assign(with_blood?kLayerSize:0,Blood{});
         written.assign(kLayerSize,0);debug=std::getenv("TRIUNIT_WIDE_DEBUG")!=nullptr;origin.assign(debug?kLayerSize:0,Origin{});
+        if(std::getenv("TRIUNIT_DRAW_RECORD"))book.Enable(kLayerSize,vram.size());
         for(unsigned p=0;p<2;++p)PlainPage(p,vram,{},true);
     }
     // The layer index of a VRAM index's screen position (-1: outside the layer).
@@ -631,8 +641,9 @@ struct Layer {
         auto& to=rom_palette[page];if(to.empty())to.assign(0x8000,0);
         const unsigned count=std::min(unsigned(read(pointer)),256u);
         for(unsigned k=0;k<count;++k)to[slot*256+k]=uint16_t(read(pointer+16+16*k));
-        booked[slot&0x7f]=true;
+        booked[slot&0x7f]=true;booked_pointer[slot&0x7f]=pointer;
     }
+    std::array<uint32_t,128> booked_pointer{};   // the ROM palette each booked slot takes (the draw record's key); not state
     // dim (of 256): the game's own fade right now. A booked colour takes it, as the palette RAM would hold the colour had
     // the game loaded it (the scene dimmed behind the continue box).
     uint16_t Colour(size_t index,uint16_t pen,const uint16_t* palette,unsigned dim=256)const{
@@ -672,7 +683,7 @@ struct Layer {
         for(int L=0;L<kLayerWidth;++L)p[L]=PastVram(L)?clear_pen[row]:v[L-kExtra];
         std::fill_n(fixed.begin()+row*kLayerWidth,kLayerWidth,kClear);
         if(!blood.empty())std::fill_n(blood.begin()+row*kLayerWidth,kLayerWidth,Blood{});
-        std::fill_n(written.begin()+row*kLayerWidth,kLayerWidth,0u);if(debug)std::fill_n(origin.begin()+row*kLayerWidth,kLayerWidth,Origin{});
+        std::fill_n(written.begin()+row*kLayerWidth,kLayerWidth,0u);if(book.On())std::fill_n(book.layer.begin()+row*kLayerWidth,kLayerWidth,mk5draw::kClear);if(debug)std::fill_n(origin.begin()+row*kLayerWidth,kLayerWidth,Origin{});
     }
     void MarkCleared(size_t index){if(Enabled())cleared[(index>>17)&1]=true;}
     // A page's arcade columns taken from VRAM (all: the margins too, the layer's start: they hold no draw). After the page
@@ -687,7 +698,9 @@ struct Layer {
             const uint16_t* from=vram.data()+row*512;const Blood* arcade_stain=arcade?arcade_blood.data()+row*512:nullptr;
             for(int L=first;L<last;++L){const bool past=PastVram(L);const size_t v=past?0:size_t(L-kExtra);
                 const uint16_t pen=past?clear_pen[row]:from[v];
-                marks[L]=fresh||pen==to[L]?uint8_t(marks[L]&kClear):0;to[L]=pen;if(stain)stain[L]=arcade_stain&&!past?arcade_stain[v]:Blood{};
+                marks[L]=fresh||pen==to[L]?uint8_t(marks[L]&kClear):0;to[L]=pen;
+                if(book.On()){book.layer[row*kLayerWidth+size_t(L)]=past?mk5draw::kClear:book.vram[row*512+v];}
+                if(stain)stain[L]=arcade_stain&&!past?arcade_stain[v]:Blood{};
                 if(!fresh){written[row*kLayerWidth+size_t(L)]=0;if(debug)origin[row*kLayerWidth+size_t(L)]={};}}
         }
     }
@@ -717,7 +730,7 @@ struct Layer {
             dropped+=lost;
             PlainPage(page,vram,arcade_blood);page_shift[page]=shift=0;page_whole[page]=whole=false;
         }
-        cleared[page]=false;booked.fill(false);page_start[page]=serial;bands.clear();ending=-1;scene=false;arena=wider;wider=false;wide_lines=0;
+        cleared[page]=false;booked.fill(false);++book.frame;page_start[page]=serial;bands.clear();ending=-1;scene=false;arena=wider;wider=false;wide_lines=0;
         ++builds;if(debug){notes_done.swap(notes);notes.clear();placed_done.swap(placed);placed.clear();}
     }
     // The frame ends (the next display interrupt): the margins without a scenery layer's art are masked, and so is a margin
@@ -762,7 +775,16 @@ struct Layer {
         page_soft[page]=!fight&&!scene&&!filled;
     }
     // Save-state fields (W5): the layer and the pages' facts.
-    template<class A> void LayerFields(A& a){a(pens,blood,fixed,written,serial,page_start,cleared,page,bands,clear_pen,booked,rom_palette,shift,page_shift,held,limits,ratio,ratio_limits,whole,page_whole,bound,want,span,fight,scene,page_soft,page_cleared_at,arena,wider,released);}
+    template<class A> void LayerFields(A& a){a(pens,blood,fixed,written,serial,page_start,cleared,page,bands,clear_pen,booked,rom_palette,shift,page_shift,held,limits,ratio,ratio_limits,whole,page_whole,bound,want,span,fight,scene,page_soft,page_cleared_at,arena,wider,released);
+        // The draw record is no state: a save keeps a copy of it, a load takes that copy back when it loads the same moment
+        // (run-ahead's undo) and forgets the writers otherwise.
+        // shortcut: the moment is told by the serials alone; a file from another session at the same serials would take the copy.
+        if(!book.On())return;
+        const auto moment=std::make_tuple(serial,page_start,page_cleared_at);
+        if constexpr(A::reading){if(kept.On()&&kept_moment==moment)book=kept;else book.Forget();}
+        else{kept=book;kept_moment=moment;}
+    }
+    mk5draw::Book kept;std::tuple<uint32_t,std::array<uint32_t,2>,std::array<uint32_t,2>> kept_moment{};
     void Reset(){*this=Layer{};}
 };
 }

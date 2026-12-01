@@ -71,8 +71,8 @@ struct Wide : DmaObserver, CpuVramObserver {
         layer.Reset(); Start();
         streamer = streaming = walk_drawn = shadow_post = hand = false; walk_entries.clear(); pending.clear(); fill_count = cpu_run = 0; updater_idle = 0;
     }
-    void Attach(Board& b, DmaObserver* dma, CpuVramObserver* cpu, const FloorBlood* stains) {
-        board = &b; next_dma = dma; next_cpu = cpu; blood = stains;
+    void Attach(Board& b, DmaLayers* dma, CpuVramObserver* cpu, const FloorBlood* stains) {
+        board = &b; next_dma = dma; classes_ = dma; next_cpu = cpu; blood = stains;
         b.o.blitter.observer = this; b.o.vram_observer = this;
         Start();
     }
@@ -82,22 +82,26 @@ struct Wide : DmaObserver, CpuVramObserver {
     // of an object only the wide picture has (mk5wide::Layer::Book) takes it, as the palette RAM would hold the colour
     // had the game loaded it.
     unsigned Dim() const {
-        const auto& o = board->o;
-        const auto light = [](unsigned c) { return (c >> 10 & 31) + (c >> 5 & 31) + (c & 31); };
         std::vector<unsigned> slots;
-        for (unsigned slot = 0; slot < wide::kPaletteSlots; ++slot) {
-            const uint32_t pointer = Long(wide::kPaletteTable + slot * wide::kPaletteEntry);
-            if (pointer < kProgramBaseBit || size_t(pointer - kProgramBaseBit) / 8 + 2 * 257 > o.program.bytes.size()) continue;
-            unsigned was = 0, now = 0;
-            for (unsigned k = 0, count = std::min(unsigned(o.program.Word(pointer)), 256u); k < count; ++k) {
-                was += light(o.program.Word(pointer + 16 + 16 * k)); now += light(o.palette[slot * 256 + k]);
-            }
-            if (was) slots.push_back(std::min(256u, now * 256 / was));
-        }
+        for (unsigned slot = 0; slot < wide::kPaletteSlots; ++slot) if (const uint16_t fade = Fade(slot); fade != mk5draw::kNoFade) slots.push_back(fade);
         if (slots.empty()) return 256;
         std::nth_element(slots.begin(), slots.begin() + ptrdiff_t(slots.size() / 2), slots.end());
         return slots[slots.size() / 2];
     }
+    // The ROM pointer of the palette a slot holds (0: none; the draw record's palette key).
+    uint32_t RomPalette(unsigned slot) const {
+        const uint32_t pointer = slot < wide::kPaletteSlots ? Long(wide::kPaletteTable + slot * wide::kPaletteEntry) : 0;
+        return pointer < kProgramBaseBit || size_t(pointer - kProgramBaseBit) / 8 + 2 * 257 > board->o.program.bytes.size() ? 0 : pointer;
+    }
+    // One slot's fade (mk5draw::SlotFade) against the ROM palette it holds; kNoFade without one.
+    uint16_t Fade(unsigned slot) const {
+        const auto& o = board->o;
+        const uint32_t pointer = RomPalette(slot);
+        if (!pointer) return mk5draw::kNoFade;
+        return mk5draw::SlotFade(std::min(unsigned(o.program.Word(pointer)), 256u), [&](unsigned k) { return unsigned(o.program.Word(pointer + 16 + 16 * k)); },
+                                 [&](unsigned k) { return unsigned(o.palette[slot * 256 + k]); });
+    }
+    void Fades(std::array<uint16_t, 128>& to) const { for (unsigned slot = 0; slot < to.size(); ++slot) to[slot] = Fade(slot); }
     // Before every TMS instruction of the game.
     void Step() {
         namespace w = wide;
@@ -169,31 +173,55 @@ struct Wide : DmaObserver, CpuVramObserver {
     // world in the arcade's window and lands at the wide window's column.
     void Begin(const DmaDraw& d) override {
         if (next_dma) next_dma->Begin(d);
-        mirror_ = false;
+        mirror_ = mirror_record_ = false; vram_author_ = mk5draw::kUnknown;
         if (!layer.Enabled()) return;
         const bool pump = board->o.instruction_pc == wide::kPump;
         const auto own = pump ? std::find(walk_entries.begin(), walk_entries.end(), board->s.b[14]) : walk_entries.end();
         const bool walked = own != walk_entries.end();
         if (walked) walk_entries.erase(own);
+        // The draw record: VRAM's writer of every pixel of the draw, mirrored or not; the class from DmaLayers.
+        mk5draw::Draw record;
+        if (layer.book.On()) {
+            const DmaClass now = classes_ ? classes_->now : DmaClass::None;
+            record = Record(board->o.blitter.reg, d.source, RomPalette(d.palette >> 8),
+                            now == DmaClass::Fighter ? mk5draw::Class::fighter : Layer::ActorDraw(d.command) ? mk5draw::Class::shadow
+                            : now == DmaClass::Scenery ? mk5draw::Class::scenery : mk5draw::Class::none, pump && !walked);
+            record.dx = mk5wide::kExtra;
+            vram_author_ = layer.book.Add(record);
+        }
         if (walked && walk_drawn) return;
         mirror_ = true; mirror_fixed_ = pump && !walked; mirror_actor_ = Layer::ActorDraw(d.command) ? Layer::kActor : 0;
         mirror_shift_ = mirror_fixed_ ? 0 : layer.shift;
         mirror_fill_ = (d.command & 15) == 12 && !mirror_shift_;   // one colour whatever the source: a clear or a wipe
         const auto [lo, hi] = mk5wide::Span(uint16_t(d.x), uint16_t(d.width), d.xstep, (d.command & 0x10) != 0);
         layer.Draw(mk5wide::Kind::real, lo + mk5wide::kExtra - mirror_shift_, hi + mk5wide::kExtra - mirror_shift_);
+        layer_author_ = vram_author_; layer.Author(layer_author_);
+        if (layer.book.On()) {   // the layer's own record when it differs: shifted, or in ROM colours (Layer::Write books the pen)
+            const unsigned slot = d.palette >> 8;
+            record.dx = int16_t(mk5wide::kExtra - mirror_shift_); record.booked = layer.booked[slot];
+            if (record.booked) record.art.palette = layer.booked_pointer[slot];
+            // Added at the draw's first pixel, once VRAM names the draw's own record (a Book::Sweep frees an id no pixel names).
+            mirror_record_ = mirror_shift_ || record.booked; mirror_draw_ = record;
+        }
     }
     void Pixel(size_t index, uint16_t value) override {
         if (next_dma) next_dma->Pixel(index, value);
+        layer.VramAuthor(index, vram_author_);
         if (!mirror_) return;
+        if (mirror_record_) { mirror_record_ = false; layer_author_ = layer.book.Add(mirror_draw_); layer.Author(layer_author_); }
         const int column = int(index & 511) + mk5wide::kExtra - mirror_shift_;
         if (column < 0 || column >= mk5wide::kLayerWidth) return;
         const size_t at = (index >> 9) * mk5wide::kLayerWidth + size_t(column);
         layer.Write(at, value, mirror_fixed_);
         layer.fixed[at] |= mirror_actor_;
-        // A fill that reaches the VRAM line's end column goes on over the layer's columns past it, as a line copy does.
-        if (const size_t c = index & 511; mirror_fill_ && (c == 0 || c == 511))
+        // A fill that reaches the VRAM line's end column goes on over the layer's columns past it, as a line copy does
+        // (no draw's art there: the record names them cleared).
+        if (const size_t c = index & 511; mirror_fill_ && (c == 0 || c == 511)) {
+            layer.Author(mk5draw::kClear);
             for (int L = c ? mk5wide::kWidth + mk5wide::kExtra : 0; L < (c ? mk5wide::kLayerWidth : mk5wide::kExtra); ++L)
                 layer.Write((index >> 9) * mk5wide::kLayerWidth + size_t(L), value, mirror_fixed_);
+            layer.Author(layer_author_);
+        }
     }
     // CpuVramObserver: the page clear's shift-register transfers are line copies (two VRAM lines each); any other store
     // is a pixel at its VRAM column.
@@ -210,6 +238,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         for (size_t k = 0; k < count; ++k) Stored(pc, word + k);
     }
     void Stored(uint32_t pc, size_t word) {
+        layer.VramAuthor(word, pc == wide::kPageFill ? mk5draw::kClear : mk5draw::kCpu);   // the draw record's VRAM writer
         if (!layer.Enabled()) return;
         const auto wiped = [&](size_t first) { if (((first >> 17) & 1) == layer.page) walk_drawn = false; };
         if (pc != wide::kPageFill) {
@@ -219,8 +248,10 @@ struct Wide : DmaObserver, CpuVramObserver {
             // A whole line stored in one run, all in one pen, is cleared as the page clear leaves it: the page's
             // background, not art (the power-on clear of video RAM, under the advisory screen's bars).
             if (const size_t first = word - 511; (word & 511) == 511 && cpu_run >= 512 &&
-                std::all_of(vram.begin() + ptrdiff_t(first), vram.begin() + ptrdiff_t(word) + 1, [&](uint16_t v) { return v == vram[first]; }))
+                std::all_of(vram.begin() + ptrdiff_t(first), vram.begin() + ptrdiff_t(word) + 1, [&](uint16_t v) { return v == vram[first]; })) {
                 layer.Mirror(vram, first, 512);
+                for (size_t k = first; k <= word; ++k) layer.VramAuthor(k, mk5draw::kClear);
+            }
             if (cpu_run % 1024 == 0) wiped(word);
             return;
         }
@@ -237,8 +268,26 @@ private:
     int mirror_shift_ = 0;
     uint32_t fill_start = 0, fill_count = 0;   // the page clear's transfer in progress (state)
     uint32_t cpu_next = 0, cpu_run = 0;        // the CPU's stores in a row: the word after the last one, their count (state)
+    // The draw record (mk5_draw_record.hpp; not state): the classes of the real draws (DmaLayers::now), the writers of
+    // the draw in progress, and its layer record still to add (Pixel).
+    const DmaLayers* classes_ = nullptr;
+    uint32_t vram_author_ = mk5draw::kUnknown, layer_author_ = mk5draw::kUnknown;
+    bool mirror_record_ = false;
+    mk5draw::Draw mirror_draw_;
+    // A draw's record from its registers; palette: the ROM pointer its slot holds (0: none).
+    static mk5draw::Draw Record(const std::array<uint16_t, 18>& r, uint32_t source, uint32_t palette, mk5draw::Class cls, bool fixed) {
+        mk5draw::Draw e;
+        const uint16_t c = r[Dma::COMMAND];
+        e.art = {source, palette, uint16_t(r[Dma::WIDTH] & 0x3ff), uint16_t(r[Dma::HEIGHT] & 0x3ff), uint16_t(c & mk5draw::Art::kBits)};
+        e.command = c; e.x = r[Dma::XSTART] & 0x3ff; e.y = r[Dma::YSTART] & 0x1ff;
+        e.left = r[Dma::LEFTCLIP] & 0x3ff; e.right = r[Dma::RIGHTCLIP] & 0x3ff; e.top = r[Dma::TOPCLIP] & 0x1ff; e.bottom = r[Dma::BOTCLIP] & 0x1ff;
+        e.lrskip = r[Dma::LRSKIP]; e.xstep = r[Dma::SCALE_X] ? r[Dma::SCALE_X] : 0x100; e.ystep = r[Dma::SCALE_Y] ? r[Dma::SCALE_Y] : 0x100;
+        e.pal = r[Dma::PALETTE] & 0x7f00; e.colour = uint16_t(e.pal | (r[Dma::COLOR] & 0xff));
+        e.cls = (c & 15) == 12 ? mk5draw::Class::fill : cls; e.fixed = fixed;
+        return e;
+    }
     // One pass (not state): the list being walked.
-    struct Staged { std::array<uint16_t, 12> entry; bool fixed, fresh; };
+    struct Staged { std::array<uint16_t, 12> entry; bool fixed, fresh; mk5draw::Class cls; };
     std::vector<Staged> plane_;
     bool hud_ = false;
     int list_ = 0, slot_ = -1, wide_lines_ = 0;
@@ -373,7 +422,8 @@ private:
                     break;
                 case w::kDrawerStage: {   // A12 r0/r1, A11 r2/r3, A10 r4/r5, A9 r6/r7, A8 r8/r9, A6 r10/r11; A0: the object
                     const unsigned regs[6] = {12, 11, 10, 9, 8, 6};
-                    Stage(Entry(regs), hud_ || (s.a[7] & w::kFixedObject), std::binary_search(free_.begin(), free_.end(), s.a[0]));
+                    Stage(Entry(regs), hud_ || (s.a[7] & w::kFixedObject), std::binary_search(free_.begin(), free_.end(), s.a[0]),
+                          FighterObject(s.a[0], &o.ram) ? mk5draw::Class::fighter : mk5draw::Class::none);
                     break;
                 }
                 case w::kFloorStage: {    // the floor producer: A9 r0/r1, A8 r2/r3, A7 r4/r5, A6 r6/r7, A3 r8/r9, A2 r10/r11
@@ -387,7 +437,7 @@ private:
                         entry[2] = uint16_t(source); entry[3] = uint16_t(source >> 16);
                         entry[4] = uint16_t(entry[4] - mk5wide::kWideMargin); entry[6] = mk5wide::kLayerWidth;
                     }
-                    Stage(entry, false, false);
+                    Stage(entry, false, false, mk5draw::Class::scenery);
                     break;
                 }
                 }
@@ -403,7 +453,7 @@ private:
     // A staged entry waits for its list's end, so that the list's art is measured whole (mk5wide::MeasureBand). One in
     // a palette slot the pass itself booked for another palette takes its colours from the ROM (mk5wide::Layer::Book);
     // it is left out when the slot holds no ROM palette.
-    void Stage(const std::array<uint16_t, 12>& entry, bool fixed, bool fresh) {
+    void Stage(const std::array<uint16_t, 12>& entry, bool fixed, bool fresh, mk5draw::Class cls) {
         namespace w = wide;
         const unsigned slot = (entry[8] >> 8) & 0x7f;
         if (slot < w::kPaletteSlots) {
@@ -414,7 +464,7 @@ private:
                 layer.Book(slot, pointer, [&](uint32_t bit) { return board->o.program.Word(bit); });
             }
         }
-        plane_.push_back({entry, fixed || Frozen(), fresh});   // over a frozen picture every draw is the screen's
+        plane_.push_back({entry, fixed || Frozen(), fresh, cls});   // over a frozen picture every draw is the screen's
     }
     // An entry's registers for the layer: x in layer columns, the layer's own columns as its clip.
     std::array<uint16_t, 18> LayerRegisters(const std::array<uint16_t, 12>& entry) const {
@@ -505,7 +555,7 @@ private:
         for (const auto& e : plane_) {
             if (refused[size_t(&e - plane_.data())]) continue;
             Draw d; d.entry = e.entry; d.fixed = e.fixed; d.fresh = e.fresh; d.layer = e.fixed ? int16_t(-1) : int16_t(list_);
-            Place(d);
+            Place(d, e.cls != mk5draw::Class::none ? e.cls : slot_ >= 0 ? mk5draw::Class::scenery : mk5draw::Class::none);   // the record's class (a far plane: scenery)
         }
         if (backdrop && !draws.empty()) SoftBackdrop(before);
         plane_.clear();
@@ -602,7 +652,7 @@ private:
                 layer.Stamp(to);
             }
     }
-    void Place(const Draw& d) { if (shadow_post) pending.push_back(d); else DrawWide(d); }
+    void Place(const Draw& d, mk5draw::Class cls = mk5draw::Class::none) { if (shadow_post) pending.push_back(d); else DrawWide(d, cls); }   // pending: no class kept
     void Flush() {
         for (size_t k = 0; k < pending.size();) {   // list by list: a list of a fight that is only bars has them go on (Bars)
             const uint32_t before = layer.serial;
@@ -622,11 +672,20 @@ private:
         }
         pending.clear(); shadow_post = false;
     }
-    void DrawWide(const Draw& d) {
+    void DrawWide(const Draw& d, mk5draw::Class cls = mk5draw::Class::none) {
         if (d.stains) { Stains(uint32_t(d.entry[0]) | uint32_t(d.entry[1]) << 16); return; }
         const auto r = LayerRegisters(d.entry);
         const auto [lo, hi] = mk5wide::Span(d.entry[4], d.entry[6], d.entry[10], (d.entry[1] & 0x10) != 0);
         layer.Draw(mk5wide::Kind::shadow, lo + mk5wide::kExtra, hi + mk5wide::kExtra, d.layer);
+        if (layer.book.On()) {   // the draw record: the registers it is rendered with, in layer columns
+            const unsigned slot = (r[Dma::PALETTE] >> 8) & 0x7f;
+            uint32_t source = 0;
+            Dma::Source(r[Dma::COMMAND], r[Dma::OFFSETLO], r[Dma::OFFSETHI], source);
+            auto e = Record(r, source, layer.booked[slot] ? layer.booked_pointer[slot] : RomPalette(slot),
+                            Layer::ActorDraw(r[Dma::COMMAND]) ? mk5draw::Class::shadow : d.fixed ? mk5draw::Class::fixed : cls, d.fixed);
+            e.layer = true; e.booked = layer.booked[slot];
+            layer.Author(layer.book.Add(e));
+        }
         if (layer.debug) {
             const auto [first, last] = mk5wide::Rows(r);
             layer.placed.push_back({int16_t(lo + mk5wide::kExtra), int16_t(hi + mk5wide::kExtra), uint16_t(first), uint16_t(std::max(last - first, 0)),

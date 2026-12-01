@@ -55,6 +55,14 @@ template<class Put> void Blit(const std::array<uint16_t,18>& r,const DmaShape& d
         }sy=(sy+((value&32)?511:1))&511;
     }
 }
+// A draw's record (mk5_draw_record.hpp) from the board's registers; palette: the ROM pointer its slot holds (0: none).
+mk5draw::Draw Record(const std::array<uint16_t,18>& r,const DmaShape& d,uint32_t palette,mk5draw::Class cls,bool fixed){
+    mk5draw::Draw e;
+    e.art={d.source,palette>=0xff800000u?palette:0,uint16_t(d.width),uint16_t(d.height),uint16_t(r[1]&mk5draw::Art::kBits)};
+    e.command=r[1];e.x=r[4]&0x3ff;e.y=r[5]&0x1ff;e.left=r[16]&0x3ff;e.right=r[17]&0x3ff;e.top=r[12]&0x1ff;e.bottom=r[13]&0x1ff;
+    e.lrskip=r[0];e.xstep=uint16_t(d.xstep);e.ystep=uint16_t(d.ystep);e.pal=r[8]&0x7f00;e.colour=uint16_t(e.pal|(r[9]&255));
+    e.cls=d.fill?mk5draw::Class::fill:cls;e.fixed=fixed;return e;
+}
 }
 VerifiedMk5GlyphBank LoadMk5GlyphBank(const std::filesystem::path& root){
     constexpr const char* hashes[]={"b40748f4f29cb02d6689bb6ffc5e249fd25b0c124a4d78c0ca03c9cdfb80b001","ad972f4e0c2aa6153f7240a9a5aff990e42e43ff2d2f89e7e401d4ce84f65069","ff321475e3fc267b875f14d113e8f899c6a8d1c8fca09dae6fc52ba2d9a6e99f","2d08a075f2926f03d7be8b2a1636705ac54b21c4991224dd5324928169ff7c19","be6cad0830282cf85ec05a659ca363d5ed3c6769059395ba760f4e23cef206c6","0c8c2c91dbf481fbe17c5b75990ea99b54657abaf80f105a2b1eec70df99a825","3d3e6a7082a72b5b23767b203abc5265e4813dd91fbe6e558860919a7209296c","2d7387f70cf80fe6d1aaa0fdd37ee38a50dfa05c20fde4e7f7de9a884e34eb25","0023e22491559310a88542e11e6e1af6b95feeacb50944f94255ba1b9e431636","7f2694d09da188f7f715d46d11feba12adf4fa01c08fc7d1b40d5f73bbaea594","6b31c354ec0a26e844dcf891355ced6ee4b09ac3044d38ab710f4698792ad121","de8d5e4eecf5348bdc618172e16868c3a32e292579ddab21c581b0930af2a8ec"};
@@ -275,8 +283,20 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     const uint8_t actor=mk5wide::Layer<uint8_t>::ActorDraw(r[1])?mk5wide::Layer<uint8_t>::kActor:0;   // a floor shadow
     if(mirror){const auto [lo,hi]=mk5wide::Span(r[4],r[6],r[10],(r[1]&16)!=0);
         wide.Draw(mk5wide::Kind::real,lo+mk5wide::kExtra,hi+mk5wide::kExtra,staged?staged->layer:-1);}
+    // The draw record: VRAM's writer, and the layer's (inside the arcade's columns only when merged; ROM colours when booked).
+    uint32_t vram_author=mk5draw::kUnknown;
+    if(wide.book.On()){
+        const auto cls=owner?mk5draw::Class::fighter:mk5wide::Layer<uint8_t>::ActorDraw(r[1])?mk5draw::Class::shadow:scenery?mk5draw::Class::scenery:mk5draw::Class::none;
+        auto e=Record(r,d,WidePalette((r[8]>>8)&0x7f),cls,staged&&staged->fixed);e.dx=mk5wide::kExtra;
+        vram_author=wide.book.Add(e);
+        if(mirror){
+            e.booked=wide.booked[(r[8]>>8)&0x7f];
+            if(merge){e.left=std::max<uint16_t>(e.left,mk5wide::kMargin);e.right=std::min<uint16_t>(e.right,mk5wide::kMargin+mk5wide::kVisible-1);}
+            wide.Author(merge||e.booked?wide.book.Add(e):vram_author);
+        }
+    }
     Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
-        m.vram.at(dest)=pen;
+        m.vram.at(dest)=pen;wide.VramAuthor(dest,vram_author);
         fighters.Write(draw,dest,m.vram[dest]|(scenery?backdrop_owner:0),owner?BloodPixel(dest):0);
         if(!blood_layer.empty())blood_layer[dest]=0;
         if(!backdrop.empty()){
@@ -339,18 +359,22 @@ void Mk5LiveVideo::WidePalettes(std::array<uint32_t,64>& to)const{
 }
 // The game's fade right now, of 256: per palette slot, its colours' light in the palette RAM against the ROM palette the
 // slot holds; the median slot (the HUD's palettes do not fade with the scene). 256 when nothing fades.
-unsigned Mk5LiveVideo::WideDim()const{
-    if(!wide_rom)return 256;
+uint32_t Mk5LiveVideo::WidePalette(unsigned slot)const{
+    return slot<mk5widescreen::kPaletteSlots?ram_pointer(m,mk5widescreen::kPaletteTable+slot*mk5widescreen::kPaletteEntry):0;
+}
+// One slot's fade (mk5draw::SlotFade) against the ROM palette it holds; kNoFade without one.
+uint16_t Mk5LiveVideo::WideFade(unsigned slot)const{
+    const uint32_t pointer=WidePalette(slot);
+    if(!wide_rom || pointer<0xff800000u || size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return mk5draw::kNoFade;
     const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
-    const auto light=[](unsigned c){return (c>>10&31)+(c>>5&31)+(c&31);};
+    return mk5draw::SlotFade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(m.palette[slot*256+k]);});
+}
+void Mk5LiveVideo::WideFades(std::array<uint16_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideFade(slot);}
+unsigned Mk5LiveVideo::WideDim()const{
     std::vector<unsigned> slots;
     for(unsigned slot=0;slot<mk5widescreen::kPaletteSlots;++slot){
-        const uint32_t pointer=ram_pointer(m,mk5widescreen::kPaletteTable+slot*mk5widescreen::kPaletteEntry);
-        if(pointer<0xff800000u || size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())continue;
         if(!mk5widescreen::PaletteUsed(m.ram,mk5widescreen::kPaletteTable+slot*mk5widescreen::kPaletteEntry))continue;   // the fades pass a free slot by
-        unsigned was=0,now=0;
-        for(unsigned k=0,count=std::min(rom(pointer),256u);k<count;++k){was+=light(rom(pointer+16+16*k));now+=light(m.palette[slot*256+k]);}
-        if(was)slots.push_back(std::min(256u,now*256/was));
+        if(const auto fade=WideFade(slot);fade!=mk5draw::kNoFade)slots.push_back(fade);
     }
     if(slots.empty())return 256;
     std::nth_element(slots.begin(),slots.begin()+slots.size()/2,slots.end());
@@ -384,9 +408,19 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     const auto put=[&](size_t dest,uint16_t pen){
         if(dest>=wide.pens.size())return;
         wide.Write(dest,pen,e.fixed);if(actor)wide.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;};
-    if((wide.whole || unmade) && !e.fixed){r[16]=0;r[17]=mk5wide::kLayerWidth-1;Blit(r,d,gfx,put,mk5wide::kLayerWidth);return;}
-    if(lo+mk5wide::kExtra<first){r[16]=0;r[17]=first-1;Blit(r,d,gfx,put,mk5wide::kLayerWidth);}
-    if(hi+mk5wide::kExtra>last){r[16]=last;r[17]=mk5wide::kLayerWidth-1;Blit(r,d,gfx,put,mk5wide::kLayerWidth);}
+    // The draw record: each part drawn is the draw at its layer x within that part's clip.
+    const auto blit=[&]{
+        if(wide.book.On()){
+            const unsigned slot=(r[8]>>8)&0x7f;
+            const auto cls=actor?mk5draw::Class::shadow:e.fixed?mk5draw::Class::fixed:e.layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;
+            auto rec=Record(r,d,wide.booked[slot]?wide.booked_pointer[slot]:WidePalette(slot),cls,e.fixed);
+            rec.layer=true;rec.booked=wide.booked[slot];wide.Author(wide.book.Add(rec));
+        }
+        Blit(r,d,gfx,put,mk5wide::kLayerWidth);
+    };
+    if((wide.whole || unmade) && !e.fixed){r[16]=0;r[17]=mk5wide::kLayerWidth-1;blit();return;}
+    if(lo+mk5wide::kExtra<first){r[16]=0;r[17]=first-1;blit();}
+    if(hi+mk5wide::kExtra>last){r[16]=last;r[17]=mk5wide::kLayerWidth-1;blit();}
     if(e.fixed && hi+mk5wide::kExtra>first && lo+mk5wide::kExtra<last){   // its arcade pixels are the HUD's
         r[16]=first;r[17]=last-1;Blit(r,d,gfx,[&](size_t dest,uint16_t){if(dest<wide.fixed.size())wide.fixed[dest]|=mk5wide::Layer<uint8_t>::kFixed;},mk5wide::kLayerWidth);
     }
@@ -441,6 +475,7 @@ void Mk5LiveVideo::CpuWrite(uint32_t bit,unsigned width,uint32_t value,bool draw
         auto& dest=m.vram.at(index);dest=data_bank?uint16_t(((value>>b)&255)|(((regs[8]>>shift)&255)<<8)):uint16_t((dest&255)|(((value>>b)&255)<<8));
         if(!blood_layer.empty())blood_layer[index]=0;
         if(!backdrop.empty())backdrop[index]&=~backdrop_owner;
+        wide.VramAuthor(index,mk5draw::kCpu);
         if(draw)wide.Mirror(m.vram,index,1);
     }
     const auto first=bit/8;
@@ -458,6 +493,7 @@ uint32_t Mk5LiveVideo::FillXY(ResetTrace& s){
     s.status|=0x02000000;for(unsigned y=0;y<127;++y){
         size_t index=(base+y*s.b[3])>>3;
         std::copy(di.shiftreg.begin(),di.shiftreg.end(),m.vram.begin()+index);
+        if(wide.book.On())std::fill_n(wide.book.vram.begin()+index,di.shiftreg.size(),mk5draw::kClear);
         wide.Mirror(m.vram,index,di.shiftreg.size());wide.MarkCleared(index);
         if(!blood_layer.empty())std::fill_n(blood_layer.begin()+index,di.shiftreg.size(),0);
         if(!backdrop.empty()){

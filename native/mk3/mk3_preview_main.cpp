@@ -195,6 +195,34 @@ struct WideChecks {
         previous = layer.notes_done;
     }
 };
+// A shown wide frame rebuilt at 1x from its draw record (as MK1's mk5_widescreen_tests.cpp Rebuild): each draw's art
+// decoded from its key alone, placed where the record says (layer columns, or VRAM ones moved by dx), with the layer's
+// booked mark; compared with the pen the layer showed at every pixel the draw is the last writer of (a layer row can
+// show on more than one line). Returns the differing pixels; unplaced: drawn pixels the record cannot place.
+uint64_t Rebuild(const mk5draw::Frame& f, const std::vector<uint8_t>& gfx, uint64_t& unplaced) {
+    constexpr size_t W = mk3::Scanout::kWideWidth;
+    std::vector<std::vector<size_t>> lines(512);
+    for (size_t y = 0; y < f.row.size(); ++y) if (f.row[y] < 512) lines[f.row[y]].push_back(y);
+    std::vector<uint32_t> canvas(f.writer.size(), ~0u);
+    std::map<std::tuple<uint32_t, uint32_t, uint16_t, uint16_t, uint16_t>, mk5draw::Piece> pieces;
+    for (size_t k = 0; k < f.draws.size(); ++k) {
+        const auto& d = f.draws[k];
+        const uint32_t me = uint32_t(mk5draw::kFirst + k);
+        auto [it, fresh] = pieces.try_emplace({d.art.source, d.art.palette, d.art.width, d.art.height, d.art.command});
+        if (fresh) it->second = mk5draw::Decode(d.art, gfx);
+        const bool placed = mk5draw::Place(d, it->second, d.layer ? W : 512, [&](size_t index, uint16_t pen) {
+            const size_t row = d.layer ? index / W : index >> 9;
+            const int col = d.layer ? int(index % W) : int(index & 511) + d.dx;
+            if (row >= 512 || col < 0 || col >= int(W)) return;
+            for (const size_t y : lines[row])
+                if (const size_t at = y * W + size_t(col); f.writer[at] == me) canvas[at] = uint32_t(pen | (d.booked ? mk5wide::Layer<uint16_t>::kBooked : 0));
+        });
+        if (!placed) for (const uint32_t w : f.writer) unplaced += w == me;
+    }
+    uint64_t differ = 0;
+    for (size_t i = 0; i < f.writer.size(); ++i) if (f.writer[i] >= mk5draw::kFirst) differ += canvas[i] != f.pen[i];
+    return differ;
+}
 const char* KindName(mk3::Unverified k) {
     static const char* names[] = {"tms_block", "tms_edge", "adsp_block", "adsp_edge", "dma_path", "irq_path", "device_path"};
     return names[unsigned(k)];
@@ -313,6 +341,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         if (widescreen) {
             wide->Attach(b, layers.get(), &cpu_tap, &layers->blood); scanout.EnableWide(&wide->layer, true);
             scanout.wide_dim = [&wide] { return wide->Dim(); };
+            scanout.wide_fades = [&wide](std::array<uint16_t, 128>& to) { wide->Fades(to); };
         }
         mk3::Wide* state_wide = widescreen ? wide.get() : nullptr;
         WideChecks wide_checks;
@@ -451,7 +480,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             if (widescreen && s.wide_presentation.size() == size_t(mk3::Scanout::kWideWidth) * mk3::Scanout::kFrameHeight) {
                 auto boxes = frame_boxes;   // the world's boxes move with the window
                 for (auto& box : boxes) box.x += mk5wide::kWideMargin - s.wide_shift;
-                window->Present(s.wide_presentation, mk3::Scanout::kWideWidth, mk3::Scanout::kFrameHeight, s.wide_backdrop, s.wide_fighters, boxes);
+                window->Present(s.wide_presentation, mk3::Scanout::kWideWidth, mk3::Scanout::kFrameHeight, s.wide_backdrop, s.wide_fighters, boxes, s.draw_frame());
                 return;
             }
             window->Present(shown, mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight, backdrop_shown, fighters_shown, frame_boxes);   // paced to the 146234-clock raster
@@ -559,7 +588,16 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                             }
                             std::printf("%s[%u,%d,%d]", k ? "," : "", unsigned(l.bands_done[k].layer), left, right);
                         }
-                        std::printf("]}");
+                        std::printf("]");
+                        // The draw record (TRIUNIT_DRAW_RECORD): the frame rebuilt from it: draws, differ, unplaced, pixels per writer.
+                        if (const auto& f = s.draw_frame(); f.serial) {
+                            uint64_t unplaced = 0;
+                            const uint64_t differ = Rebuild(f, b.o.blitter.gfx, unplaced);
+                            std::printf(",\"record\":[%zu,%llu,%llu", f.draws.size(), (unsigned long long)differ, (unsigned long long)unplaced);
+                            for (const uint64_t c : f.count) std::printf(",%llu", (unsigned long long)c);
+                            std::printf("]");
+                        }
+                        std::printf("}");
                     }
                     if (mk5hitbox::enabled) {
                         std::printf(",\"boxes\":[");

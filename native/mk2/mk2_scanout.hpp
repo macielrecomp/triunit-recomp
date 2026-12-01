@@ -36,6 +36,8 @@ class Scanout {
     bool wide_present_=false;std::vector<int16_t> wide_source_work_,wide_source_;
     std::vector<uint32_t> wide_blood_work_,wide_blood_;   // the floor stain on a kRaw pixel (0: none), dimmed as the frame's
     std::vector<uint32_t> wide_presentation_,wide_backdrop_;mk5presentation::FighterFrame wide_fighters_;
+    // The draw record of the wide frame (mk5_draw_record.hpp), sampled with it; not state (a load drops the frame begun).
+    mk5draw::Sampler draw_sampler_;mk5draw::Frame draw_frame_;
     void ComposeWide(){
         const size_t n=size_t(kWideWidth)*height_;const int move=int(kWideWidth-width_)/2-wide_shift_;
         const bool backdrop=!backdrop_.empty(),fighters=fighters_.serial!=0,fighter_backdrop=fighters&&!fighters_.backdrop.empty();
@@ -83,6 +85,7 @@ class Scanout {
         if(present)a(wide_work_,wide_,wide_added_work_,wide_added_,wide_centre_work_,wide_centre_,wide_source_work_,wide_source_,wide_blood_work_,wide_blood_,
                      wide_shift_work_,wide_shift_,wide_whole_work_,wide_whole_);
         if constexpr(A::reading){
+            draw_sampler_.valid=false;
             const size_t n=size_t(kWideWidth)*height_;
             if(!enabled){wide_work_.clear();wide_.clear();wide_source_work_.clear();wide_source_.clear();wide_blood_work_.clear();wide_blood_.clear();}
             else if(!present){   // a state saved without widescreen: blank wide frames until the next one completes
@@ -122,6 +125,7 @@ public:
     const std::vector<uint32_t>& wide_presentation() const { return wide_presentation_; }
     const std::vector<uint32_t>& wide_backdrop_pixels() const { return wide_backdrop_; }
     const mk5presentation::FighterFrame& wide_fighter_frame() const { return wide_fighters_; }
+    const mk5draw::Frame& draw_frame() const { return draw_frame_; }   // the last complete wide frame's draw record (serial 0: none)
     // Sample live memory before DPYADR advances; never rebuild past rows from final VRAM.
     void Line(const BoardBootControls& board, const BootVideo& video) {
         const auto& io=board.io;
@@ -145,7 +149,8 @@ public:
                     // A picture that ends short of the arcade's edge on a straight edge has its soft side start where it
                     // ends (mk5wide::StraightEnd): no black bar between the two.
                     mk5wide::SoftMargins(wide_work_.data(),height_,mk5wide::StraightEnd(wide_work_.data(),height_,mk5wide::kSoftSkip),
-                                         [&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}});
+                                         [&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}
+                                             if(draw_sampler_.valid)draw_sampler_.work.writer[i]=mk5draw::kGenerated;});
                 }
                 if(wide_on_){wide_=wide_work_;wide_audit_=wide_audit_work_;wide_added_=wide_added_work_;wide_centre_=wide_centre_work_;
                     wide_shift_=wide_shift_work_;wide_whole_=wide_whole_work_;wide_soft_=wide_soft_work_;}
@@ -157,6 +162,8 @@ public:
                 if(scenery_visible_)backdrop_=backdrop_work_;
                 else backdrop_.clear();
                 ++frames_;
+                if(draw_sampler_.valid)video.WideFades(draw_sampler_.work.fade);
+                draw_sampler_.Complete(frames_,draw_frame_);   // serial 0 when the frame has no record (begun before a load)
                 if(fighter_capture_started_){
                     fighter_work_.Complete(frames_,fighters_);
                     if(fighters_.serial)for(const auto pixel:fighter_blood_)
@@ -215,7 +222,9 @@ public:
             const unsigned margin=(kWideWidth-width_)/2;
             const bool layer=video.WideEnabled();
             if(!rows_){wide_audit_work_={};wide_shift_work_=layer?video.wide.page_shift[(row>>17)&1]:0;wide_whole_work_=layer&&video.wide.page_whole[(row>>17)&1];
-                wide_soft_work_=layer&&video.wide.page_soft[(row>>17)&1];}
+                wide_soft_work_=layer&&video.wide.page_soft[(row>>17)&1];
+                if(layer&&video.wide.book.On())draw_sampler_.Begin(size_t(kWideWidth)*height_,height_);else draw_sampler_.valid=false;}
+            if(draw_sampler_.valid)draw_sampler_.work.row[rows_]=uint16_t(row>>9);
             const int shift=wide_shift_work_;
             // The wide layer when the shadow pass composes it (BootVideo::EnableWide), else VRAM itself.
             const size_t base=size_t(row>>9)*mk5wide::kLayerWidth;   // the layer's line (mk5_wide.hpp)
@@ -240,6 +249,7 @@ public:
                 added+=side&&pen!=own;centre+=!wide_whole_work_&&!side&&pen!=own;
                 out[dest_x]=enabled?ExpandRgb555(pen&0x8000?video.wide.Colour(base+dest_x,pen,palette):palette[pen&0x7fff]):0xff000000;   // Layer::Book
                 if(enabled&&!shown)out[dest_x]=video.wide.debug&&!video.wide.written[base+dest_x]?mk5wide::kSentinel:mk5wide::kMasked;
+                if(draw_sampler_.valid)draw_sampler_.Pixel(video.wide.book,line+dest_x,video.wide.book.layer[base+dest_x],pen,enabled&&shown);
                 if(sources){
                     const int16_t source=!enabled?kBlank:same&&shown?int16_t(at):kRaw;
                     sources[dest_x]=source;

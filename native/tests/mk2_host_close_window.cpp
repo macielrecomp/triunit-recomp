@@ -25,7 +25,7 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
 // ("all"), and its width.
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
                         const std::vector<uint32_t>& backdrop,const mk5presentation::FighterFrame&,
-                        const std::vector<mk5training::Box>& boxes){
+                        const std::vector<mk5training::Box>& boxes,const mk5draw::Frame&){
     if(impl->closed)throw std::runtime_error("presentation submitted after window close");
     ++impl->presentations;
     if(!std::getenv("MK2_TEST_PRESENT_HASHES"))return;

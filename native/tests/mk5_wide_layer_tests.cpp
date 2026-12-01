@@ -137,12 +137,31 @@ void flash(){
     need(!listed({frame(0,false,false),frame(2,false,false),frame(3,false,false)}),"a texture that scrolls is not listed");
 }
 }
+// The draw record (mk5_draw_record.hpp) is no state: a save keeps a copy of the writers, a load of the same moment (the
+// serials it restores) takes it back, a load of another moment forgets them.
+struct Saving{static constexpr bool reading=false;template<class... T> void operator()(T&...){}};
+struct Loading{static constexpr bool reading=true;template<class... T> void operator()(T&...){}};
+void record(){
+    _putenv("TRIUNIT_DRAW_RECORD=1");
+    Layer<uint16_t> layer;layer.Enable(std::vector<uint16_t>(512*512,0),false);_putenv("TRIUNIT_DRAW_RECORD=");
+    need(layer.book.On(),"the switch turns the record on");
+    const auto draw=[&](uint16_t source){layer.Draw(Kind::shadow,0,1);mk5draw::Draw d;d.art.source=source;layer.Author(layer.book.Add(d));layer.Write(5,1);
+        return layer.book.layer[5];};
+    const uint32_t first=draw(1);Saving save;Loading load;
+    layer.LayerFields(save);const auto saved=layer.serial;
+    need(draw(2)!=first,"a later draw is the pixel's writer");
+    layer.serial=saved;layer.LayerFields(load);   // the file's serial, as a load restores it
+    need(layer.book.layer[5]==first && layer.book.At(first).art.source==1,"a load of the saved moment takes its writers back");
+    draw(3);layer.LayerFields(load);
+    need(layer.book.layer[5]==mk5draw::kUnknown,"a load of another moment forgets the writers");
+    Layer<uint16_t> plain;plain.Enable(std::vector<uint16_t>(512*512,0),false);need(!plain.book.On(),"off by default");
+}
 
 int main(){
-    try{check(false);check(true);texture();offset();dropped();straight();flash();}
+    try{check(false);check(true);texture();offset();dropped();straight();flash();record();}
     catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("wide layer: a line goes on from its own art, flat and dithered, with and without a nearer layer over its ends; "
                 "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; a short picture's soft side starts where it ends; "
-                "a margin that flashes alone is listed\n");
+                "a margin that flashes alone is listed; the draw record survives a load of its own moment only\n");
     return 0;
 }

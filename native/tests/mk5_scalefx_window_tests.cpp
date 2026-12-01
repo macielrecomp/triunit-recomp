@@ -102,10 +102,13 @@ int main(int argc,char** argv){try{
   // MK1_FILL stretches the frame over the whole window (1066 columns here) instead of its 16:9 area (903).
   for(const char* width:{"\"viewport_width\":903","\"viewport_width\":1066"}){
    SetEnvironmentVariableA("MK1_FILL",std::string(width).back()=='6'?"1":"0");
-   Mk5Window window(false,mk5wide::kAcross,mk5wide::kDown);window.Present(wide,534,254,{},frame);
-   const std::array<const char*,8> fields{"\"bicubic_fighter_validation_frames\":1","\"bicubic_stage_frames\":1","\"gpu_validation_frames\":1",
+   // The frame's draw record (mk5_draw_record.hpp): its pixels per last writer are counted in the log.
+   mk5draw::Frame draws;draws.serial=1;draws.count={1,2,3,4,5,10};
+   Mk5Window window(false,mk5wide::kAcross,mk5wide::kDown);window.Present(wide,534,254,{},frame,{},draws);
+   const std::array<const char*,11> fields{"\"bicubic_fighter_validation_frames\":1","\"bicubic_stage_frames\":1","\"gpu_validation_frames\":1",
                           "\"gpu_validation_mismatches\":0","\"bezel\":false",width,"\"viewport_height\":508",
-                          "\"physical_aspect\":\"wide\""};
+                          "\"physical_aspect\":\"wide\"","\"draw_record_frames\":1",
+                          "\"draw_record_pixels\":{\"unknown\":1,\"clear\":2,\"cpu\":3,\"generated\":4,\"hidden\":5,\"draw\":10}","\"draw_record_share\":0.5"};
    const auto complete=[&](const std::string& report){
     return std::all_of(fields.begin(),fields.end(),[&](const char* field){return report.find(field)!=std::string::npos;});};
    const auto deadline=GetTickCount64()+5000;std::string report;

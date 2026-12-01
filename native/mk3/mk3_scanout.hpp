@@ -86,6 +86,11 @@ struct Scanout {
     const mk5wide::Layer<uint16_t>* wide = nullptr;
     bool wide_present = false;
     std::function<unsigned()> wide_dim;   // the game's fade at the VBLANK, of 256 (mk3::Wide::Dim), for the colours the layer took from the ROM
+    // The draw record of the wide frame (mk5_draw_record.hpp; TRIUNIT_DRAW_RECORD), sampled with it; not state (a load
+    // drops the frame begun). wide_fades: each palette slot's fade at the VBLANK (mk3::Wide::Fades).
+    mk5draw::Sampler draw_sampler; mk5draw::Frame draw_frame_;
+    std::function<void(std::array<uint16_t, 128>&)> wide_fades;
+    const mk5draw::Frame& draw_frame() const { return draw_frame_; }   // the last complete wide frame's record (serial 0: none)
     std::vector<uint32_t> wide_pens, wide_frame;   // kWideWidth x kFrameHeight: pen codes; 0xffRRGGBB (raw colours, soft sides)
     std::vector<int16_t> wide_source;
     std::vector<uint16_t> wide_blood;              // the floor stain on a kRaw pixel (RGB555 | 8000h; 0: none)
@@ -100,6 +105,7 @@ struct Scanout {
     // Save-state fields: the lines taken so far (a state is saved inside a frame); a state saved with widescreen and read
     // without it is passed over, one saved without it leaves the wide frame as it stands until the next one.
     template<class A> void WideFields(A& a) {
+        if constexpr (A::reading) draw_sampler.valid = false;
         bool saved = wide != nullptr;
         a(saved);
         if (!saved) return;
@@ -121,7 +127,10 @@ struct Scanout {
             wide_shift_work = have ? layer.page_shift[page] : 0; wide_whole_work = have && layer.page_whole[page];
             wide_soft_work = have && layer.page_soft[page];
             wide_centre_work = wide_filled_work = 0; wide_audit_work = {};
+            if (layer.book.On()) draw_sampler.Begin(size_t(kWideWidth) * kFrameHeight, kFrameHeight); else draw_sampler.valid = false;
         }
+        const bool record = draw_sampler.valid;
+        if (record) draw_sampler.work.row[size_t(y)] = uint16_t(row_base >> 9);
         const int shift = wide_shift_work;
         const size_t base = (row_base >> 9) * size_t(kWideWidth), line = size_t(y) * kWideWidth;
         const uint16_t* row = vram.data() + row_base;
@@ -137,6 +146,7 @@ struct Scanout {
                 const bool arcade = on && hud >= 0 && hud < kFrameWidth;
                 out[x] = arcade ? uint32_t(row[(col + unsigned(hud)) & 0x1ff] & 0x7fff) : kWideBlank;
                 sources[x] = arcade ? int16_t(hud) : kBlank; bloods[x] = 0;
+                if (record) draw_sampler.Pixel(layer.book, line + size_t(x), mk5draw::kUnknown, 0, arcade);
                 continue;
             }
             const uint16_t pen = pens[x];
@@ -151,6 +161,7 @@ struct Scanout {
                               (soft ? kWideSoftFlag : 0);
             sources[x] = same && shown && !soft ? int16_t(at) : kRaw;
             bloods[x] = !same && shown && !soft && stains ? stains[x] : uint16_t(0);
+            if (record) draw_sampler.Pixel(layer.book, line + size_t(x), layer.book.layer[base + size_t(x)], pen, shown);
         }
         if (have) layer.AuditRow(wide_audit_work, unsigned(row_base >> 9));
     }
@@ -207,7 +218,10 @@ struct Scanout {
         // one column) starts its soft side where it ends, as MK1's select screen does (mk5wide::SoftMargins, join).
         // Dark ragged ends (the continue screen's doors closing) stay the arcade's.
         if (wide_soft_work && !filled)
-            mk5wide::SoftMargins(wide_frame.data(), unsigned(kFrameHeight), mk5wide::StraightEnd(wide_frame.data(), unsigned(kFrameHeight), kWideShort), [&](size_t i) { wide_source[i] = kRaw; wide_blood[i] = 0; }, kWideShort);
+            mk5wide::SoftMargins(wide_frame.data(), unsigned(kFrameHeight), mk5wide::StraightEnd(wide_frame.data(), unsigned(kFrameHeight), kWideShort), [&](size_t i) { wide_source[i] = kRaw; wide_blood[i] = 0;
+                if (draw_sampler.valid) draw_sampler.work.writer[i] = mk5draw::kGenerated; }, kWideShort);
+        if (draw_sampler.valid && wide_fades) wide_fades(draw_sampler.work.fade);
+        draw_sampler.Complete(frames + 1, draw_frame_);   // serial 0 when the frame has no record
         wide_shift = wide_shift_work; wide_whole = wide_whole_work; wide_soft = wide_soft_work;
         wide_centre = wide_centre_work; wide_filled = wide_filled_work; wide_audit = wide_audit_work;
         if (!wide_present || presentation.size() != frame.size()) return;

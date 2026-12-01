@@ -231,7 +231,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                             const int move=int(Mk5Scanout::kWideWidth-screen->width())/2;
                             for(auto& box:world)box.x+=move;
                             window->Present(screen->wide_presentation(),Mk5Scanout::kWideWidth,screen->height(),
-                                            screen->wide_backdrop_pixels(),screen->wide_fighter_frame(),world);
+                                            screen->wide_backdrop_pixels(),screen->wide_fighter_frame(),world,screen->draw_frame());
                         }else window->Present(screen->pixels(),screen->width(),screen->height(),
                                               screen->backdrop_pixels(),screen->fighter_frame(),boxes());
                     };

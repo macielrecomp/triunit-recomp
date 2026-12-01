@@ -408,6 +408,7 @@ public:
                 out.video.wide_mirror=out.video.WideEnabled() && (own==walk.end() || !out.video.wide_walk_drawn);
                 out.video.wide_mirror_world=s.next_pc!=mk2::wide::kDrain || own!=walk.end();
                 if(own!=walk.end())walk.erase(own);
+                WideSlots();
                 const auto pixels = out.video.StartDma(value, s.board, program.graphics,draw.scenery,draw.fighter);
                 out.video.wide_mirror=false;
                 machine.ScheduleDma(pixels, dma_start_offset);
@@ -817,6 +818,13 @@ public:
             s.b[2] = (s.b[2] & 0xffff) | (uint32_t(uint16_t((s.b[2] >> 16) + (s.b[7] >> 16))) << 16);
         }
         Finish(fill_remaining_ ? s.next_pc : next, cycles);
+    }
+    // The draw record (mk5_draw_record.hpp): the ROM palette each slot holds now (BootVideo::wide_slots), as WideBooked reads it.
+    void WideSlots(){
+        if(!out.video.wide.book.On())return;
+        out.video.wide_rom=&program.bytes;
+        for(unsigned slot=0;slot<mk2::wide::kPaletteSlots;++slot){const size_t i=(mk2::wide::kPaletteTable+slot*mk2::wide::kPaletteEntry-0x01000000)/16;
+            out.video.wide_slots[slot]=out.main_ram[i]|uint32_t(out.main_ram[i+1])<<16;}
     }
     // A shadow entry in a palette slot that the pass itself booked for another palette (BootVideo::wide_palettes): its colours
     // come from the ROM (mk5wide::Layer::Book); true (left out) when the slot holds no ROM palette.

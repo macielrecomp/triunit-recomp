@@ -48,8 +48,11 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             }
             if(wide_video){
                 if(wide_soft_work&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
-                    mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}});
+                    mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
+                        if(draw_sampler.valid)draw_sampler.work.writer[i]=mk5draw::kGenerated;});
                 }
+                if(draw_sampler.valid)wide_video->WideFades(draw_sampler.work.fade);
+                draw_sampler.Complete(frames_,draw_frame_);   // serial 0 when the frame has no record (begun before a load)
                 wide_complete=wide_work;wide_centre_=wide_centre_work;wide_audit_=wide_audit_work;wide_shift_=wide_shift_work;wide_whole_=wide_whole_work;wide_soft_=wide_soft_work;
                 if(wide_present){wide_source=wide_source_work;wide_blood=wide_blood_work;wide_stale=true;}
             }
@@ -100,7 +103,9 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         if(wide_present){wide_source_work.assign(n,kBlank);wide_blood_work.assign(n,0);}
         wide_audit_work={};wide_shift_work=layer.Enabled()?layer.page_shift[(row>>17)&1]:0;wide_whole_work=layer.Enabled()&&layer.page_whole[(row>>17)&1];
         wide_soft_work=layer.Enabled()&&layer.page_soft[(row>>17)&1];wide_dim_work=wide_video->WideDim();
+        if(layer.book.On())draw_sampler.Begin(n,height_);else draw_sampler.valid=false;
     }
+    if(draw_sampler.valid)draw_sampler.work.row[rows_]=uint16_t(row>>9);
     const int shift=wide_shift_work;
     const size_t base=size_t(row>>9)*mk5wide::kLayerWidth;   // the layer's line (mk5_wide.hpp)
     for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){
@@ -118,6 +123,7 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
            layer.written[at]>layer.page_start[(row>>17)&1])++wide_audit_work.filled;
         wide_work[dest]=enabled?expand_rgb(pen&0x8000?layer.Colour(at,pen,memory.palette.data(),wide_dim_work):memory.palette.at(pen&0x7fff)):0;   // Layer::Book
         if(enabled && !shown)wide_work[dest]=layer.debug && !layer.written[at]?mk5wide::kSentinel:mk5wide::kMasked;
+        if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,layer.book.layer[at],pen,enabled && shown);
         if(!wide_present)continue;
         const int16_t source=!enabled?kBlank:same && shown?int16_t(column):kRaw;
         wide_source_work[dest]=source;

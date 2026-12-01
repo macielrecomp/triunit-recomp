@@ -54,7 +54,32 @@ struct Run{
     uint64_t parallax_checked=0,parallax_differ=0;std::map<std::tuple<int,int,int>,Coverage> coverage;
     std::map<std::tuple<int,int,int>,std::map<int,std::array<int,2>>> pace;   // arena limits, scenery list -> world camera -> the list's camera, the frame
     uint64_t pace_checked=0,pace_off=0,ring=0;   // ring: copies of a wrapping far-plane part staged (Mk5LiveVideo::WideRing)
+    uint64_t wide_hash=14695981039346656037ull;   // every presented wide frame (the draw record must not change it)
+    // The draw record (WIDE_DRAW_RECORD): frames with one, their pixels per writer, and of the drawn ones those the record
+    // rebuilt to another pen or not at all (mk5draw::Decode and Place from the record alone, against the layer's pen).
+    uint64_t record_frames=0,record_differ=0,record_unplaced=0;std::array<uint64_t,6> record_pixels{};
 };
+// A shown frame rebuilt at 1x from its draw record: each draw's art decoded from its key alone, placed where the record
+// says (layer columns, or VRAM ones moved by dx), with the layer's booked mark; compared with the pen the layer showed at
+// every pixel the draw is the last writer of. Returns the differing pixels; unplaced: drawn pixels the record cannot place.
+uint64_t Rebuild(const mk5draw::Frame& f,const std::vector<uint8_t>& gfx,unsigned W,uint64_t& unplaced){
+    std::vector<int> line(512,-1);for(size_t y=0;y<f.row.size();++y)line[f.row[y]]=int(y);
+    std::vector<uint32_t> canvas(f.writer.size(),~0u);std::map<std::tuple<uint32_t,uint32_t,uint16_t,uint16_t,uint16_t>,mk5draw::Piece> pieces;
+    for(size_t k=0;k<f.draws.size();++k){
+        const auto& d=f.draws[k];const uint32_t me=uint32_t(mk5draw::kFirst+k);
+        auto [it,fresh]=pieces.try_emplace({d.art.source,d.art.palette,d.art.width,d.art.height,d.art.command});
+        if(fresh)it->second=mk5draw::Decode(d.art,gfx);
+        const bool placed=mk5draw::Place(d,it->second,d.layer?mk5wide::kLayerWidth:512,[&](size_t index,uint16_t pen){
+            const size_t row=d.layer?index/mk5wide::kLayerWidth:index>>9;const int col=d.layer?int(index%mk5wide::kLayerWidth):int(index&511)+d.dx;
+            if(row>=512||line[row]<0||col<0||col>=int(W))return;
+            const size_t at=size_t(line[row])*W+size_t(col);
+            if(f.writer[at]==me)canvas[at]=uint32_t(pen|(d.booked?mk5wide::Layer<uint8_t>::kBooked:0));});
+        if(!placed)for(size_t i=0;i<f.writer.size();++i)unplaced+=f.writer[i]==me;
+    }
+    uint64_t differ=0;
+    for(size_t i=0;i<f.writer.size();++i)if(f.writer[i]>=mk5draw::kFirst)differ+=canvas[i]!=f.pen[i];
+    return differ;
+}
 Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,const std::vector<uint16_t>& cmos,bool widescreen){
     auto program=LoadMk5Program(root/"roms");auto graphics=LoadMk5GlyphBank(root/"roms");
     const auto rom=root/"roms/mk1";
@@ -93,6 +118,16 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
         uint64_t state=Fnv(Fnv(Fnv(Fnv(kBasis,s.a),s.b),m.ram),m.vram);state=Fnv(Fnv(state,m.palette),std::array<uint64_t,2>{s.reference_cycles,s.status});
         run.frames.push_back({state,Fnv(Fnv(Fnv(kBasis,screen.pixels()),screen.backdrop_pixels()),layers)});
         if(!widescreen)continue;
+        run.wide_hash=Fnv(run.wide_hash,screen.wide_presentation());
+        if(const auto& f=screen.draw_frame();f.serial){
+            ++run.record_frames;for(size_t k=0;k<f.count.size();++k)run.record_pixels[k]+=f.count[k];
+            uint64_t unplaced=0;const uint64_t differ=Rebuild(f,graphics.graphics,W,unplaced);run.record_differ+=differ;run.record_unplaced+=unplaced;
+            if(const char* list=std::getenv("WIDE_DRAW_FRAMES");(differ&&run.record_differ==differ)||(list&&(","+std::string(list)+",").find(","+std::to_string(before)+",")!=std::string::npos)){
+                std::cerr<<"record frame "<<before<<" draws "<<f.draws.size()<<" differ "<<differ<<" unplaced "<<unplaced;
+                for(size_t k=0;k<f.count.size();++k)std::cerr<<" "<<mk5draw::kWriterNames[k]<<" "<<f.count[k];
+                std::cerr<<char(10);
+            }
+        }
         // 2: the centre, raw and presented (pixels and backdrop).
         const unsigned X=screen.width(),H=screen.height(),margin=(W-X)/2;
         const auto& wide=screen.wide_pixels();const auto& p=screen.wide_presentation();const auto& b=screen.wide_backdrop_pixels();
@@ -253,6 +288,8 @@ int wmain(int argc,wchar_t** argv){
     try{
         check(argc==4,"usage: root tape seed");
         _wputenv(L"TRIUNIT_WIDE_DEBUG=1");
+        const bool record=std::getenv("WIDE_DRAW_RECORD");   // the draw record on (mk5_draw_record.hpp): rebuilt and counted
+        if(record)_wputenv(L"TRIUNIT_DRAW_RECORD=1");
         std::ifstream timeline(argv[2]);check(bool(timeline),"missing legal tape");std::string header;std::getline(timeline,header);
         std::vector<uint32_t> tape;unsigned frame,duration;uint32_t mask;
         while(timeline>>frame>>duration>>mask){if(tape.size()<frame+duration)tape.resize(frame+duration);for(unsigned k=0;k<duration;++k)tape[frame+k]=mask;}
@@ -269,7 +306,10 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<"{\"frames\":"<<wide.frames.size()<<",\"fight_frames\":"<<wide.fight_frames<<",\"centre_differ\":"<<wide.centre
                  <<",\"presented_differ\":"<<wide.presented<<",\"filled\":"<<wide.filled<<",\"joined\":"<<wide.joined<<",\"masked_frames\":"<<wide.masked_frames<<",\"shifted_frames\":"<<wide.shifted_frames<<",\"shifted_differ\":"<<wide.shifted_differ
                  <<",\"shifted_masked\":"<<wide.shifted_masked<<",\"still_checked\":"<<wide.still_checked<<",\"still_moved\":"<<wide.still_moved<<",\"fight\":"<<Json(wide.fight)<<",\"other\":"<<Json(wide.other)
-                 <<",\"streamer_skips\":"<<wide.streamer_skips<<",\"ring\":"<<wide.ring<<",\"pace_checked\":"<<wide.pace_checked<<",\"pace_off\":"<<wide.pace_off<<",\"parallax_checked\":"<<wide.parallax_checked<<",\"parallax_differ\":"<<wide.parallax_differ<<",\"coverage\":[";
+                 <<",\"streamer_skips\":"<<wide.streamer_skips<<",\"ring\":"<<wide.ring<<",\"pace_checked\":"<<wide.pace_checked<<",\"pace_off\":"<<wide.pace_off<<",\"parallax_checked\":"<<wide.parallax_checked<<",\"parallax_differ\":"<<wide.parallax_differ
+                 <<",\"wide_hash\":\""<<std::hex<<wide.wide_hash<<std::dec<<"\",\"record_frames\":"<<wide.record_frames<<",\"record_differ\":"<<wide.record_differ<<",\"record_unplaced\":"<<wide.record_unplaced<<",\"record_pixels\":{";
+        for(size_t k=0;k<wide.record_pixels.size();++k)std::cout<<(k?",":"")<<"\""<<mk5draw::kWriterNames[k]<<"\":"<<wide.record_pixels[k];
+        std::cout<<"},\"coverage\":[";
         bool first=true;
         for(const auto& [key,c]:wide.coverage){
             std::cout<<(first?"":",")<<"["<<std::get<0>(key)<<","<<std::get<1>(key)<<","<<std::get<2>(key)<<","<<c.frames<<","<<c.camera_low<<","<<c.camera_high<<","<<c.left<<","<<c.right<<"]";first=false;
@@ -284,6 +324,7 @@ int wmain(int argc,wchar_t** argv){
         check(!wide.still_moved,"6: a scenery plane moved while the camera stood still");
         check(!wide.masked_frames,"7: a lit fight frame masks part of its margins");
         check(!wide.pace_off,"12: a far plane does not move at an even pace");
+        check(!record || (wide.record_frames && !wide.record_differ),"the draw record does not rebuild the shown wide frame");
         check(!wide_only,"WIDE_ONLY: diagnostic run, criterion 1 not checked");
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

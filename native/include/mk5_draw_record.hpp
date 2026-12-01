@@ -1,0 +1,183 @@
+#pragma once
+// The draw record (Remastered, plan 2026-11-30 "8x em tudo", F1): every DMA draw that reaches the picture, kept as the
+// art it shows (its key) and where the board put it, and per pixel of the wide layer and of VRAM its last writer, so
+// the presenter can tell which art each shown pixel is. Read-only: it never changes VRAM, the layer, timing or the
+// game, and it is no part of a save state (a load forgets the writers: their pixels show as unknown until drawn again).
+// On with TRIUNIT_DRAW_RECORD set when the wide layer is enabled (mk5_wide.hpp), off by default.
+// The three boards' DMA (MK1, MK2, MK3) is MAME's dma_draw: Decode reads a draw's art from its key alone and Place puts
+// it where the record says, so a frame rebuilt from the record proves the record whole.
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <unordered_map>
+#include <vector>
+
+namespace mk5draw {
+// A pixel's last writer: these, or kFirst + a record (Book) / a Frame's draw index.
+enum Writer : uint32_t { kUnknown = 0, kClear = 1, kCpu = 2, kGenerated = 3, kHidden = 4, kFirst = 5 };
+inline constexpr const char* kWriterNames[] = {"unknown", "clear", "cpu", "generated", "hidden", "draw"};
+// The draw's class, from what each game's product already tells (no new ROM fact).
+enum class Class : uint8_t { none, scenery, fighter, shadow, fixed, fill };
+
+// The art: graphics bit offset (folded), size, and the command bits that change the pixels (bpp, the per-row skip
+// compression and its shifts, the zero/nonzero ops); palette: the ROM pointer of the palette its slot holds (0: none
+// known, the draw has no key). The constant colour, flips, clip and skips are not the art's.
+struct Art {
+    uint32_t source = 0, palette = 0;
+    uint16_t width = 0, height = 0, command = 0;
+    static constexpr uint16_t kBits = 0x7f8f;
+    bool operator==(const Art& o) const { return source == o.source && palette == o.palette && width == o.width && height == o.height && command == o.command; }
+};
+struct Draw {
+    Art art;
+    uint16_t command = 0;                       // the whole command (flips 0x30, start/end skip encoding 0x40)
+    uint16_t x = 0, y = 0;                      // x 10 bits, y 9 bits, in the target's columns and rows
+    uint16_t left = 0, right = 0, top = 0, bottom = 0, lrskip = 0, xstep = 0x100, ystep = 0x100;
+    uint16_t pal = 0, colour = 0;               // pal: slot << 8; colour: pal | the constant colour
+    bool booked = false;                        // the layer's pen carries mk5wide::Layer::kBooked (ROM colours)
+    bool layer = false;                         // target: the wide layer (stride kLayerWidth), else VRAM (stride 512)
+    int16_t dx = 0;                             // VRAM target: layer column = VRAM column + dx
+    Class cls = Class::none;
+    bool fixed = false;                         // screen-fixed (the HUD's)
+    uint32_t frame = 0;                         // the build it belongs to (Book::frame)
+    uint64_t order = 0;                         // the board's order of the draws
+};
+// The graphics a draw reads: bits LSB first, two bytes at a time as the boards' EXTRACTGEN.
+inline unsigned Bits(const std::vector<uint8_t>& gfx, uint64_t bit, unsigned mask) {
+    const size_t at = size_t(bit >> 3);
+    if (at + 1 >= gfx.size()) return 0;
+    return ((unsigned(gfx[at]) | unsigned(gfx[at + 1]) << 8) >> (bit & 7)) & mask;
+}
+// The art decoded: width x height pixel values, kAbsent where a compressed row stores none.
+struct Piece { uint16_t width = 0, height = 0; std::vector<uint16_t> pixels; };
+inline constexpr uint16_t kAbsent = 0xffff;
+inline Piece Decode(const Art& a, const std::vector<uint8_t>& gfx) {
+    Piece p{a.width, a.height, std::vector<uint16_t>(size_t(a.width) * a.height, kAbsent)};
+    const unsigned bpp = (a.command >> 12) & 7 ? (a.command >> 12) & 7 : 8, mask = (1u << bpp) - 1;
+    const bool skip = a.command & 0x80, fill = (a.command & 15) == 12;
+    uint64_t bit = a.source;
+    for (unsigned y = 0; y < a.height; ++y) {
+        unsigned pre = 0, end = a.width;
+        if (skip) {
+            const unsigned packed = Bits(gfx, bit, 0xff); bit += 8;
+            pre = (packed & 15) << ((a.command >> 8) & 3); const unsigned post = (packed >> 4) << ((a.command >> 10) & 3);
+            end = a.width > pre + post ? a.width - post : pre;
+        }
+        for (unsigned x = pre; x < end; ++x, bit += bpp) p.pixels[size_t(y) * a.width + x] = fill ? 0 : uint16_t(Bits(gfx, bit, mask));
+    }
+    return p;
+}
+// The board's placement of a decoded piece (MAME dma_draw): put(index, pen) for each word it stores, index = row * stride
+// + column as the board computes it. False for a scaled draw of compressed art (the board reads its skipped rows' headers
+// otherwise: not placed from the piece).
+template <class Put> bool Place(const Draw& d, const Piece& p, size_t stride, Put&& put) {
+    enum Op : uint8_t { kSkip, kCopy, kColour };
+    static constexpr Op zero_op[16] = {kSkip, kCopy, kSkip, kCopy, kColour, kColour, kColour, kColour, kSkip, kCopy, kSkip, kCopy, kColour, kColour, kColour, kColour};
+    static constexpr Op nonzero_op[16] = {kSkip, kSkip, kCopy, kCopy, kSkip, kSkip, kCopy, kCopy, kColour, kColour, kColour, kColour, kColour, kColour, kColour, kColour};
+    const uint16_t c = d.command;
+    const bool scale = d.xstep != 0x100 || d.ystep != 0x100;
+    if ((c & 15) == 0) return true;
+    if (scale && (c & 0x80)) return false;
+    const Op zero = zero_op[c & 15], nonzero = nonzero_op[c & 15];
+    const int xstep = scale ? d.xstep : 0x100, ystep = d.ystep, width_px = p.width, height = p.height << 8;
+    const int startskip = c & 0x40 ? (d.lrskip & 0xff) << 8 : 0, endskip = c & 0x40 ? d.lrskip >> 8 : d.lrskip;
+    int sy = d.y & 0x1ff;
+    for (int iy = 0; iy < height; iy += scale ? ystep : 0x100, sy = (c & 0x20 ? sy - 1 : sy + 1) & 0x1ff) {
+        const uint16_t* row = p.pixels.data() + size_t(iy >> 8) * p.width;
+        int ix = 0;
+        while (ix < width_px << 8 && row[ix >> 8] == kAbsent) ix += 0x100;   // the row's pre-skip (unscaled only)
+        int sx = (c & 0x10 ? d.x - (ix >> 8) : d.x + (ix >> 8)) & 0x3ff, end = width_px << 8;
+        while (end > ix && row[(end >> 8) - 1] == kAbsent) end -= 0x100;
+        if (sy < d.top || sy > d.bottom) continue;
+        if (ix < startskip) ix += ((startskip - ix) / xstep) * xstep;
+        end = std::min(end, (width_px - endskip) << 8);
+        for (; ix < end; ix += xstep, sx = (c & 0x10 ? sx - 1 : sx + 1) & 0x3ff) {
+            if (sx < d.left || sx > d.right) continue;
+            const uint16_t v = row[ix >> 8];
+            const Op op = v ? nonzero : zero;
+            if (op == kColour) put(size_t(sy) * stride + size_t(sx), d.colour);
+            else if (op == kCopy) put(size_t(sy) * stride + size_t(sx), uint16_t(d.pal | v));
+        }
+    }
+    return true;
+}
+
+// The records and the writers: ids kFirst + slot; a slot no pixel names any more is reused (Sweep).
+struct Book {
+    std::vector<Draw> slots;
+    std::vector<uint32_t> free, layer, vram;   // writers per layer pixel and per VRAM word
+    uint32_t frame = 0;uint64_t order = 0;size_t live = 0;
+    bool On() const { return !vram.empty(); }
+    void Enable(size_t layer_size, size_t vram_size) { *this = Book{}; layer.assign(layer_size, kUnknown); vram.assign(vram_size, kUnknown); }
+    void Forget() { if (!On()) return; slots.clear(); free.clear(); live = 0; std::fill(layer.begin(), layer.end(), kUnknown); std::fill(vram.begin(), vram.end(), kUnknown); }
+    const Draw& At(uint32_t id) const { return slots[id - kFirst]; }
+    uint32_t Add(Draw d) {
+        d.frame = frame; d.order = ++order;
+        if (free.empty() && slots.size() >= 2 * live + 4096) Sweep();
+        if (free.empty()) { slots.push_back(d); return uint32_t(kFirst + slots.size() - 1); }
+        const uint32_t id = free.back(); free.pop_back(); slots[id - kFirst] = d; return id;
+    }
+    // Records no pixel names are freed, but not the last kFresh added: a draw adds its records before its pixels name them.
+    static constexpr uint64_t kFresh = 16;
+    void Sweep() {
+        std::vector<uint8_t> used(slots.size());
+        for (const auto* w : {&layer, &vram}) for (const uint32_t id : *w) if (id >= kFirst) used[id - kFirst] = 1;
+        for (size_t k = 0; k < slots.size(); ++k) used[k] |= slots[k].order + kFresh > order;
+        free.clear();
+        for (size_t k = slots.size(); k--;) if (!used[k]) free.push_back(uint32_t(kFirst + k));
+        live = slots.size() - free.size();
+    }
+};
+
+// The game's fade of one palette slot, of 256: its colours' light in the palette RAM against the ROM palette it holds
+// (count colours; rom(k), ram(k) RGB555). kNoFade when the ROM palette has no light to compare.
+inline constexpr uint16_t kNoFade = 0xffff;
+template <class Rom, class Ram> uint16_t SlotFade(unsigned count, Rom&& rom, Ram&& ram) {
+    const auto light = [](unsigned c) { return (c >> 10 & 31) + (c >> 5 & 31) + (c & 31); };
+    unsigned was = 0, now = 0;
+    for (unsigned k = 0; k < count; ++k) { was += light(rom(k)); now += light(ram(k)); }
+    return was ? uint16_t(std::min(256u, now * 256 / was)) : kNoFade;
+}
+
+// A shown frame's record, made by the scanout with the picture: per shown pixel its writer (Writer, or kFirst + index
+// into draws) and its pen as the layer held it; per shown line its layer row; per palette slot the fade (SlotFade, or
+// kNoFade). serial: 0 when the frame has no record (off, or a frame begun before a load).
+struct Frame {
+    uint64_t serial = 0;
+    std::vector<Draw> draws;
+    std::vector<uint32_t> writer;
+    std::vector<uint16_t> pen, row;
+    std::array<uint16_t, 128> fade{};
+    std::array<uint64_t, 6> count{};   // the frame's pixels per writer (kWriterNames; hidden: masked, not shown)
+};
+// The scanout's side of a Frame being sampled: a line at a time, the records it names copied in (ids are reused after a
+// sweep, a frame's draws are not).
+struct Sampler {
+    Frame work;
+    std::unordered_map<uint32_t, uint32_t> index;
+    bool valid = false;
+    void Begin(size_t pixels, unsigned lines) {
+        work.draws.clear(); index.clear();
+        work.writer.assign(pixels, kHidden); work.pen.assign(pixels, 0); work.row.assign(lines, 0);
+        valid = true;
+    }
+    // One pixel of the frame: its writer in the book (shown: not masked).
+    void Pixel(const Book& b, size_t dest, uint32_t id, uint16_t pen, bool shown) {
+        work.pen[dest] = pen;
+        if (!shown || id < kFirst) { work.writer[dest] = shown ? id : uint32_t(kHidden); return; }
+        const auto [it, fresh] = index.try_emplace(id, uint32_t(work.draws.size()));
+        if (!fresh && work.draws[it->second].order != b.At(id).order) it->second = uint32_t(work.draws.size());   // the id was reused
+        if (it->second == work.draws.size()) work.draws.push_back(b.At(id));
+        work.writer[dest] = kFirst + it->second;
+    }
+    // The frame is complete: it becomes `to` (a frame begun before a load is no record).
+    void Complete(uint64_t serial, Frame& to) {
+        if (!valid) { to.serial = 0; return; }
+        work.count = {};
+        for (const uint32_t w : work.writer) ++work.count[std::min<uint32_t>(w, kFirst)];
+        work.serial = serial; std::swap(work, to); valid = false;
+    }
+};
+}

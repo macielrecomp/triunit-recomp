@@ -4,7 +4,7 @@ palette hash, the shown frame's hash, the centre against the arcade frame, the m
 the measured scenery layers and the floor's lines between builds whose arcade camera moved under a wide camera standing
 on its limit; per live chunk (about 17 frames) the RAM, CPU registers and cycles, and the arena's camera
 limits. The same replay without and with the layer must log the same game; the criteria are checked here."""
-import json,os,subprocess,sys
+import hashlib,json,os,subprocess,sys
 from collections import defaultdict
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
@@ -128,6 +128,31 @@ FRAME=r'''
                         right=std::min(right,std::max(0,std::min<int>(r.right,mk5wide::kLayerWidth)-(mk5wide::kWideMargin+mk5wide::kVisible)));}
                     accept_log<<"\t"<<b.layer<<":"<<left<<":"<<right;}
                 accept_log<<"\n";
+                if(accept_wide){   // the wide frame's hash and its draw record (WIDE_DRAW_RECORD), rebuilt at 1x as MK1's Rebuild
+                    // (native/tests/mk5_widescreen_tests.cpp): each draw's art decoded from its key alone and placed where the record
+                    // says (layer columns, or VRAM ones moved by dx), with the layer's booked mark, against the pen shown at every
+                    // pixel the draw is the last writer of; unplaced: drawn pixels the record cannot place.
+                    const auto& f=scanout.draw_frame();const bool record=f.serial==scanout.frames();uint64_t differ=0,unplaced=0;
+                    if(record){
+                        std::vector<int> line(512,-1);for(size_t y=0;y<f.row.size();++y)line[f.row[y]]=int(y);
+                        std::vector<uint32_t> canvas(f.writer.size(),~0u);std::map<std::tuple<uint32_t,uint32_t,uint16_t,uint16_t,uint16_t>,mk5draw::Piece> pieces;
+                        for(size_t k=0;k<f.draws.size();++k){
+                            const auto& d=f.draws[k];const uint32_t me=uint32_t(mk5draw::kFirst+k);
+                            auto [it,fresh]=pieces.try_emplace({d.art.source,d.art.palette,d.art.width,d.art.height,d.art.command});
+                            if(fresh)it->second=mk5draw::Decode(d.art,program.graphics);
+                            const bool placed=mk5draw::Place(d,it->second,d.layer?mk5wide::kLayerWidth:512,[&](size_t index,uint16_t pen){
+                                const size_t row=d.layer?index/mk5wide::kLayerWidth:index>>9;const int col=d.layer?int(index%mk5wide::kLayerWidth):int(index&511)+d.dx;
+                                if(row>=512||line[row]<0||col<0||col>=int(W))return;
+                                const size_t at=size_t(line[row])*W+size_t(col);
+                                if(f.writer[at]==me)canvas[at]=uint32_t(pen|(d.booked?mk5wide::Layer<uint16_t>::kBooked:0));});
+                            if(!placed)for(size_t i=0;i<f.writer.size();++i)unplaced+=f.writer[i]==me;
+                        }
+                        for(size_t i=0;i<f.writer.size();++i)if(f.writer[i]>=mk5draw::kFirst)differ+=canvas[i]!=f.pen[i];
+                    }
+                    accept_log<<"R\t"<<scanout.frames()<<"\t"<<fnv(basis,scanout.wide_pixels())<<"\t"<<record<<"\t"<<(record?f.draws.size():0)<<"\t"<<differ<<"\t"<<unplaced;
+                    for(size_t k=0;k<f.count.size();++k)accept_log<<"\t"<<(record?f.count[k]:0);
+                    accept_log<<"\n";
+                }
                 if(accept_wide&&a.outside&&std::getenv("ACCEPT_TRACE")&&accept_traced<40){
                     for(size_t i=0;i<mk5wide::kLayerSize&&accept_traced<40;++i){const int L=int(i%mk5wide::kLayerWidth);const auto& o=layer.origin[i];
                         if(!layer.Arcade(L)&&layer.Shown(i)&&(o.kind==mk5wide::Kind::real||o.kind==mk5wide::Kind::shadow)&&!o.Covers(L)){
@@ -170,6 +195,7 @@ def play(exe,tape,out,wide):
     (out/'inputs.txt').write_text(''.join(f'{t} {v}\n' for t,v in cap['inputs']));(out/'cmos.bin').write_bytes(cap['cmos'])
     env={**os.environ,'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']}
     if wide:env.update(TRIUNIT_WIDE='1',TRIUNIT_WIDE_DEBUG='1')
+    if wide and os.environ.get('WIDE_DRAW_RECORD'):env['TRIUNIT_DRAW_RECORD']='1'   # the draw record (mk5_draw_record.hpp): rebuilt and counted
     r=subprocess.run([str(exe),str(ROOT/'roms/mk2'),'--smoke',str(cap.get('end_cycles')),'replay',str(out),'2000000',str(out/'inputs.txt'),
                       str(out/'cmos.bin'),cap['cmos_sha256']],cwd=str(ROOT),env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=14400)
     rows=[l.split('\t') for l in (out/'accept.tsv').read_text().splitlines()]
@@ -238,13 +264,27 @@ def run(all_replays,table):
                     layer,left,right=map(int,band.split(':'))
                     c=coverage.setdefault((low,high,layer),[low,high,layer,0,camera,camera,67,67])
                     c[3]+=1;c[4]=min(c[4],camera);c[5]=max(c[5],camera);c[6]=min(c[6],left);c[7]=min(c[7],right)
+            # The draw record (WIDE_DRAW_RECORD): every wide frame with one rebuilt from it alone; wide_hash: every wide frame
+            # (the record must not change it). WIDE_DRAW_FRAMES: frames whose record line is printed (and the first that differs).
+            rows=[x for x in wide if x[0]=='R'];rec=[x for x in rows if x[3]=='1']
+            names=('unknown','clear','cpu','generated','hidden','draw')   # mk5draw::kWriterNames
+            record={'wide_hash':hashlib.sha256('/'.join(x[2] for x in rows).encode()).hexdigest()[:16]}
+            if os.environ.get('WIDE_DRAW_RECORD'):
+                record.update(record_frames=len(rec),record_differ=sum(int(x[5]) for x in rec),record_unplaced=sum(int(x[6]) for x in rec),
+                              record_pixels={n:sum(int(x[7+k]) for x in rec) for k,n in enumerate(names)},
+                              record_missing=[x[1] for x in rows if x[3]=='0'][:8],   # wide frames without a record (begun before a load, the first)
+                              unknown_frames=[int(x[1]) for x in rec if int(x[7])][:1]+[int(x[1]) for x in rec if int(x[7])][-1:]+[sum(1 for x in rec if int(x[7]))])   # first, last, count
+                wanted=os.environ.get('WIDE_DRAW_FRAMES','').split(',');first=next((x for x in rec if int(x[5])),None)
+                for x in rec:
+                    if x[1] in wanted or x is first:print(f'   record frame {x[1]} draws {x[4]} differ {x[5]} unplaced {x[6]}',' '.join(f'{n} {v}' for n,v in zip(names,x[7:13])))
+                if not rec or record['record_differ']:bad.append(f"the draw record does not rebuild the shown wide frame ({len(rec)} frames, {record['record_differ']} pixels differ)")
             if bad:   # where: the first frames with a margin fault, with their live chunk's camera, limits and mode
                 shown=0
                 for x,c in chunk(fw):
                     if c is not None and c[4] in FIGHT_MODES and (int(x[6]) or int(x[10])) and shown<12:
                         shown+=1;print(f'  frame {x[1]}: sentinel {x[6]} stale {x[10]} layers {x[21:]} chunk {c[1:]}')
             print(f'MK2 {name}:','FAIL' if bad else 'PASS',{'frames':len(fw),'faults':faults,**total,'fight_frames':arena['frames'],'fight_measured':arena['measured'],
-                   'fight_sentinel':arena['sentinel'],'fight_stale':arena['stale'],'flown':int(fw[-1][17]) if fw else 0,'flight_frames':arena['flights'],'flight_cut':arena['flight_cut']})
+                   'fight_sentinel':arena['sentinel'],'fight_stale':arena['stale'],'flown':int(fw[-1][17]) if fw else 0,'flight_frames':arena['flights'],'flight_cut':arena['flight_cut'],**record})
             if coverage:table(f'MK2 {name}: edge coverage (camera from the live chunk)',list(coverage.values()))
             failures+=[f'MK2 {name}: {m}' for m in bad];measured+=arena['measured'];flown+=int(fw[-1][17]) if fw else 0
     assert not cleanup['exists_after']

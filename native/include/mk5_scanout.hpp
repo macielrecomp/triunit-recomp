@@ -42,6 +42,8 @@ class Mk5Scanout {
     // snapshot's load) is never composed.
     mutable std::vector<uint32_t> wide_presentation_,wide_backdrop_;mutable mk5presentation::FighterFrame wide_fighters_;
     mutable bool wide_stale=false;
+    // The draw record of the wide frame (mk5_draw_record.hpp), sampled with it; not state (a load drops the frame begun).
+    mk5draw::Sampler draw_sampler;mk5draw::Frame draw_frame_;
     unsigned wide_dim_work=256;   // the frame's fade for booked colours (Mk5LiveVideo::WideDim); found again at each frame's first line
     void wide_line(unsigned row,unsigned col,bool enabled);
     void ComposeWide()const;
@@ -60,6 +62,7 @@ class Mk5Scanout {
         if(present)a(wide_work,wide_complete,wide_centre_work,wide_centre_,
                      wide_source_work,wide_source,wide_blood_work,wide_blood,wide_shift_work,wide_shift_,wide_whole_work,wide_whole_);
         if constexpr(A::reading){
+            draw_sampler.valid=false;
             const size_t n=size_t(kWideWidth)*height_;
             if(!enabled){wide_work.clear();wide_complete.clear();wide_source_work.clear();wide_source.clear();wide_blood_work.clear();wide_blood.clear();}
             else if(!present){
@@ -97,5 +100,6 @@ public:
     const std::vector<uint32_t>& wide_presentation()const{Composed();return wide_presentation_;}
     const std::vector<uint32_t>& wide_backdrop_pixels()const{Composed();return wide_backdrop_;}
     const mk5presentation::FighterFrame& wide_fighter_frame()const{Composed();return wide_fighters_;}
+    const mk5draw::Frame& draw_frame()const{return draw_frame_;}   // the last complete wide frame's draw record (serial 0: none)
     void SavePpm(const std::filesystem::path&)const;
 };

@@ -50,12 +50,15 @@ def run(all_replays,table):
     from tools.mk3 import preview
     from tools.widescreen import mk3_tapes
     failures=[];unlit=black();suite=defaultdict(int)
+    # WIDE_DRAW_RECORD=1: the wide run keeps the draw record (mk5_draw_record.hpp) and rebuilds each frame from it
+    # (mk3_preview_main.cpp Rebuild); WIDE_DRAW_FRAMES: frames (the JSON frame number) whose record line is printed.
+    record=bool(os.environ.get('WIDE_DRAW_RECORD'));listed={int(f) for f in os.environ.get('WIDE_DRAW_FRAMES','').split(',') if f.strip()}
     with preview.Preview() as p:
         for name,(rows,frames) in replays(all_replays).items():
             tape=p.temp/f'{name}.tape';tape.write_text(mk3_tapes.text(rows),encoding='utf-8')
             options=('--edition','remastered','--hashes','--state-hash','--frames',frames,'--tape',tape)
             plain=p.run(*options,timeout=14400,output_limit=1<<30)
-            wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1'})
+            wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**({'TRIUNIT_DRAW_RECORD':'1'} if record else {})})
             bad=[];fp,fw=plain['frames'],wide['frames']
             first=next((a['frame'] for a,b in zip(fp,fw) if any(a.get(k)!=b.get(k) for k in SAME)),None)
             if len(fp)!=len(fw) or first is not None:bad.append(f'1: widescreen changed the game (first frame {first}, {len(fp)}/{len(fw)} frames)')
@@ -91,6 +94,19 @@ def run(all_replays,table):
                     for layer,left,right in w.get('bands',()):
                         c=coverage.setdefault((low,high,layer),[low,high,layer,0,camera,camera,67,67])
                         c[3]+=1;c[4]=min(c[4],camera);c[5]=max(c[5],camera);c[6]=min(c[6],left);c[7]=min(c[7],right)
+            # Every presented wide frame's hash, folded (the draw record must not change it); the record's rebuild per frame:
+            # [draws, differ, unplaced, pixels per writer (mk5draw::kWriterNames)].
+            wide_hash=0xcbf29ce484222325;rec=defaultdict(int);pixels=[0]*6;first_differ=None
+            for x in fw:
+                wide_hash=((wide_hash^int(x['wide']['rgb'],16))*0x100000001b3)&0xffffffffffffffff
+                if 'record' not in x['wide']:continue
+                draws,differ,unplaced,*count=x['wide']['record']
+                rec['frames']+=1;rec['differ']+=differ;rec['unplaced']+=unplaced;pixels=[a+b for a,b in zip(pixels,count)]
+                if (differ and first_differ is None) or x['frame'] in listed:
+                    if differ and first_differ is None:first_differ=x['frame']
+                    print(f'  record frame {x["frame"]} draws {draws} differ {differ} unplaced {unplaced}',
+                          ' '.join(f'{n} {c}' for n,c in zip(('unknown','clear','cpu','generated','hidden','draw'),count)))
+            if record and (not rec['frames'] or rec['differ']):bad.append(f"the draw record does not rebuild the shown wide frame ({rec['frames']} frames, {rec['differ']} pixels differ, first frame {first_differ})")
             last=fw[-1]['wide'] if fw else {};checks=fw[-1].get('checks',[0,0,0,0]) if fw else [0,0,0,0]
             if total['centre']:bad.append(f"2: the centre differs from the arcade frame ({total['centre']} pixels)")
             if arena['sentinel']:bad.append(f"3: a fight frame shows {arena['sentinel']} margin pixels no draw wrote")
@@ -112,7 +128,9 @@ def run(all_replays,table):
                    'parallax':checks[:2],'still':checks[2:],'fight_frames':arena['frames'],'fight_measured':arena['measured'],
                    'fight_sentinel':arena['sentinel'],'fight_stale':arena['stale'],'fight_masked':arena['masked'],'masked_frames':arena['masked_frames'],
                    'finisher_frames':arena['finisher'],'finisher_soft':arena['finisher_soft'],'hand_frames':arena['hand'],'hand_sharp':arena['hand_sharp'],
-                   'end_shifted':arena['end_shifted'],'end_jump':arena['end_jump'],'advisory_sharp':arena['advisory_sharp']})
+                   'end_shifted':arena['end_shifted'],'end_jump':arena['end_jump'],'advisory_sharp':arena['advisory_sharp'],'wide_hash':f'{wide_hash:016x}',
+                   **({'record_frames':rec['frames'],'record_differ':rec['differ'],'record_unplaced':rec['unplaced'],
+                       'record_pixels':dict(zip(('unknown','clear','cpu','generated','hidden','draw'),pixels))} if record else {})})
             if coverage:table(f'MK3 {name}: edge coverage',list(coverage.values()))
             failures+=[f'MK3 {name}: {m}' for m in bad]
             suite['parallax']+=checks[0];suite['fight']+=arena['frames']

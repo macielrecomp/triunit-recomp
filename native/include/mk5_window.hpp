@@ -1,6 +1,7 @@
 #pragma once
 #include "mk5_machine.hpp"
 #include "mk5_fighter_bicubic.hpp"
+#include "mk5_draw_record.hpp"
 #include "mk5_training.hpp"
 #include <array>
 #include <memory>
@@ -29,7 +30,8 @@ public:
     void Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
                  const std::vector<uint32_t>& backdrop={},
                  const mk5presentation::FighterFrame& fighters={},
-                 const std::vector<mk5training::Box>& boxes={});
+                 const std::vector<mk5training::Box>& boxes={},
+                 const mk5draw::Frame& draws={});   // the frame's draw record (serial 0: none), counted in the log
     void Frontier(uint32_t pc);
     uint64_t frames()const;uint64_t input_events()const;
     bool GraphicsValidationEnabled()const;

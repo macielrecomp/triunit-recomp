@@ -323,6 +323,8 @@ struct Mk5Window::Impl {
     std::vector<D3D12_BOX> large_boxes,large_copies;bool large_ready=false,large_shown=false;
     std::vector<mk5presentation::LargeTile> validation_large;
     std::atomic<uint64_t> large_frames{0},large_validation_frames{0};
+    // The draw record (mk5_draw_record.hpp): frames presented with one, and their pixels per last writer.
+    std::atomic<uint64_t> draw_frames{0};std::array<std::atomic<uint64_t>,6> draw_pixels{};
     std::vector<uint32_t> validation_overlay;   // the training overlay of the validated frame, blended by the reference
     ComPtr<ID3D12CommandAllocator> allocator;ComPtr<ID3D12GraphicsCommandList> commands;
     ComPtr<ID3D12RootSignature> root;ComPtr<ID3D12PipelineState> pipeline;
@@ -1442,8 +1444,10 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
 }
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
                         const std::vector<uint32_t>& backdrop,
-                        const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes){
+                        const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,
+                        const mk5draw::Frame& draws){
     impl->check_failure();if(!impl->running)return;
+    if(draws.serial){++impl->draw_frames;for(size_t k=0;k<draws.count.size();++k)impl->draw_pixels[k]+=draws.count[k];}
     if(!width || !height || pixels.size()!=size_t(width)*height)throw std::runtime_error("MK5 window requires complete RGB frame");
     if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
     // The game's thread runs a step above normal: the picture's workers and the rest of the desktop do not hold a frame.
@@ -1522,6 +1526,11 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_fighter_frames\":"<<impl->fighter_frames
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
       <<",\"large_fighter_frames\":"<<impl->large_frames<<",\"large_fighter_validation_frames\":"<<impl->large_validation_frames
+      <<",\"draw_record_frames\":"<<impl->draw_frames<<",\"draw_record_pixels\":{"<<[&]{std::string s;
+          for(size_t k=0;k<impl->draw_pixels.size();++k)s+=std::string(k?",":"")+"\""+mk5draw::kWriterNames[k]+"\":"+std::to_string(impl->draw_pixels[k].load());
+          return s;}()<<"}"
+      <<",\"draw_record_share\":"<<[&]{const uint64_t shown=impl->draw_pixels[0]+impl->draw_pixels[1]+impl->draw_pixels[2]+impl->draw_pixels[3]+impl->draw_pixels[5];
+          return shown?double(impl->draw_pixels[5])/double(shown):0.0;}()
       <<",\"gpu_validation_image_hash\":"<<impl->validation_image_hash
       <<",\"hdr\":\""<<std::array<const char*,4>{"off","hdr10","windows-sdr","unsupported"}[size_t(impl->hdr_state.load())]<<"\""
       <<",\"hdr_paper_nits\":"<<impl->hdr_settings.paper<<",\"hdr_peak_nits\":"<<impl->hdr_settings.peak<<",\"hdr_highlights\":"<<impl->hdr_settings.highlights

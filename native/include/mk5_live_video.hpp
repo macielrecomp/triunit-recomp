@@ -73,6 +73,9 @@ class Mk5LiveVideo {
     void WidePalettes(std::array<uint32_t,64>& to)const;
 public:
     unsigned WideDim()const;   // the game's fade right now, of 256 (mk5wide::Layer::Colour)
+    uint32_t WidePalette(unsigned slot)const;   // the ROM pointer of the palette a slot holds (0: no slot)
+    uint16_t WideFade(unsigned slot)const;      // one slot's fade (mk5draw::SlotFade)
+    void WideFades(std::array<uint16_t,128>& to)const;
 private:
     void WideStage(const WideEntry& e);
     const WideEntry* WideMerge(uint32_t object);
