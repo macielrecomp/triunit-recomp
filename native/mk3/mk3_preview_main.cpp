@@ -618,7 +618,10 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                                     if (f.writer[i] < mk5draw::kFirst) continue;
                                     const auto& d = f.draws[f.writer[i] - mk5draw::kFirst]; const uint16_t pen = f.pen[i];
                                     const auto o = own.find(d.piece);
-                                    if (!d.piece || d.floor.row != -1 || o == own.end() || (pen & std::decay_t<decltype(wide->layer)>::kBooked) || f.exact[(pen >> 8) & 0x7f] != d.art.palette) continue;
+                                    // A pen past its ROM palette's colours is not in the picture (the window keeps the 4x frame's pixel).
+                                    const auto colours = [&](uint32_t bit) { return bit >= mk3::kProgramBaseBit && size_t(bit - mk3::kProgramBaseBit) / 8 + 1 < program.bytes.size() ? unsigned(program.Word(bit)) : 0x10000u; };
+                                    if (!d.piece || d.floor.row != -1 || o == own.end() || (pen & std::decay_t<decltype(wide->layer)>::kBooked) || f.exact[(pen >> 8) & 0x7f] != d.art.palette ||
+                                        (pen & 0xff) >= std::min(colours(d.art.palette), 256u)) continue;
                                     const auto [column, top] = mk5draw::ArtCorner(d.command, d.x, d.y, d.art, d.lrskip);
                                     const int tx = int(i % W) - (column + (d.layer ? 0 : d.dx)), ty = int((f.row[i / W] - unsigned(top)) & 511);
                                     const bool inside = tx >= 0 && ty >= 0 && tx < o->second.width && ty < o->second.height;

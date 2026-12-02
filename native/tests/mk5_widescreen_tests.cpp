@@ -160,7 +160,9 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
                 if(f.writer[i]<mk5draw::kFirst)continue;
                 const auto& d=f.draws[f.writer[i]-mk5draw::kFirst];const auto o=run.own.find(d.piece);
                 const uint16_t pen=f.pen[i];
-                if(!d.piece||o==run.own.end()||(pen&mk5wide::Layer<uint8_t>::kBooked)||f.exact[(pen>>8)&0x7f]!=d.art.palette)continue;
+                // A pen past its ROM palette's colours is not in the picture (the window keeps the 4x frame's pixel).
+                const auto word=[&](uint32_t bit)->unsigned{const size_t at=(bit-0xff800000u)/8;return at+1<program.bytes.size()?unsigned(program.bytes[at]|program.bytes[at+1]<<8):0x10000u;};
+                if(!d.piece||o==run.own.end()||(pen&mk5wide::Layer<uint8_t>::kBooked)||f.exact[(pen>>8)&0x7f]!=d.art.palette||(pen&0xff)>=std::min(word(d.art.palette),256u))continue;
                 const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
                 const int tx=int(i%W)-(column+(d.layer?0:d.dx)),ty=int((f.row[i/W]-unsigned(top))&511);
                 auto& slot=run.placed[size_t(mk5draw::StartSkip(d.command,d.lrskip)!=0)*2+!d.layer];++slot[0];

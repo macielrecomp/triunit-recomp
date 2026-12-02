@@ -184,14 +184,16 @@ FRAME=r'''
                             const auto o=own.find(d.piece);
                             if(video.wide.fight)++fight[d.cls==mk5draw::Class::scenery?(d.floor.row!=-1||(d.art.height==1&&d.art.width>=400)?3:d.piece?(o!=own.end()?0:1):2):
                                                        d.cls==mk5draw::Class::fill?4:d.cls==mk5draw::Class::fighter?5:d.cls==mk5draw::Class::shadow?6:7];
-                            if(!d.piece||d.floor.row!=-1||o==own.end()||(pen&mk5wide::Layer<uint16_t>::kBooked)||f.exact[slot]!=d.art.palette)continue;
+                            // A pen past its ROM palette's colours (the board shows the palette RAM there) is not in the picture:
+                            // the window keeps the 4x frame's pixel (mk5wide::Layer::Pieces leaves it out of the context).
+                            if(!d.piece||d.floor.row!=-1||o==own.end()||(pen&mk5wide::Layer<uint16_t>::kBooked)||f.exact[slot]!=d.art.palette||(pen&0xff)>=std::min(word(d.art.palette),256u))continue;
                             const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
                             const int tx=int(i%W)-(column+(d.layer?0:d.dx)),ty=int((f.row[i/W]-unsigned(top))&511);
                             const bool inside=tx>=0&&ty>=0&&tx<o->second.width&&ty<o->second.height;
                             const uint32_t want=inside?o->second.rgb[size_t(ty)*o->second.width+tx]:0,shown=0xff000000u|(scanout.wide_pixels()[i]&0xffffff);
                             ++placed[size_t(!d.layer)*2];if(want!=shown){++placed[size_t(!d.layer)*2+1];
                                 if(static unsigned told=0;std::getenv("WIDE_PLACED_DEBUG")&&told<24){++told;
-                                    std::cerr<<"OUT misplaced frame "<<scanout.frames()<<" col "<<i%W<<" line "<<i/W<<" x "<<d.x<<" y "<<d.y<<" cmd "<<std::hex<<d.command<<" skip "<<d.lrskip<<std::dec<<" art "<<d.art.width<<"x"<<d.art.height<<" layer "<<d.layer<<" tx "<<tx<<" ty "<<ty<<std::hex<<" want "<<want<<" shown "<<shown<<std::dec<<char(10);}}
+                                    std::cerr<<"OUT misplaced frame "<<scanout.frames()<<" col "<<i%W<<" line "<<i/W<<" x "<<d.x<<" y "<<d.y<<" cmd "<<std::hex<<d.command<<" skip "<<d.lrskip<<std::dec<<" art "<<d.art.width<<"x"<<d.art.height<<" layer "<<d.layer<<" tx "<<tx<<" ty "<<ty<<std::hex<<" want "<<want<<" shown "<<shown<<" pen "<<pen<<" count "<<word(d.art.palette)<<std::dec<<char(10);}}
                         }
                         // The floor (F2): every pixel a floor line wrote against its picture's pen at (row, column) from the ROM bits;
                         // floor: pixels, wrong, column outside the picture, row outside it, row not the line's count in the frame,
