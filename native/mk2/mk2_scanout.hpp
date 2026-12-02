@@ -163,7 +163,7 @@ public:
                 else backdrop_.clear();
                 ++frames_;
                 if(draw_sampler_.valid){video.WideFades(draw_sampler_.work.fade);video.WideExact(draw_sampler_.work.exact);}
-                draw_sampler_.Complete(frames_,draw_frame_,video.WideContexts());   // serial 0 when the frame has no record (begun before a load)
+                draw_sampler_.Complete(frames_,draw_frame_,video.WideContexts(),video.wide.fight);   // serial 0 when the frame has no record (begun before a load)
                 if(fighter_capture_started_){
                     fighter_work_.Complete(frames_,fighters_);
                     if(fighters_.serial)for(const auto pixel:fighter_blood_)

@@ -1,7 +1,8 @@
 // The Remastered scenery at 8x (mk5_pieces_8x.hpp), on a made-up frame record (no ROM): a block with a picture is placed
 // by its art's box at the frame line its layer row is on; its picture covers its own pixels, spills its soft edge over the
 // page's clear and over older writers, never over a later writer or one beside a 4x fighter.
-#include "../include/mk5_pieces_8x.hpp"
+// The HUD (mk5_hud_8x.hpp): Scale2x three times over its own colours, the bar above it, outside a fight nothing.
+#include "../include/mk5_hud_8x.hpp"
 #include <cstdio>
 #include <stdexcept>
 
@@ -120,6 +121,36 @@ int main(){
             return int(std::lround(v[1]*255));};   // the picture's column (low byte, with KEEP)
         need(Shear(2,0)==-7&&Shear(2,3)==-1&&Shear(2,4)==1&&Shear(2,7)==7&&Shear(0,5)==0,"Bc: (j - 3.5) steps, rounded");
         need(sub(10,12,0)==((289+keep)&255)&&sub(10,12,3)==((290+keep)&255)&&sub(10,12,7)==((291+keep)&255),"a smooth line's rows move from its shift towards the next line's");
+        // F3, the HUD (mk5_hud_8x.hpp): an L of three own pixels in a 4x4 box. Scale2x three times rounds the empty pixel
+        // inside the L towards it; the L's outer corner, which the scaler empties, keeps its own colour.
+        {constexpr uint32_t X=0xff102030u;std::vector<uint32_t> l(16,0);l[5]=l[6]=l[9]=X;
+         const auto art=HudPicture(l,4,4,false);const auto px=[&](int x,int y){return art->pixels[size_t(y)*art->width+x];};
+         need(art->width==32&&art->height==32,"a HUD picture is its box at 8x");
+         need(px(8,8)==X&&px(15,15)==X&&px(16,16)==X&&px(23,23)==0&&px(0,0)==0,"Scale2x x3: the L's inside corner rounds, its own pixels keep their colour");
+         const auto fill=HudPicture(l,4,4,true);
+         need(fill->pixels[size_t(8)*32+8]==X&&fill->pixels[size_t(16)*32+16]==0,"a fill is its pixels repeated");}
+        // A fight frame: a fixed fill (the bar) at columns 4..15 of lines 3 and 4, a fixed draw over it (later) in an L at
+        // columns 6..8 of line 3 and 6 of line 4, and a fixed draw at line 10 whose slot does not hold its ROM palette.
+        {mk5draw::Frame h;h.serial=1;h.fight=true;h.exact[1]=0x100;h.exact[2]=0;h.writer.assign(size_t(W)*H,mk5draw::kClear);
+         std::vector<uint32_t> shown(h.writer.size(),0x000000u);
+         const auto add=[&](mk5draw::Class cls,uint16_t pal,uint32_t palette,uint64_t order){mk5draw::Draw d;d.fixed=true;d.cls=cls;d.pal=pal;d.art.palette=palette;d.order=order;
+             h.draws.push_back(d);return uint32_t(mk5draw::kFirst+h.draws.size()-1);};
+         const uint32_t bar=add(mk5draw::Class::fill,0x100,0x100,1),name=add(mk5draw::Class::none,0x100,0x100,2),faded=add(mk5draw::Class::none,0x200,0x200,3);
+         for(unsigned y=3;y<5;++y)for(unsigned x=4;x<16;++x){h.writer[y*W+x]=bar;shown[y*W+x]=0x00ff00;}
+         for(const unsigned i:{3*W+6,3*W+7,3*W+8,4*W+6}){h.writer[i]=name;shown[i]=0xffffff;}
+         h.writer[10*W+5]=faded;
+         PieceFrame q;q.writers.assign(h.writer.size(),0);q.shadow.assign(h.writer.size(),0);
+         for(size_t i=0;i<h.writer.size();++i)if(h.writer[i]>=mk5draw::kFirst)q.writers[i]=(h.writer[i]-mk5draw::kFirst+1)<<16;
+         h.fight=false;need(!PlaceHud(h,W,H,shown,*std::make_unique<HudPictures>(),q),"outside a fight the HUD stays as before");h.fight=true;
+         HudPictures store;
+         need(PlaceHud(h,W,H,shown,store,q)==24&&q.places.size()==2&&store.made==2,"the bar and the name are placed, the faded draw is not");
+         need((q.writers[3*W+4]>>16)==kPieceTop-1&&(q.writers[10*W+5]&0xffff)==0,"the bar is above the others; the faded draw has no picture");
+         const auto colour=[&](int qx,int qy){std::array<float,3> v{0,0,0};PiecesOver(q,W,H,qx,qy,v,[](const PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty)*place.art->width+tx];});
+             return uint32_t(std::lround(v[0]*255))<<16|uint32_t(std::lround(v[1]*255))<<8|uint32_t(std::lround(v[2]*255));};
+         need(colour(7*s,4*s)==0x00ff00&&colour(6*s,3*s+4)==0xffffff,"nothing spills onto the bar (the L's inside corner); the name shows on its pixels");
+         PieceFrame again=q;again.places.clear();again.writers.assign(h.writer.size(),0);
+         for(size_t i=0;i<h.writer.size();++i)if(h.writer[i]>=mk5draw::kFirst)again.writers[i]=(h.writer[i]-mk5draw::kFirst+1)<<16;
+         PlaceHud(h,W,H,shown,store,again);need(store.made==2&&(again.places[0].art==q.places[0].art||again.places[0].art==q.places[1].art),"the next frame's same boxes reuse their pictures");}
     }catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("pieces 8x: a block is placed by its art's box, shows on its own pixels, spills its edge over older writers "
                 "and the clear, never over a later writer or beside a 4x fighter\n");

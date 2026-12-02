@@ -55,6 +55,7 @@
 #include "mk5_hitbox.hpp"
 #include "mk5_profile_presentation.hpp"
 #include "mk5_stage_bicubic.hpp"
+#include "mk5_draw_census.hpp"
 #include <chrono>
 #include <filesystem>
 #include <cstdio>
@@ -344,9 +345,11 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             scanout.wide_fades = [&wide](std::array<uint16_t, 128>& to) { wide->Fades(to); };
             scanout.wide_exact = [&wide](std::array<uint32_t, 128>& to) { wide->Exact(to); };
             scanout.wide_contexts = [&wide] { return wide->Contexts(); };
+            scanout.wide_fight = [&wide] { return wide->layer.fight; };
         }
         mk3::Wide* state_wide = widescreen ? wide.get() : nullptr;
         WideChecks wide_checks;
+        mk5draw::HudCensus hud_census; const bool hud_on = std::getenv("WIDE_HUD_CENSUS");   // F3: the HUD's draws in a fight, in the summary
         uint64_t scenery_frames = 0, scenery_pixels = 0, mismatched = 0;
         uint64_t fighter_frames = 0, fighter_layers = 0, fighter_mismatched = 0;
         mk5presentation::FighterFrame fighters_shown;
@@ -596,6 +599,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                             uint64_t unplaced = 0;
                             const uint64_t differ = Rebuild(f, b.o.blitter.gfx, unplaced);
                             std::printf(",\"record\":[%zu,%llu,%llu", f.draws.size(), (unsigned long long)differ, (unsigned long long)unplaced);
+                            if (hud_on && l.fight) hud_census.Frame(f, mk3::Scanout::kWideWidth, frame);
                             for (const uint64_t c : f.count) std::printf(",%llu", (unsigned long long)c);
                             std::printf("]");
                             if (std::getenv("WIDE_DRAW_PIECES")) {   // F2: the blocks' keys and placement, as MK1's and MK2's acceptances
@@ -810,6 +814,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 std::printf("%s\"%s\":{\"draws\":%llu,\"pixels\":%llu}", k ? "," : "", mk3::kDmaClassNames[k], (unsigned long long)layers->draws[k], (unsigned long long)layers->pixels[k]);
             std::printf("}}");
         }
+        if (hud_on) std::printf(",\"hud\":%s", hud_census.Json().c_str());
         std::printf(",\"window\":%s,\"closed_by_user\":%s}\n", window ? window->presentation_json().c_str() : "null", closed ? "true" : "false");
         std::fflush(stdout);
     } catch (const std::exception& e) {

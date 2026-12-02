@@ -19,6 +19,7 @@
 #include "mk5_training.hpp"
 #include "mk5_fighter_8x.hpp"
 #include "mk5_pieces_8x.hpp"
+#include "mk5_hud_8x.hpp"
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -359,6 +360,7 @@ struct Mk5Window::Impl {
     // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' tiles. large_boxes: the tiles in
     // the upload buffer; large_copies: the boxes the texture has not received yet (emptied tiles and new ones).
     std::unique_ptr<LargeStore> large_store;
+    mk5presentation::HudPictures hud_pictures;   // F3: the HUD's 8x pictures by content (the composing thread's)
     ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
     std::vector<D3D12_BOX> large_boxes,large_copies;bool large_ready=false,large_shown=false;
     std::vector<mk5presentation::LargeTile> validation_large;
@@ -373,6 +375,7 @@ struct Mk5Window::Impl {
     int shelf_x=0,shelf_y=0,shelf_h=0;
     static constexpr UINT kAtlas=8192;static constexpr UINT64 kAtlasUpload=UINT64(96)<<20;
     mk5presentation::PieceFrame validation_pieces;
+    std::atomic<uint64_t> hud_pixels{0},hud_made{0};   // F3: HUD pixels given an 8x picture, pictures made
     std::atomic<uint64_t> piece_frames{0},piece_validation_frames{0},piece_pixels{0},piece_shown_pixels{0},shadow_pixels{0},shadow_seen{0};
     // MK1_SHOT_8X=<record serial>|<file>: with MK1_GRAPHICS_VALIDATE=1, that frame's picture at 8x (the stage, the scenery
     // and the fighters as the shader lays them, by the validation's reference) saved as a binary PPM. Diagnostics only.
@@ -906,6 +909,7 @@ struct Mk5Window::Impl {
             mk5presentation::PlacePieces(f,frame.width,frame.height,[&](const mk5draw::Draw& d,uint64_t key,unsigned w,unsigned h)->std::shared_ptr<const mk5presentation::LargeFighter>{
                 if(d.cls!=mk5draw::Class::scenery||d.fixed||!d.art.palette||f.exact[(d.pal>>8)&0x7f]!=d.art.palette)return nullptr;
                 return large_store->FindPiece(key,w,h);},beside,frame.pieces,shade.empty()?nullptr:&shade);
+            hud_pixels+=mk5presentation::PlaceHud(f,frame.width,frame.height,shown,hud_pictures,frame.pieces);hud_made=hud_pictures.made;   // F3: the HUD and text (Scale2x x3)
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
         }
@@ -1755,7 +1759,7 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_fighter_frames\":"<<impl->fighter_frames
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
       <<",\"scenery_8x_frames\":"<<impl->piece_frames<<",\"scenery_8x_validation_frames\":"<<impl->piece_validation_frames<<",\"scenery_8x_pixels\":"<<impl->piece_pixels
-      <<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
+      <<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made<<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
       <<",\"store_evicted\":"<<(impl->large_store?impl->large_store->Counters().first:0)<<",\"store_fighter_waits\":"<<(impl->large_store?impl->large_store->Counters().second:0)
       <<",\"large_fighter_frames\":"<<impl->large_frames<<",\"large_fighter_validation_frames\":"<<impl->large_validation_frames
       <<",\"draw_record_frames\":"<<impl->draw_frames<<",\"draw_record_pixels\":{"<<[&]{std::string s;

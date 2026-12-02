@@ -17,7 +17,11 @@ ALL=['flow_replays/campaign-f10-very-easy-ending-return']
 FIGHT_MODES={2,3,5,6,7}
 
 HEADER=r'''#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <iostream>
 #include <map>
+#include "mk5_draw_census.hpp"
 #include <set>
 #include <unordered_map>
 '''
@@ -225,6 +229,19 @@ FRAME=r'''
                         for(auto v:floor)accept_log<<"\t"<<v;
                         accept_log<<"\n";
                     }
+                    if(record&&video.wide.fight&&std::getenv("WIDE_HUD_CENSUS")){   // F3: the HUD's draws in a fight (mk5draw::HudCensus), told at exit
+                        static struct Told{mk5draw::HudCensus c;~Told(){std::cerr<<"HUD "<<c.Json()<<char(10);}}hud;hud.c.Frame(f,W,scanout.frames());
+                        static bool hud_dumped=false;
+                        if(const char* at=std::getenv("WIDE_HUD_DUMP");at&&!hud_dumped&&std::strchr(at,'|')&&scanout.frames()>=uint64_t(std::atoll(at))){hud_dumped=true;   // the first fight frame from N on
+                            // diagnostics: per pixel 0 other, 1 fill, 2+k the fixed draw k (uint32); then its draws: k w h command x y order
+                            const std::string to=std::strchr(at,'|')+1;std::ofstream map(to+".map",std::ios::binary),list(to+".draws");
+                            for(size_t i=0;i<f.writer.size();++i){uint32_t v=0;if(f.writer[i]>=mk5draw::kFirst){const uint32_t k=f.writer[i]-mk5draw::kFirst;const auto& d=f.draws[k];
+                                v=d.cls==mk5draw::Class::fill?1u:(d.fixed||d.cls==mk5draw::Class::fixed)?k+2:0u;}map.write(reinterpret_cast<const char*>(&v),4);}
+                            for(size_t k=0;k<f.draws.size();++k){const auto& d=f.draws[k];if(!(d.fixed||d.cls==mk5draw::Class::fixed||d.cls==mk5draw::Class::fill))continue;
+                                const auto [c,t]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
+                                list<<k+2<<" "<<d.art.width<<" "<<d.art.height<<" "<<std::hex<<d.art.command<<std::dec<<" "<<c+(d.layer?0:d.dx)<<" "<<t<<" "<<d.order<<" "<<int(d.cls)<<char(10);}
+                            std::ofstream rgb(to+".ppm",std::ios::binary);rgb<<"P6"<<char(10)<<W<<" "<<H<<char(10)<<255<<char(10);
+                            for(auto p:scanout.wide_pixels()){rgb.put(char(p>>16));rgb.put(char(p>>8));rgb.put(char(p));}}}
                     accept_log<<"R\t"<<scanout.frames()<<"\t"<<fnv(basis,scanout.wide_pixels())<<"\t"<<record<<"\t"<<(record?f.draws.size():0)<<"\t"<<differ<<"\t"<<unplaced;
                     for(size_t k=0;k<f.count.size();++k)accept_log<<"\t"<<(record?f.count[k]:0);
                     accept_log<<"\n";
@@ -299,6 +316,8 @@ def run(all_replays,table):
             (r0,plain),(r1,wide)=play(exe,tape,scratch/'plain',False),play(exe,tape,scratch/'wide',True)
             bad=[]
             flashes=[tuple(map(int,l.split()[1:3])) for l in r1.stderr.splitlines() if l.startswith('FLASH ')]   # advisory (mk5wide::Flash)
+            for l in r1.stderr.splitlines():
+                if l.startswith('HUD '):print(f'MK2 {name}: hud',l[4:])   # F3 census (WIDE_HUD_CENSUS)
             if flashes:print(f'MK2 {name}: margins flash alone at (frame, pixels)',flashes[:40],len(flashes))
             if os.environ.get('ACCEPT_TRACE'):print(r1.stderr[-int(os.environ.get('ACCEPT_TRACE_TAIL','4000')):])
             if r0.returncode or r1.returncode:bad.append(f'exit {r0.returncode}/{r1.returncode}: {(r1.stderr or r0.stderr)[-600:]}')

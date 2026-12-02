@@ -52,7 +52,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                         if(draw_sampler.valid)draw_sampler.work.writer[i]=mk5draw::kGenerated;});
                 }
                 if(draw_sampler.valid){wide_video->WideFades(draw_sampler.work.fade);wide_video->WideExact(draw_sampler.work.exact);}
-                draw_sampler.Complete(frames_,draw_frame_,wide_video->WideContexts());   // serial 0 when the frame has no record (begun before a load)
+                draw_sampler.Complete(frames_,draw_frame_,wide_video->WideContexts(),wide_video->WideFight());   // serial 0 when the frame has no record (begun before a load)
                 wide_complete=wide_work;wide_centre_=wide_centre_work;wide_audit_=wide_audit_work;wide_shift_=wide_shift_work;wide_whole_=wide_whole_work;wide_soft_=wide_soft_work;
                 if(wide_present){wide_source=wide_source_work;wide_blood=wide_blood_work;wide_stale=true;}
             }

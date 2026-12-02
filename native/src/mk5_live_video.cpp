@@ -287,7 +287,8 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     uint32_t vram_author=mk5draw::kUnknown;
     if(wide.book.On()){
         const auto cls=mk5wide::Layer<uint8_t>::ActorDraw(r[1])?mk5draw::Class::shadow:owner?mk5draw::Class::fighter:scenery?mk5draw::Class::scenery:mk5draw::Class::none;
-        auto e=Record(r,d,WidePalette((r[8]>>8)&0x7f),cls,staged&&staged->fixed);e.dx=mk5wide::kExtra;e.piece=staged?staged->piece:0;
+        // Screen-fixed: a staged HUD object, or a draw the drawer's walk does not make (the energy bars, names, digits; F3).
+        auto e=Record(r,d,WidePalette((r[8]>>8)&0x7f),cls,staged?staged->fixed:cls==mk5draw::Class::none&&!merge);e.dx=mk5wide::kExtra;e.piece=staged?staged->piece:0;
         vram_author=wide.book.Add(e);
         if(mirror){
             e.booked=wide.booked[(r[8]>>8)&0x7f];

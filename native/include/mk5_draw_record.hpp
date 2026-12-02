@@ -216,6 +216,7 @@ struct Frame {
     std::array<uint32_t, 128> exact{};
     std::array<uint64_t, 6> count{};   // the frame's pixels per writer (kWriterNames; hidden: masked, not shown)
     std::vector<Context> contexts;     // blocks first seen since the frame before (Book::contexts)
+    bool fight = false;                // the build it shows is a fight's (the HUD at 8x: mk5_hud_8x.hpp)
 };
 // The scanout's side of a Frame being sampled: a line at a time, the records it names copied in (ids are reused after a
 // sweep, a frame's draws are not).
@@ -249,9 +250,9 @@ struct Sampler {
         return last;
     }
     // The frame is complete: it becomes `to` (a frame begun before a load is no record).
-    void Complete(uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}) {
+    void Complete(uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}, bool fight = false) {
         if (!valid) { to.serial = 0; return; }
-        work.contexts = std::move(contexts);
+        work.contexts = std::move(contexts); work.fight = fight;
         work.count = {};
         for (const uint32_t w : work.writer) ++work.count[std::min<uint32_t>(w, kFirst)];
         work.serial = serial; std::swap(work, to); valid = false;

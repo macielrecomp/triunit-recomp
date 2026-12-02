@@ -76,6 +76,7 @@ public:
     void WidePieces(const std::vector<std::array<uint16_t,18>>& draws,int canvas);
     // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).
     std::vector<mk5draw::Context> WideContexts()const{return std::exchange(wide.contexts,{});}
+    bool WideFight()const{return wide.fight;}
     uint32_t WidePalette(unsigned slot)const;   // the ROM pointer of the palette a slot holds (0: no slot)
     uint16_t WideFade(unsigned slot)const;      // one slot's fade (mk5draw::SlotFade)
     void WideFades(std::array<uint16_t,128>& to)const;

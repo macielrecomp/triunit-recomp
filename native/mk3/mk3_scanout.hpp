@@ -93,6 +93,7 @@ struct Scanout {
     // F2: each slot's ROM palette when exact (mk3::Wide::Exact) and the blocks' contexts made since (mk3::Wide::Contexts).
     std::function<void(std::array<uint32_t, 128>&)> wide_exact;
     std::function<std::vector<mk5draw::Context>()> wide_contexts;
+    std::function<bool()> wide_fight;   // the build is a fight's (the frame record's fight)
     const mk5draw::Frame& draw_frame() const { return draw_frame_; }   // the last complete wide frame's record (serial 0: none)
     std::vector<uint32_t> wide_pens, wide_frame;   // kWideWidth x kFrameHeight: pen codes; 0xffRRGGBB (raw colours, soft sides)
     std::vector<int16_t> wide_source;
@@ -225,7 +226,7 @@ struct Scanout {
                 if (draw_sampler.valid) draw_sampler.work.writer[i] = mk5draw::kGenerated; }, kWideShort);
         if (draw_sampler.valid && wide_fades) wide_fades(draw_sampler.work.fade);
         if (draw_sampler.valid && wide_exact) wide_exact(draw_sampler.work.exact);
-        draw_sampler.Complete(frames + 1, draw_frame_, wide_contexts ? wide_contexts() : std::vector<mk5draw::Context>{});   // serial 0 when the frame has no record
+        draw_sampler.Complete(frames + 1, draw_frame_, wide_contexts ? wide_contexts() : std::vector<mk5draw::Context>{}, wide_fight && wide_fight());   // serial 0 when the frame has no record
         wide_shift = wide_shift_work; wide_whole = wide_whole_work; wide_soft = wide_soft_work;
         wide_centre = wide_centre_work; wide_filled = wide_filled_work; wide_audit = wide_audit_work;
         if (!wide_present || presentation.size() != frame.size()) return;
