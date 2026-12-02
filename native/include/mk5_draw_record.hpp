@@ -88,7 +88,23 @@ inline std::pair<int, int> FloorCell(const Draw& d, int x) {
     const int64_t row = at >= 0 ? at / w : -1 - (-at - 1) / w;
     return {int(row), int(at - row * w)};
 }
+// F4: a floor stain's picture (the presenter's, not a draw): its cache key, its box and its colours at 1x as shown
+// (flipped), 0xAARRGGBB with alpha 255 on its own pixels, 0 elsewhere.
+struct Stain { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; };
 struct Context { uint64_t key = 0; uint16_t width = 0, height = 0; std::vector<uint32_t> argb; int list = -1; Art art; int world = 0, row = 0; };   // art, world, row: its key's (diagnostics)
+// F4: a stain picture from its colours as shown (w x h, 0: none): its key is its content (two stains that look the same
+// share one 8x picture), and its context for the 8x tool is the picture alone with kBorder empty pixels around.
+inline Stain MakeStain(std::vector<uint32_t> argb, uint16_t width, uint16_t height) {
+    uint64_t h = 14695981039346656037ull;
+    for (const uint64_t v : {uint64_t(0x5354414eu), uint64_t(width) << 16 | height}) for (unsigned s = 0; s < 64; s += 8) h = (h ^ ((v >> s) & 255)) * 1099511628211ull;
+    for (const uint32_t p : argb) for (unsigned s = 0; s < 32; s += 8) h = (h ^ ((p >> s) & 255)) * 1099511628211ull;
+    return Stain{h ? h : 1, width, height, std::move(argb)};
+}
+inline Context StainContext(const Stain& s) {
+    Context c; c.key = s.key; c.width = uint16_t(s.width + 2 * 8); c.height = uint16_t(s.height + 2 * 8); c.argb.assign(size_t(c.width) * c.height, 0u);
+    for (unsigned y = 0; y < s.height; ++y) for (unsigned x = 0; x < s.width; ++x) c.argb[size_t(y + 8) * c.width + x + 8] = s.argb[size_t(y) * s.width + x];
+    c.world = -3; return c;
+}
 // The graphics a draw reads: bits LSB first, two bytes at a time as the boards' EXTRACTGEN.
 inline unsigned Bits(const std::vector<uint8_t>& gfx, uint64_t bit, unsigned mask) {
     const size_t at = size_t(bit >> 3);
@@ -217,6 +233,12 @@ struct Frame {
     std::array<uint64_t, 6> count{};   // the frame's pixels per writer (kWriterNames; hidden: masked, not shown)
     std::vector<Context> contexts;     // blocks first seen since the frame before (Book::contexts)
     bool fight = false;                // the build it shows is a fight's (the HUD at 8x: mk5_hud_8x.hpp)
+    // F4, the floor stains: per pixel that shows one, (its picture in stains + 1) << 16 | its offset in that picture's box
+    // (empty: no stain); stain_order: the last draw's order before the stains were laid; stain_dim: a fade dims them.
+    std::vector<uint32_t> stain;
+    std::vector<Stain> stains;
+    uint64_t stain_order = 0;
+    bool stain_dim = false;
 };
 // The scanout's side of a Frame being sampled: a line at a time, the records it names copied in (ids are reused after a
 // sweep, a frame's draws are not).
@@ -227,6 +249,7 @@ struct Sampler {
     bool valid = false;
     void Begin(size_t pixels, unsigned lines) {
         work.draws.clear(); std::fill(index.begin(), index.end(), 0u); last_id = 0;
+        work.stain.clear(); work.stains.clear(); work.stain_order = 0; work.stain_dim = false;
         work.writer.assign(pixels, kHidden); work.under.assign(pixels, kUnknown); work.pen.assign(pixels, 0); work.row.assign(lines, 0);
         valid = true;
     }

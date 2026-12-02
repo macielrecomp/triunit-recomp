@@ -375,6 +375,7 @@ struct Mk5Window::Impl {
     int shelf_x=0,shelf_y=0,shelf_h=0;
     static constexpr UINT kAtlas=8192;static constexpr UINT64 kAtlasUpload=UINT64(96)<<20;
     mk5presentation::PieceFrame validation_pieces;
+    std::atomic<uint64_t> stain_pixels{0},stain_shown{0};   // F4: floor stain pixels given an 8x picture, of those shown
     std::atomic<uint64_t> hud_pixels{0},hud_made{0};   // F3: of piece_pixels, the HUD's (mk5_hud_8x.hpp); HUD pictures made
     std::atomic<uint64_t> piece_frames{0},piece_validation_frames{0},piece_pixels{0},piece_shown_pixels{0},shadow_pixels{0},shadow_seen{0};
     // MK1_SHOT_8X=<record serial>|<file>: with MK1_GRAPHICS_VALIDATE=1, that frame's picture at 8x (the stage, the scenery
@@ -910,6 +911,8 @@ struct Mk5Window::Impl {
                 if(d.cls!=mk5draw::Class::scenery||d.fixed||!d.art.palette||f.exact[(d.pal>>8)&0x7f]!=d.art.palette)return nullptr;
                 return large_store->FindPiece(key,w,h);},beside,frame.pieces,shade.empty()?nullptr:&shade);
             mk5presentation::PlaceHud(f,frame.width,frame.height,shown,hud_pictures,frame.pieces);hud_made=hud_pictures.made;   // F3: the HUD and text (Scale2x x3)
+            stain_pixels+=mk5presentation::PlaceStains(f,frame.width,frame.height,[&](uint64_t key,unsigned w,unsigned h){return large_store->FindPiece(key,w,h);},beside,frame.pieces);   // F4: the floor stains
+            if(!f.stain.empty())for(const uint32_t tag:f.stain)stain_shown+=tag!=0;
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
         }
@@ -1759,7 +1762,7 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_fighter_frames\":"<<impl->fighter_frames
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
       <<",\"scenery_8x_frames\":"<<impl->piece_frames<<",\"scenery_8x_validation_frames\":"<<impl->piece_validation_frames<<",\"scenery_8x_pixels\":"<<impl->piece_pixels
-      <<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made<<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
+      <<",\"stain_8x_pixels\":"<<impl->stain_pixels<<",\"stain_shown_pixels\":"<<impl->stain_shown<<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made<<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
       <<",\"store_evicted\":"<<(impl->large_store?impl->large_store->Counters().first:0)<<",\"store_fighter_waits\":"<<(impl->large_store?impl->large_store->Counters().second:0)
       <<",\"large_fighter_frames\":"<<impl->large_frames<<",\"large_fighter_validation_frames\":"<<impl->large_validation_frames
       <<",\"draw_record_frames\":"<<impl->draw_frames<<",\"draw_record_pixels\":{"<<[&]{std::string s;

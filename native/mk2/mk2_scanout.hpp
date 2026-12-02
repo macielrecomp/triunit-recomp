@@ -163,6 +163,8 @@ public:
                 else backdrop_.clear();
                 ++frames_;
                 if(draw_sampler_.valid){video.WideFades(draw_sampler_.work.fade);video.WideExact(draw_sampler_.work.exact);}
+                if(draw_sampler_.valid&&!draw_sampler_.work.stain.empty()){   // F4: the stains' pictures, their place among the draws, a fade
+                    draw_sampler_.work.stains=video.StainPictures();draw_sampler_.work.stain_order=video.BloodOrder();draw_sampler_.work.stain_dim=shade_.now<shade_.then;}
                 draw_sampler_.Complete(frames_,draw_frame_,video.WideContexts(),video.wide.fight);   // serial 0 when the frame has no record (begun before a load)
                 if(fighter_capture_started_){
                     fighter_work_.Complete(frames_,fighters_);
@@ -251,7 +253,12 @@ public:
                 if(enabled&&!shown)out[dest_x]=video.wide.debug&&!video.wide.written[base+dest_x]?mk5wide::kSentinel:mk5wide::kMasked;
                 if(draw_sampler_.valid)draw_sampler_.Pixel(video.wide.book,line+dest_x,video.wide.book.layer[base+dest_x],pen,enabled&&shown,video.wide.book.layer_under[base+dest_x]);
                 // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
-                if(draw_sampler_.valid&&enabled&&shown&&(same?video.BloodPixel(row+((column+unsigned(at))&511))!=0:stains&&stains[dest_x]))draw_sampler_.work.writer[line+dest_x]=mk5draw::kGenerated;
+                if(draw_sampler_.valid&&enabled&&shown&&(same?video.BloodPixel(row+((column+unsigned(at))&511))!=0:stains&&stains[dest_x])){
+                    draw_sampler_.work.writer[line+dest_x]=mk5draw::kGenerated;
+                    // F4: where the stain's picture stands (mk5presentation::PlaceStains)
+                    if(const uint32_t tag=same?video.BloodTag(row+((column+unsigned(at))&511)):video.WideBloodTag(base+dest_x)){
+                        auto& s=draw_sampler_.work.stain;if(s.empty())s.assign(draw_sampler_.work.writer.size(),0u);s[line+dest_x]=tag;}
+                }
                 if(sources){
                     const int16_t source=!enabled?kBlank:same&&shown?int16_t(at):kRaw;
                     sources[dest_x]=source;

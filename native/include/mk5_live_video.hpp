@@ -77,6 +77,14 @@ public:
     // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).
     std::vector<mk5draw::Context> WideContexts()const{return std::exchange(wide.contexts,{});}
     bool WideFight()const{return wide.fight;}
+    // F4 (not state: after a load a stain stays at 4x until the next blood pass): the stains' pictures for the frame
+    // record (the splash, flipped or not; mk5draw::MakeStain), per video RAM word under a stain its tag ((picture + 1)
+    // << 16 | its offset in the picture's box), and the Book's order when the blood pass laid them.
+    uint32_t StainTag(bool flip);
+    uint32_t BloodTag(size_t index)const{return index<blood_tag.size()?blood_tag[index]:0u;}
+    const std::vector<mk5draw::Stain>& StainPictures()const{return stain_pictures;}
+    uint64_t BloodOrder()const{return blood_order;}
+    std::vector<uint32_t> blood_tag;std::unordered_map<uint64_t,uint32_t> stain_kinds;std::vector<mk5draw::Stain> stain_pictures;uint64_t blood_order=0;
     uint32_t WidePalette(unsigned slot)const;   // the ROM pointer of the palette a slot holds (0: no slot)
     uint16_t WideFade(unsigned slot)const;      // one slot's fade (mk5draw::SlotFade)
     void WideFades(std::array<uint16_t,128>& to)const;

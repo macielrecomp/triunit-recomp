@@ -275,6 +275,7 @@ template<class Render,class Seen> Band MeasureBand(uint16_t layer,const std::vec
 template<class Blood>
 struct Layer {
     std::vector<uint16_t> pens;std::vector<Blood> blood;std::vector<uint8_t> fixed;
+    std::vector<uint32_t> blood_tag;   // F4 (not state): per pixel under a floor stain, its picture's tag | its offset in it
     // kClear: the page's background, what its clear left there with no draw since.
     static constexpr uint8_t kFixed=1,kActor=2,kFighter=4,kMask=8,kClear=16;   // fixed: bits
     // A constant-colour draw (DMA control's low nibble 8: a fighter's floor shadow) is an actor's, not the scene's.

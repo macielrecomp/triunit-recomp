@@ -83,4 +83,42 @@ struct HudCensus {
         return s + "]}";
     }
 };
+// F4: a fight frame's shown pixels by what draws them, and the draws no earlier phase takes (a draw of no class that is not
+// screen-fixed: a projectile, blood in the air, an object) by key, as HudCensus counts the HUD's.
+struct RestCensus {
+    static constexpr const char* kNames[] = {"unknown", "clear", "cpu", "generated", "hidden", "scenery_keyed", "scenery",
+                                             "fighter", "shadow", "hud", "fill", "rest"};
+    uint64_t frames = 0, constant = 0, scaled = 0, inexact = 0, layer = 0, frames_with = 0;
+    std::array<uint64_t, 12> by{};
+    HudCensus keys;   // its keys map and Json's top list, fed only the rest's draws
+    void Frame(const mk5draw::Frame& f, uint64_t frame) {
+        ++frames; bool any = false;
+        std::vector<uint8_t> counted(f.draws.size(), 0);
+        for (const uint32_t w : f.writer) {
+            if (w < kFirst) { ++by[std::min<uint32_t>(w, 4)]; continue; }
+            const uint32_t k = w - kFirst; const auto& d = f.draws[k];
+            const size_t at = d.cls == Class::fill ? 10 : d.fixed || d.cls == Class::fixed ? 9 : d.cls == Class::scenery ? (d.piece ? 5 : 6)
+                            : d.cls == Class::fighter ? 7 : d.cls == Class::shadow ? 8 : 11;
+            ++by[at];
+            if (at != 11) continue;
+            any = true;
+            constant += bool(d.art.command & 8); scaled += d.xstep != 0x100 || d.ystep != 0x100;
+            inexact += !d.art.palette || f.exact[(d.pal >> 8) & 0x7f] != d.art.palette; layer += d.layer;
+            auto& key = keys.keys[HudCensus::KeyOf(d)];
+            if (!key.frames) { key.width = d.art.width; key.height = d.art.height; key.command = d.art.command; key.first = frame; }
+            key.constant = d.art.command & 8; key.clipped |= HudCensus::Clipped(d); ++key.pixels;
+            if (!counted[k]) { counted[k] = 1; if (key.last != frame) { ++key.frames; key.last = frame; } }
+        }
+        frames_with += any;
+        if (frames % 500 == 0) keys.growth.emplace_back(frame, keys.keys.size());
+    }
+    std::string Json() const {
+        std::string s = "{\"frames\":" + std::to_string(frames) + ",\"frames_with\":" + std::to_string(frames_with) + ",\"by\":{";
+        for (size_t n = 0; n < by.size(); ++n) s += (n ? ",\"" : "\"") + std::string(kNames[n]) + "\":" + std::to_string(by[n]);
+        s += "},\"constant\":" + std::to_string(constant) + ",\"scaled\":" + std::to_string(scaled) + ",\"inexact\":" + std::to_string(inexact) +
+             ",\"layer\":" + std::to_string(layer) + ",\"keys\":";
+        const std::string k = keys.Json();   // its frames/pixels fields are unused: keep keys, growth and top
+        return s + k.substr(k.find("\"keys\":") + 7);
+    }
+};
 }

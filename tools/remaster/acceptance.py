@@ -127,6 +127,7 @@ def judge(name,play,scratch):
         if not blocks:bad.append('2: no scenery block was left pending')
         if empty[1].get('scenery_8x_pixels',0)-empty[1].get('hud_8x_pixels',0):bad.append('2: scenery was drawn at 8x without pictures')
         if not empty[1].get('hud_8x_pixels'):bad.append('2: the HUD was not drawn at 8x (F3: it needs no pictures)')
+        if name in ('mk2','mk3') and not full[1].get('stain_8x_pixels'):bad.append('2: no floor stain was drawn at 8x with the pictures (F4; the MK1 replay keeps none)')
         if not full[1].get('scenery_8x_pixels'):bad.append('2: no scenery was drawn at 8x with the pictures')
         if not full[1].get('scenery_8x_validation_frames'):bad.append('3: no frame with 8x scenery was validated')
     if not full[1]['large_fighter_frames']:bad.append('2: no frame was drawn at 8x with the pictures')
@@ -137,7 +138,7 @@ def judge(name,play,scratch):
     print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
           'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames'],
           **({'blocks':blocks,'scenery_frames':full[1].get('scenery_8x_frames'),'scenery_share':full[1].get('scenery_8x_share'),
-              'scenery_validated':full[1].get('scenery_8x_validation_frames'),'hud_pixels':full[1].get('hud_8x_pixels'),'hud_pictures':full[1].get('hud_8x_pictures')} if name in ('mk1','mk2','mk3') else {})})
+              'scenery_validated':full[1].get('scenery_8x_validation_frames'),'hud_pixels':full[1].get('hud_8x_pixels'),'stain_pixels':full[1].get('stain_8x_pixels'),'stain_shown':full[1].get('stain_shown_pixels'),'hud_pictures':full[1].get('hud_8x_pictures')} if name in ('mk1','mk2','mk3') else {})})
     return [f'{name.upper()} {m}' for m in bad]
 
 

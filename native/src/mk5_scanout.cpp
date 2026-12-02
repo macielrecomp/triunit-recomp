@@ -52,6 +52,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                         if(draw_sampler.valid)draw_sampler.work.writer[i]=mk5draw::kGenerated;});
                 }
                 if(draw_sampler.valid){wide_video->WideFades(draw_sampler.work.fade);wide_video->WideExact(draw_sampler.work.exact);}
+                if(draw_sampler.valid && !draw_sampler.work.stain.empty()){   // F4: the stains' pictures, their place among the draws, a fade
+                    draw_sampler.work.stains=wide_video->StainPictures();draw_sampler.work.stain_order=wide_video->BloodOrder();draw_sampler.work.stain_dim=blood_shade.now<blood_shade.then;}
                 draw_sampler.Complete(frames_,draw_frame_,wide_video->WideContexts(),wide_video->WideFight());   // serial 0 when the frame has no record (begun before a load)
                 wide_complete=wide_work;wide_centre_=wide_centre_work;wide_audit_=wide_audit_work;wide_shift_=wide_shift_work;wide_whole_=wide_whole_work;wide_soft_=wide_soft_work;
                 if(wide_present){wide_source=wide_source_work;wide_blood=wide_blood_work;wide_stale=true;}
@@ -125,8 +127,12 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         if(enabled && !shown)wide_work[dest]=layer.debug && !layer.written[at]?mk5wide::kSentinel:mk5wide::kMasked;
         if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,layer.book.layer[at],pen,enabled && shown,layer.book.layer_under[at]);
         // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
-        if(draw_sampler.valid && enabled && shown && (same?presentation && presentation->BloodPixel(row+((col+unsigned(column))&511)):layer.Enabled() && wide_video->WideBloodPixel(at)))
+        if(draw_sampler.valid && enabled && shown && (same?presentation && presentation->BloodPixel(row+((col+unsigned(column))&511)):layer.Enabled() && wide_video->WideBloodPixel(at))){
             draw_sampler.work.writer[dest]=mk5draw::kGenerated;
+            // F4: where the stain's picture stands (mk5presentation::PlaceStains)
+            if(const uint32_t tag=same?presentation->BloodTag(row+((col+unsigned(column))&511)):at<layer.blood_tag.size()?layer.blood_tag[at]:0u){
+                auto& s=draw_sampler.work.stain;if(s.empty())s.assign(draw_sampler.work.writer.size(),0u);s[dest]=tag;}
+        }
         if(!wide_present)continue;
         const int16_t source=!enabled?kBlank:same && shown?int16_t(column):kRaw;
         wide_source_work[dest]=source;

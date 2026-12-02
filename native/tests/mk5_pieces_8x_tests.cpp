@@ -36,7 +36,7 @@ int main(){
         need(p.places.size()==2,"the two blocks with a picture are placed, the one without is not");
         const auto& pa=p.places[(p.writers[5*W+12]&0xffff)-1];
         need(pa.ox==(10-fighter_margin)*int(large_scale)&&pa.oy==(5-fighter_margin)*int(large_scale),"a block's picture stands at its art's box less KEEP pixels");
-        need((p.writers[0]>>16)==0&&(p.writers[5*W+17]>>16)==3&&(p.writers[5*W+12]>>16)==2&&(p.writers[5*W+7]>>16)==1,"ranks follow the board's order, the clear first");
+        need((p.writers[0]>>16)==0&&(p.writers[5*W+17]>>16)==6&&(p.writers[5*W+12]>>16)==4&&(p.writers[5*W+7]>>16)==2,"ranks follow the board's order (even ones), the clear first");
         const auto at=[&](int qx,int qy){std::array<float,3> rgb{.5f,.5f,.5f};
             const bool reached=PiecesOver(p,W,H,qx,qy,rgb,[](const PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty+place.sy)*place.art->width+tx];});
             return std::make_pair(reached,rgb);};
@@ -61,7 +61,7 @@ int main(){
         for(int y=6;y<8;++y)for(int x=11;x<14;++x){g.writer[size_t(y)*W+x]=uint32_t(mk5draw::kFirst+3);g.under[size_t(y)*W+x]=mk5draw::kFirst;}
         const std::vector<uint32_t> shown(size_t(W)*H,0xff202020u);
         PlacePieces(g,W,H,[&](const mk5draw::Draw& d,auto&&...){return d.piece==7?a:d.piece==9?c:nullptr;},{},p,&shown);
-        need((p.writers[6*W+12]&0xffff)!=0&&(p.writers[6*W+12]>>16)==2&&p.shadow[6*W+12]==0xff202020u,"a shadow's pixel is its floor block's, with the shadow's colour");
+        need((p.writers[6*W+12]&0xffff)!=0&&(p.writers[6*W+12]>>16)==4&&p.shadow[6*W+12]==0xff202020u,"a shadow's pixel is its floor block's, with the shadow's colour");
         std::array<float,3> rgb{0,0,1};
         need(ShadowOver(p,W,H,12*s+4,6*s+4,rgb)>.99f&&std::abs(rgb[2]-float(0x20)/255)<1e-4f,"inside, the shadow's colour");
         rgb={0,0,1};need(ShadowOver(p,W,H,12*s+4,9*s+4,rgb)==0&&rgb[2]==1,"away from it, the block's own");
@@ -151,6 +151,19 @@ int main(){
          PieceFrame again=q;again.places.clear();again.writers.assign(h.writer.size(),0);
          for(size_t i=0;i<h.writer.size();++i)if(h.writer[i]>=mk5draw::kFirst)again.writers[i]=(h.writer[i]-mk5draw::kFirst+1)<<16;
          PlaceHud(h,W,H,shown,store,again);need(store.made==2&&(again.places[0].art==q.places[0].art||again.places[0].art==q.places[1].art),"the next frame's same boxes reuse their pictures");}
+        // F4, the floor stains (PlaceStains): a 4x2 stain picture whose pixels show at columns 20..23 of lines 12..13 (offset
+        // k in its box), laid after draw A (order 20) and before draw B (order 30): its rank falls between theirs.
+        {auto h=frame();h.stain.assign(h.writer.size(),0u);h.stains.push_back(mk5draw::MakeStain(std::vector<uint32_t>(8,0xffff0000u),4,2));h.stain_order=25;
+         for(unsigned y=12;y<14;++y)for(unsigned x=20;x<24;++x){h.writer[y*W+x]=mk5draw::kGenerated;h.stain[y*W+x]=1u<<16|((y-12)*4+(x-20));}
+         PieceFrame q;PlacePieces(h,W,H,[&](const mk5draw::Draw& d,auto&&...){return d.piece==7?a:d.piece==9?c:nullptr;},{},q);
+         const auto red=std::make_shared<LargeFighter>();red->width=(4+2*fighter_margin)*large_scale;red->height=(2+2*fighter_margin)*large_scale;red->pixels.assign(size_t(red->width)*red->height,0xffff0000u);
+         uint64_t asked=0;const auto find=[&](uint64_t key,unsigned w,unsigned hh)->std::shared_ptr<const LargeFighter>{++asked;return key==h.stains[0].key&&w==4&&hh==2?red:nullptr;};
+         PieceFrame r=q;need(PlaceStains(h,W,H,find,{},r)==8&&asked==1&&r.places.size()==q.places.size()+1,"a stain's pixels take its picture, asked once");
+         const auto& pl=r.places.back();const uint32_t rank=r.writers[12*W+20]>>16;
+         need(pl.ox==(20-fighter_margin)*s&&pl.oy==(12-fighter_margin)*s,"a stain's picture stands at its box (pixel less offset) less KEEP");
+         need(rank>(q.writers[5*W+12]>>16)&&rank<(q.writers[5*W+17]>>16),"a stain ranks after the draws before it and before the later ones");
+         auto dim=h;dim.stain_dim=true;PieceFrame d2=q;need(!PlaceStains(dim,W,H,find,{},d2),"a stain a fade dims stays at 4x");
+         std::vector<uint8_t> near(h.writer.size(),0);near[12*W+20]=1;PieceFrame n2=q;need(PlaceStains(h,W,H,find,near,n2)==7,"not beside a fighter drawn at 4x");}
     }catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("pieces 8x: a block is placed by its art's box, shows on its own pixels, spills its edge over older writers "
                 "and the clear, never over a later writer or beside a 4x fighter\n");

@@ -167,8 +167,13 @@ struct Scanout {
             bloods[x] = !same && shown && !soft && stains ? stains[x] : uint16_t(0);
             if (record) draw_sampler.Pixel(layer.book, line + size_t(x), layer.book.layer[base + size_t(x)], pen, shown, layer.book.layer_under[base + size_t(x)]);
             // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
-            if (record && shown && !soft && (same ? layers && layers->blood.At(row_base + ((col + unsigned(at)) & 0x1ff)) : stains && stains[x]))
+            if (record && shown && !soft && (same ? layers && layers->blood.At(row_base + ((col + unsigned(at)) & 0x1ff)) : stains && stains[x])) {
                 draw_sampler.work.writer[line + size_t(x)] = mk5draw::kGenerated;
+                // F4: where the stain's picture stands (mk5presentation::PlaceStains)
+                const size_t own = base + size_t(x);
+                if (const uint32_t tag = same ? layers->blood.TagAt(row_base + ((col + unsigned(at)) & 0x1ff)) : own < layer.blood_tag.size() ? layer.blood_tag[own] : 0u) {
+                    auto& s = draw_sampler.work.stain; if (s.empty()) s.assign(draw_sampler.work.writer.size(), 0u); s[line + size_t(x)] = tag; }
+            }
         }
         if (have) layer.AuditRow(wide_audit_work, unsigned(row_base >> 9));
     }
@@ -229,6 +234,8 @@ struct Scanout {
                 if (draw_sampler.valid) draw_sampler.work.writer[i] = mk5draw::kGenerated; }, kWideShort);
         if (draw_sampler.valid && wide_fades) wide_fades(draw_sampler.work.fade);
         if (draw_sampler.valid && wide_exact) wide_exact(draw_sampler.work.exact);
+        if (draw_sampler.valid && !draw_sampler.work.stain.empty() && layers) {   // F4: the stains' pictures, their place among the draws, a fade
+            draw_sampler.work.stains = layers->blood.pictures; draw_sampler.work.stain_order = layers->blood.order; draw_sampler.work.stain_dim = shade.now < shade.then; }
         draw_sampler.Complete(frames + 1, draw_frame_, wide_contexts ? wide_contexts() : std::vector<mk5draw::Context>{}, wide_fight && wide_fight());   // serial 0 when the frame has no record
         wide_shift = wide_shift_work; wide_whole = wide_whole_work; wide_soft = wide_soft_work;
         wide_centre = wide_centre_work; wide_filled = wide_filled_work; wide_audit = wide_audit_work;

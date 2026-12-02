@@ -110,6 +110,11 @@ struct BootVideo {
         const unsigned page_x=uint16_t(page), page_y=page>>16;
         if(page_y!=0 && page_y!=256)return;
         std::fill_n(blood_layer.begin()+page_y*512,256*512,0);
+        if(wide.book.On()){   // F4: the stains' pictures and where each pixel stands in its own (not state)
+            blood_tag.resize(vram.size());std::fill_n(blood_tag.begin()+page_y*512,256*512,0u);
+            wide_blood_tag.resize(mk5wide::kLayerSize);std::fill_n(wide_blood_tag.begin()+page_y*mk5wide::kLayerWidth,256*mk5wide::kLayerWidth,0u);
+            blood_order=wide.book.order;
+        }
         // Widescreen: the stains over the wide window too (screen x -67+d .. 467+d, layer column page_x+x+11-d), into the
         // wide blood layer; the stains' own state (the pen they first cover) stays the arcade's.
         const bool wide_on=wide.Enabled();
@@ -120,6 +125,7 @@ struct BootVideo {
         const int right=uint16_t(clip_end),bottom=clip_end>>16;
         for(auto& [pose,stain]:blood_stains) {
             const auto [origin_x,origin_y,flip]=pose;
+            const uint32_t tag=StainTag(stain.colors,flip);
             for(int dy=0;dy<11;++dy) {
                 const int y=origin_y-camera_y+dy;
                 if(y<top || y>=bottom || y>=256)continue;
@@ -128,6 +134,8 @@ struct BootVideo {
                     const size_t k=size_t(dy*35+(flip?34-dx:dx));
                     const auto shade=blood_pixels[k];
                     if(!shade)continue;
+                    if(tag&&wide_on){const int column=int(page_x)+x+mk5wide::kExtra-wide.page_shift[page_y?1:0];
+                        if(column>=0&&column<mk5wide::kLayerWidth)wide_blood_tag[(page_y+y)*mk5wide::kLayerWidth+size_t(column)]=tag|uint32_t(dy*35+dx);}
                     if(wide_on){
                         const int column=int(page_x)+x+mk5wide::kExtra-wide.page_shift[page_y?1:0];
                         if(column>=0 && column<mk5wide::kLayerWidth)
@@ -140,12 +148,31 @@ struct BootVideo {
                         stain.floor[k]=uint8_t(mk5blood::Sum(palette_ram[vram[i]&0x7fff]));
                     }
                     blood_layer[i]=stain.colors[shade]|0x8000;
+                    if(tag)blood_tag[i]=tag|uint32_t(dy*35+dx);
                     blood_pen[i]=stain.pen[k];
                     blood_floor[i]=stain.floor[k];
                 }
             }
         }
     }
+    // F4: a stain's picture (its kept colours and flip) for the frame record: its tag ((picture + 1) << 16), the picture
+    // and, once a session, its context for the 8x tool (the splash alone, kBorder empty pixels around). 0: no record.
+    uint32_t StainTag(const std::array<uint16_t,12>& colors,bool flip){   // colors: a BloodPalette
+        if(!wide.book.On())return 0;
+        std::vector<uint32_t> argb(35*11,0u);
+        for(unsigned y=0;y<11;++y)for(unsigned x=0;x<35;++x){const auto v=blood_pixels[y*35+(flip?34-x:x)];if(v)argb[y*35+x]=0xff000000u|(ExpandRgb555(colors[v])&0xffffff);}
+        auto s=mk5draw::MakeStain(std::move(argb),35,11);
+        const auto [at,fresh]=stain_kinds.try_emplace(s.key,uint32_t(stain_pictures.size()));
+        if(fresh){
+            if(wide.Wants(s.key))wide.contexts.push_back(mk5draw::StainContext(s));
+            stain_pictures.push_back(std::move(s));
+        }
+        return (at->second+1)<<16;
+    }
+    uint32_t BloodTag(size_t index)const{return index<blood_tag.size()?blood_tag[index]:0u;}
+    uint32_t WideBloodTag(size_t at)const{return at<wide_blood_tag.size()?wide_blood_tag[at]:0u;}
+    const std::vector<mk5draw::Stain>& StainPictures()const{return stain_pictures;}
+    uint64_t BloodOrder()const{return blood_order;}
     uint32_t BloodPixel(size_t index)const {
         const auto pixel=BloodEnabled()?blood_layer[index]:0;
         return pixel?ExpandRgb555(uint16_t(pixel)):0;
@@ -730,6 +757,10 @@ private:
     std::vector<uint16_t> blood_layer;
     std::vector<uint16_t> blood_pen;    // per video RAM word under a stain: the floor of its splash pixel
     std::vector<uint8_t> blood_floor;
+    // F4 (not state: after a load a stain stays at 4x until the next blood pass): per video RAM word and wide layer pixel
+    // under a stain, its picture tag | its offset in the picture's box; the pictures made (StainTag); the Book's order then.
+    std::vector<uint32_t> blood_tag,wide_blood_tag;
+    std::unordered_map<uint64_t,uint32_t> stain_kinds;std::vector<mk5draw::Stain> stain_pictures;uint64_t blood_order=0;
     // Save-state value fields (mk2_save_state.hpp). Which layers exist is the edition, checked by the file header;
     // blood_pixels is decoded from the program ROM by EnableBlood and stays with the live session.
     template<class A> friend void Fields(A& a,BootVideo& v){

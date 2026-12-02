@@ -22,6 +22,7 @@
 // With the blood DIP off the program never creates the splash, so nothing is kept.
 #pragma once
 #include "mk5_blood_shade.hpp"
+#include "mk5_draw_record.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -51,6 +52,27 @@ struct FloorBlood {
     std::vector<uint8_t> floor;    // and its Stain::floor
     Pass pass;
 
+    // F4 (not state: after a load a stain stays at 4x until the next pass): the stains' pictures for the frame record, by
+    // content (mk5draw::MakeStain); per video RAM word under a stain its tag ((picture + 1) << 16 | its offset in the
+    // picture's box); the Book's order when the wide pass laid them; record: the draw record is on (mk3::Wide::Stains).
+    mutable std::unordered_map<uint64_t, uint32_t> kinds;
+    mutable std::vector<mk5draw::Stain> pictures;
+    std::vector<uint32_t> tag;
+    mutable uint64_t order = 0;
+    mutable bool record = false;
+    uint32_t Tag(const Colors& colors, bool flip) const {
+        const auto five = [](unsigned v) { v &= 31; return (v << 3) | (v >> 2); };
+        std::vector<uint32_t> argb(size_t(kWidth) * kHeight, 0u);
+        for (int y = 0; y < kHeight; ++y) for (int x = 0; x < kWidth; ++x) {
+            const auto v = shape[size_t(y) * kWidth + size_t(flip ? kWidth - 1 - x : x)];
+            if (v) { const uint16_t c = colors[v]; argb[size_t(y) * kWidth + size_t(x)] = 0xff000000u | five(c >> 10) << 16 | five(c >> 5) << 8 | five(c); }
+        }
+        auto s = mk5draw::MakeStain(std::move(argb), uint16_t(kWidth), uint16_t(kHeight));
+        const auto [at, fresh] = kinds.try_emplace(s.key, uint32_t(pictures.size()));
+        if (fresh) pictures.push_back(std::move(s));
+        return (at->second + 1) << 16;
+    }
+    uint32_t TagAt(size_t i) const { return i < tag.size() ? tag[i] : 0u; }
     bool enabled() const { return !shape.empty(); }
     uint16_t At(size_t i) const { return layer.empty() ? 0 : layer[i]; }
     uint16_t Pen(size_t i) const { return pens.empty() ? 0 : pens[i]; }
@@ -110,11 +132,13 @@ struct FloorBlood {
         std::fill_n(layer.begin() + page_y * 512, 256 * 512, uint16_t(0));
         std::fill_n(pens.begin() + page_y * 512, 256 * 512, uint16_t(0));
         std::fill_n(floor.begin() + page_y * 512, 256 * 512, uint8_t(0));
+        if (record) { tag.resize(layer.size()); std::fill_n(tag.begin() + page_y * 512, 256 * 512, 0u); }
         if (!p.shown) return;
         const int camera_x = int16_t(p.camera), camera_y = int16_t(p.camera >> 16);
         const int left = int16_t(p.clip_start), top = int16_t(p.clip_start >> 16), right = int16_t(p.clip_end), bottom = int16_t(p.clip_end >> 16);
         for (auto& [pose, stain] : stains) {
             const auto [origin_x, origin_y, flip] = pose;
+            const uint32_t picture = record ? Tag(stain.colors, flip) : 0u;
             for (int dy = 0; dy < kHeight; ++dy) {
                 const int y = origin_y - camera_y + dy;
                 if (y < top || y >= bottom || y >= 256) continue;
@@ -129,6 +153,7 @@ struct FloorBlood {
                     }
                     layer[i] = uint16_t(stain.colors[shape[k]] | 0x8000);
                     pens[i] = stain.pen[k]; floor[i] = stain.floor[k];
+                    if (picture) tag[i] = picture | uint32_t(dy * kWidth + dx);
                 }
             }
         }

@@ -775,10 +775,15 @@ private:
         const int page_x = uint16_t(page), page_y = int(page >> 16);
         if (page_y != 0 && page_y != 256) return;
         std::fill_n(layer.blood.begin() + ptrdiff_t(page_y) * mk5wide::kLayerWidth, size_t(256) * mk5wide::kLayerWidth, uint16_t(0));
+        const bool record = layer.book.On(); blood->record = record;   // F4: the stains' pictures, tags and place among the draws
+        if (record) { blood->order = layer.book.order; layer.blood_tag.resize(layer.blood.size());
+            std::fill_n(layer.blood_tag.begin() + ptrdiff_t(page_y) * mk5wide::kLayerWidth, size_t(256) * mk5wide::kLayerWidth, 0u); }
         if (!Word(FloorBlood::kArenaShown)) return;
         const int camera_x = int16_t(camera), camera_y = int16_t(camera >> 16);
         for (const auto& [pose, stain] : blood->stains) {
             const auto [origin_x, origin_y, flip] = pose;
+            const uint32_t picture = record ? blood->Tag(stain.colors, flip) : 0u;
+            if (picture) { const auto& s = blood->pictures[(picture >> 16) - 1]; if (layer.Wants(s.key)) layer.contexts.push_back(mk5draw::StainContext(s)); }
             for (int dy = 0; dy < FloorBlood::kHeight; ++dy) {
                 const int y = origin_y - camera_y + dy;
                 if (y < 0 || y >= 254) continue;
@@ -787,6 +792,7 @@ private:
                     const size_t k = size_t(dy) * FloorBlood::kWidth + size_t(flip ? FloorBlood::kWidth - 1 - dx : dx);
                     if (!blood->shape[k] || column < 0 || column >= mk5wide::kLayerWidth) continue;
                     layer.blood[size_t(page_y + y) * mk5wide::kLayerWidth + size_t(column)] = uint16_t(stain.colors[blood->shape[k]] | 0x8000);
+                    if (picture) layer.blood_tag[size_t(page_y + y) * mk5wide::kLayerWidth + size_t(column)] = picture | uint32_t(dy * FloorBlood::kWidth + dx);
                 }
             }
         }

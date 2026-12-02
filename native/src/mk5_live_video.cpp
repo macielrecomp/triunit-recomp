@@ -218,6 +218,18 @@ void Mk5LiveVideo::ObserveBlood(uint32_t pc,const ResetTrace& s){
     blood_stains.try_emplace({int16_t(word(object+0x90)),int16_t(word(object+0xb0)),flip},
                              BloodStain{std::vector<uint16_t>(area),std::vector<uint8_t>(area)});
 }
+// F4: the splash's picture as shown (flipped or not) for the frame record, its context handed once a session.
+uint32_t Mk5LiveVideo::StainTag(bool flip){
+    if(!wide.book.On()||!blood_sprite.width||!blood_sprite.height)return 0;
+    const int w=blood_sprite.width,h=blood_sprite.height;
+    std::vector<uint32_t> argb(size_t(w)*h,0u);
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x){const auto v=blood_sprite.pixels[size_t(y*w+(flip?w-1-x:x))];if(v)argb[size_t(y*w+x)]=0xff000000u|(blood_sprite.colors[v]&0xffffff);}
+    auto s=mk5draw::MakeStain(std::move(argb),uint16_t(w),uint16_t(h));
+    const auto [at,fresh]=stain_kinds.try_emplace(s.key,uint32_t(stain_pictures.size()));
+    if(fresh)stain_pictures.push_back(std::move(s));
+    if(wide.Wants(stain_pictures[at->second].key))wide.contexts.push_back(mk5draw::StainContext(stain_pictures[at->second]));
+    return (at->second+1)<<16;
+}
 // The program's palette fades dim the stains in the scanout (mk5_blood_shade.hpp): each splash pixel keeps the pen of
 // the word it first covers here and that pen's brightness through the palette of this draw.
 void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
@@ -229,6 +241,11 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
     // blood layer; the stains' own state (the pen they first cover) stays the arcade's.
     const bool wide_blood=wide.Enabled() && !wide.blood.empty();
     if(wide_blood)std::fill_n(wide.blood.begin()+page_y*mk5wide::kLayerWidth,256*mk5wide::kLayerWidth,uint8_t(0));
+    if(wide.book.On()){   // F4: the stains' tags and their place among the draws
+        blood_tag.resize(blood_layer.size());std::fill_n(blood_tag.begin()+page_y*512,256*512,0u);
+        if(wide_blood){wide.blood_tag.resize(wide.blood.size());std::fill_n(wide.blood_tag.begin()+page_y*mk5wide::kLayerWidth,256*mk5wide::kLayerWidth,0u);}
+        blood_order=wide.book.order;
+    }
     if(!arena_visible)return;
     const int camera_x=int16_t(s.a[4]),camera_y=int16_t(s.a[4]>>16);
     const int left=uint16_t(s.a[14]),top=uint16_t(s.a[14]>>16);
@@ -236,6 +253,7 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
     // Background DMA has finished issuing. Foreground writes mask the layer as they draw.
     for(auto& [pose,stain]:blood_stains){
         const auto [origin_x,origin_y,flip]=pose;
+        const uint32_t tag=StainTag(flip);
         for(int dy=0;dy<blood_sprite.height;++dy){
             const int y=origin_y-camera_y+dy;
             if(y<top || y>=bottom || y>=256)continue;
@@ -247,7 +265,8 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
                 if(!shade)continue;
                 if(wide_blood){
                     const int column=int(page_x)+x+mk5wide::kExtra-wide.shift;
-                    if(column>=0 && column<mk5wide::kLayerWidth)wide.blood[size_t(page_y+y)*mk5wide::kLayerWidth+size_t(column)]=shade;
+                    if(column>=0 && column<mk5wide::kLayerWidth){wide.blood[size_t(page_y+y)*mk5wide::kLayerWidth+size_t(column)]=shade;
+                        if(tag)wide.blood_tag[size_t(page_y+y)*mk5wide::kLayerWidth+size_t(column)]=tag|uint32_t(dy*blood_sprite.width+dx);}
                 }
                 if(x<left || x>=right || x+page_x>=512)continue;
                 const size_t i=size_t(page_y+y)*512+size_t(page_x+x);
@@ -256,6 +275,7 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
                     stain.floor[k]=uint8_t(mk5blood::Sum(m.palette[m.vram[i]&0x7fff]));
                 }
                 blood_layer[i]=shade;
+                if(tag)blood_tag[i]=tag|uint32_t(dy*blood_sprite.width+dx);
                 blood_pen[i]=stain.pen[k];
                 blood_floor[i]=stain.floor[k];
             }

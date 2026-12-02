@@ -43,7 +43,7 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
     std::vector<uint32_t> by(f.draws.size());std::iota(by.begin(),by.end(),0u);
     std::sort(by.begin(),by.end(),[&](uint32_t a,uint32_t b){return f.draws[a].order<f.draws[b].order;});
     std::vector<uint32_t> rank(f.draws.size()),place(f.draws.size(),0);std::vector<uint8_t> tried(f.draws.size(),0);
-    for(size_t k=0;k<by.size();++k)rank[by[k]]=uint32_t(std::min<size_t>(k+1,kPieceTop-1));
+    for(size_t k=0;k<by.size();++k)rank[by[k]]=uint32_t(std::min<size_t>(2*(k+1),kPieceTop-2));   // even: a stain takes the odd one between
     constexpr int keep=fighter_margin,scale=int(large_scale);
     std::map<std::tuple<uint32_t,int,int>,uint32_t> floor;   // (draw, picture row, tile): its place + 1 (0: no picture)
     // A smooth floor line's step: the next floor line's column less its own (columns within the picture's row); the last
@@ -91,6 +91,35 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
     }
 }
 
+// F4: the floor stains with a picture (find(key, width, height): that stain picture's 8x one, or null) over the frame's
+// pixels that show them (Frame::stain), ranked just after the last draw made before them (Frame::stain_order), so a draw
+// laid later is not reached by their soft edge; none while a fade dims them, nor beside a fighter drawn at 4x (near_4x).
+// Returns the stain pixels given a picture.
+template<class Find>
+uint64_t PlaceStains(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& find,const std::vector<uint8_t>& near_4x,PieceFrame& out){
+    const size_t area=size_t(width)*height;
+    if(!f.serial||f.stain_dim||f.stain.size()!=area||f.stains.empty()||out.writers.size()!=area)return 0;
+    uint32_t before=0;for(const auto& d:f.draws)before+=d.order<=f.stain_order;
+    const uint32_t rank=std::min<uint32_t>(2*before+1,kPieceTop-1);
+    constexpr int keep=fighter_margin,scale=int(large_scale);
+    std::map<std::tuple<uint32_t,int,int>,uint32_t> placed;   // (picture, box column, box line): its place + 1 (0: no picture)
+    uint64_t given=0;
+    for(size_t i=0;i<area;++i){
+        const uint32_t tag=f.stain[i];
+        if(!tag||(!near_4x.empty()&&near_4x[i]))continue;
+        const uint32_t kind=(tag>>16)-1;
+        if(kind>=f.stains.size()||!f.stains[kind].width)continue;
+        const auto& s=f.stains[kind];const unsigned k=tag&0xffff;
+        const int x=int(i%width)-int(k%s.width),y=int(i/width)-int(k/s.width);
+        const auto [at,fresh]=placed.try_emplace({kind,x,y},0);
+        if(fresh)if(auto art=find(s.key,unsigned(s.width),unsigned(s.height))){
+            out.places.push_back({(x-keep)*scale,(y-keep)*scale,art->width,art->height,rank,std::move(art)});
+            at->second=uint32_t(out.places.size());
+        }
+        if(at->second){out.writers[i]=rank<<16|at->second;++given;}
+    }
+    return given;
+}
 // The shadow over the blocks at a pixel of the 8x frame (rgb: the blocks' colour there): the shadow's 1x pixels taken
 // bilinearly, their coverage made a soft edge (smoothstep from 1/4 to 3/4), their colour laid over by it. Returns the
 // coverage (0: no shadow). The shader's shadowOver does the same.

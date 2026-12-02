@@ -349,7 +349,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         }
         mk3::Wide* state_wide = widescreen ? wide.get() : nullptr;
         WideChecks wide_checks;
-        mk5draw::HudCensus hud_census; const bool hud_on = std::getenv("WIDE_HUD_CENSUS");   // F3: the HUD's draws in a fight, in the summary
+        mk5draw::HudCensus hud_census; const bool hud_on = std::getenv("WIDE_HUD_CENSUS");
+        mk5draw::RestCensus rest_census; const bool rest_on = std::getenv("WIDE_REST_CENSUS");   // F4: what no phase takes yet in a fight   // F3: the HUD's draws in a fight, in the summary
         uint64_t scenery_frames = 0, scenery_pixels = 0, mismatched = 0;
         uint64_t fighter_frames = 0, fighter_layers = 0, fighter_mismatched = 0;
         mk5presentation::FighterFrame fighters_shown;
@@ -600,6 +601,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                             const uint64_t differ = Rebuild(f, b.o.blitter.gfx, unplaced);
                             std::printf(",\"record\":[%zu,%llu,%llu", f.draws.size(), (unsigned long long)differ, (unsigned long long)unplaced);
                             if (hud_on && l.fight) hud_census.Frame(f, mk3::Scanout::kWideWidth, frame);
+                            if (rest_on && l.fight) rest_census.Frame(f, frame);
                             for (const uint64_t c : f.count) std::printf(",%llu", (unsigned long long)c);
                             std::printf("]");
                             if (std::getenv("WIDE_DRAW_PIECES")) {   // F2: the blocks' keys and placement, as MK1's and MK2's acceptances
@@ -815,6 +817,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             std::printf("}}");
         }
         if (hud_on) std::printf(",\"hud\":%s", hud_census.Json().c_str());
+        if (rest_on) std::printf(",\"rest\":%s", rest_census.Json().c_str());
         std::printf(",\"window\":%s,\"closed_by_user\":%s}\n", window ? window->presentation_json().c_str() : "null", closed ? "true" : "false");
         std::fflush(stdout);
     } catch (const std::exception& e) {

@@ -60,8 +60,9 @@ def run(all_replays,table):
             plain=p.run(*options,timeout=14400,output_limit=1<<30)
             wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
                        **({'WIDE_DRAW_PIECES':'1','TRIUNIT_DRAW_PIECES_EVERY':'1'} if os.environ.get('WIDE_DRAW_PIECES') else {}),
-                       **({'WIDE_HUD_CENSUS':'1'} if os.environ.get('WIDE_HUD_CENSUS') else {})})
-            if 'hud' in wide['summary']:print(f'MK3 {name}: hud',wide['summary']['hud'])   # F3 census (WIDE_HUD_CENSUS)
+                       **({k:'1' for k in ('WIDE_HUD_CENSUS','WIDE_REST_CENSUS') if os.environ.get(k)})})
+            for k in ('hud','rest'):   # F3, F4 censuses (WIDE_HUD_CENSUS, WIDE_REST_CENSUS)
+                if k in wide['summary']:print(f'MK3 {name}: {k}',wide['summary'][k])
             bad=[];fp,fw=plain['frames'],wide['frames']
             first=next((a['frame'] for a,b in zip(fp,fw) if any(a.get(k)!=b.get(k) for k in SAME)),None)
             if len(fp)!=len(fw) or first is not None:bad.append(f'1: widescreen changed the game (first frame {first}, {len(fp)}/{len(fw)} frames)')
