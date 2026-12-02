@@ -91,7 +91,7 @@ inline uint64_t PlaceHud(const mk5draw::Frame& f,unsigned width,unsigned height,
         }
         auto art=store.Get(std::move(source),w,h,b.fill);
         const uint32_t rank=b.fill?kPieceTop-1:out.writers[own.front()]>>16;
-        out.places.push_back({b.left*s,b.top*s,art->width,art->height,rank,std::move(art)});
+        out.places.push_back({b.left*s,b.top*s,art->width,art->height,rank,std::move(art)});out.places.back().hud=true;
         const uint32_t index=uint32_t(out.places.size());
         for(const size_t i:own)out.writers[i]=rank<<16|index;
         placed+=own.size();

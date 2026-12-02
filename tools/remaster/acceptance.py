@@ -7,7 +7,8 @@ needed, and the picture's content is not what is judged here). It checks:
   1. the game state is identical in the three runs (MK1: one hash of CPU, cycles, RAM, VRAM and palette of every frame;
      MK2: VRAM, palette and shown frame per frame, RAM, CPU and cycles per live chunk, and the replay's end; MK3: frame,
      palette, cycle, PCM and the hash of RAM, video RAM, CMOS and CPU per frame, and the run's end);
-  2. without pictures no frame is drawn at 8x and the folder receives the pending layers; with them, frames are;
+  2. without pictures no frame is drawn at 8x (but the HUD, which needs none) and the folder receives the pending layers;
+     with them, frames are;
   3. the window's GPU readback agrees with its reference: it validates the first frame of each kind it draws (plain,
      4x scenery, 4x fighters, 8x fighters) and reports the last one's mismatches, so the run with pictures must have
      validated a frame with 8x fighters and no run may end on a mismatch (the pixels of an 8x frame are judged one by
@@ -124,7 +125,8 @@ def judge(name,play,scratch):
     if not pending or made!=pending+blocks:bad.append(f'2: {pending} layers and {blocks} blocks were left pending and {made} became pictures')
     if name in ('mk1','mk2','mk3'):   # the scenery at 8x: blocks left, drawn with their pictures, a frame of them validated
         if not blocks:bad.append('2: no scenery block was left pending')
-        if empty[1].get('scenery_8x_pixels'):bad.append('2: scenery was drawn at 8x without pictures')
+        if empty[1].get('scenery_8x_pixels',0)-empty[1].get('hud_8x_pixels',0):bad.append('2: scenery was drawn at 8x without pictures')
+        if not empty[1].get('hud_8x_pixels'):bad.append('2: the HUD was not drawn at 8x (F3: it needs no pictures)')
         if not full[1].get('scenery_8x_pixels'):bad.append('2: no scenery was drawn at 8x with the pictures')
         if not full[1].get('scenery_8x_validation_frames'):bad.append('3: no frame with 8x scenery was validated')
     if not full[1]['large_fighter_frames']:bad.append('2: no frame was drawn at 8x with the pictures')
@@ -135,7 +137,7 @@ def judge(name,play,scratch):
     print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
           'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames'],
           **({'blocks':blocks,'scenery_frames':full[1].get('scenery_8x_frames'),'scenery_share':full[1].get('scenery_8x_share'),
-              'scenery_validated':full[1].get('scenery_8x_validation_frames')} if name in ('mk1','mk2','mk3') else {})})
+              'scenery_validated':full[1].get('scenery_8x_validation_frames'),'hud_pixels':full[1].get('hud_8x_pixels'),'hud_pictures':full[1].get('hud_8x_pictures')} if name in ('mk1','mk2','mk3') else {})})
     return [f'{name.upper()} {m}' for m in bad]
 
 

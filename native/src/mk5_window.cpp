@@ -375,7 +375,7 @@ struct Mk5Window::Impl {
     int shelf_x=0,shelf_y=0,shelf_h=0;
     static constexpr UINT kAtlas=8192;static constexpr UINT64 kAtlasUpload=UINT64(96)<<20;
     mk5presentation::PieceFrame validation_pieces;
-    std::atomic<uint64_t> hud_pixels{0},hud_made{0};   // F3: HUD pixels given an 8x picture, pictures made
+    std::atomic<uint64_t> hud_pixels{0},hud_made{0};   // F3: of piece_pixels, the HUD's (mk5_hud_8x.hpp); HUD pictures made
     std::atomic<uint64_t> piece_frames{0},piece_validation_frames{0},piece_pixels{0},piece_shown_pixels{0},shadow_pixels{0},shadow_seen{0};
     // MK1_SHOT_8X=<record serial>|<file>: with MK1_GRAPHICS_VALIDATE=1, that frame's picture at 8x (the stage, the scenery
     // and the fighters as the shader lays them, by the validation's reference) saved as a binary PPM. Diagnostics only.
@@ -909,7 +909,7 @@ struct Mk5Window::Impl {
             mk5presentation::PlacePieces(f,frame.width,frame.height,[&](const mk5draw::Draw& d,uint64_t key,unsigned w,unsigned h)->std::shared_ptr<const mk5presentation::LargeFighter>{
                 if(d.cls!=mk5draw::Class::scenery||d.fixed||!d.art.palette||f.exact[(d.pal>>8)&0x7f]!=d.art.palette)return nullptr;
                 return large_store->FindPiece(key,w,h);},beside,frame.pieces,shade.empty()?nullptr:&shade);
-            hud_pixels+=mk5presentation::PlaceHud(f,frame.width,frame.height,shown,hud_pictures,frame.pieces);hud_made=hud_pictures.made;   // F3: the HUD and text (Scale2x x3)
+            mk5presentation::PlaceHud(f,frame.width,frame.height,shown,hud_pictures,frame.pieces);hud_made=hud_pictures.made;   // F3: the HUD and text (Scale2x x3)
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
         }
@@ -1104,11 +1104,11 @@ struct Mk5Window::Impl {
         auto* texel=static_cast<unsigned char*>(mapped)+place_layout.Offset;
         for(const auto& place:p.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay+place.sy,int32_t(place.width),int32_t(place.height),place.shear,0};std::memcpy(texel,a,sizeof a);texel+=sizeof a;}
         place_upload->Unmap(0,nullptr);
-        uint64_t drawn=0,shaded=0;
-        for(const uint32_t writer:p.writers)if(const uint32_t at=writer&0xffff)drawn+=p.places[at-1].width!=0;
+        uint64_t drawn=0,shaded=0,hud=0;
+        for(const uint32_t writer:p.writers)if(const uint32_t at=writer&0xffff){const auto& place=p.places[at-1];drawn+=place.width!=0;hud+=place.width!=0&&place.hud;}
         for(const uint32_t s:p.shadow)shaded+=s!=0;
         shadow_pixels+=shaded;
-        ++piece_frames;piece_pixels+=drawn;
+        ++piece_frames;piece_pixels+=drawn;hud_pixels+=hud;
     }
     static void write_upload(ID3D12Resource* buffer,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,
                              const std::vector<uint32_t>& image,unsigned w,unsigned h){

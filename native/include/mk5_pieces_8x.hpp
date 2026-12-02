@@ -18,7 +18,8 @@ namespace mk5presentation {
 // its draw's rank, the picture and where the atlas holds it (ax, ay: the window's).
 // sy: the first row of the picture the place shows (a floor line shows 8 rows of its tile's picture); shear: a smooth
 // floor line's step (8x columns per row): its row j reads the picture Shear(shear, j) columns further (choice Bc).
-struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0,sy=0,shear=0;};
+// hud: a screen-fixed draw's (mk5_hud_8x.hpp; counted apart).
+struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0,sy=0,shear=0;bool hud=false;};
 // Bc: row j (0..7) of a smooth floor line is shifted by (j - 3.5) steps, rounded, centred on the line (the shader the same).
 inline int Shear(int shear,int j){const int v=(2*j-7)*shear+1;return v>=0?v/2:-((1-v)/2);}
 // writers: per frame pixel, the placement + 1 of its writer's picture (low 16 bits, 0: none) and the writer's rank (high
