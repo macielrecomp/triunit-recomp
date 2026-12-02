@@ -221,10 +221,11 @@ struct Frame {
 // sweep, a frame's draws are not).
 struct Sampler {
     Frame work;
-    std::unordered_map<uint32_t, uint32_t> index;
+    std::vector<uint32_t> index;   // per book slot (id - kFirst): its copy among the frame's draws + 1 (0: none yet)
+    uint32_t last_id = 0, last = 0; decltype(Draw::order) last_order{};   // Copy's last answer (last_id 0: none)
     bool valid = false;
     void Begin(size_t pixels, unsigned lines) {
-        work.draws.clear(); index.clear();
+        work.draws.clear(); std::fill(index.begin(), index.end(), 0u); last_id = 0;
         work.writer.assign(pixels, kHidden); work.under.assign(pixels, kUnknown); work.pen.assign(pixels, 0); work.row.assign(lines, 0);
         valid = true;
     }
@@ -237,10 +238,15 @@ struct Sampler {
     // The frame's name for a book's writer: kFirst + its copy among the frame's draws (ids are reused after a sweep).
     uint32_t Copy(const Book& b, uint32_t id) {
         if (id < kFirst) return id;
-        const auto [it, fresh] = index.try_emplace(id, uint32_t(work.draws.size()));
-        if (!fresh && work.draws[it->second].order != b.At(id).order) it->second = uint32_t(work.draws.size());   // the id was reused
-        if (it->second == work.draws.size()) work.draws.push_back(b.At(id));
-        return kFirst + it->second;
+        // The pixel before's writer (a line's pixels mostly share one): its copy while the book's slot holds the same draw.
+        if (id == last_id && b.At(id).order == last_order) return last;
+        const size_t slot = id - kFirst;
+        if (slot >= index.size()) index.resize(slot + 1, 0u);
+        uint32_t& at = index[slot];
+        if (at && work.draws[at - 1].order != b.At(id).order) at = 0;   // the id was reused
+        if (!at) { work.draws.push_back(b.At(id)); at = uint32_t(work.draws.size()); }
+        last_id = id; last_order = work.draws[at - 1].order; last = kFirst + at - 1;
+        return last;
     }
     // The frame is complete: it becomes `to` (a frame begun before a load is no record).
     void Complete(uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}) {

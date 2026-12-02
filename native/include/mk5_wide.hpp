@@ -796,10 +796,12 @@ struct Layer {
             for(int L=first;L<last;++L){const bool past=PastVram(L);const size_t v=past?0:size_t(L-kExtra);
                 const uint16_t pen=past?clear_pen[row]:from[v];
                 marks[L]=fresh||pen==to[L]?uint8_t(marks[L]&kClear):0;to[L]=pen;
-                if(book.On()){const size_t at=row*kLayerWidth+size_t(L);book.layer[at]=past?mk5draw::kClear:book.vram[row*512+v];
-                    book.layer_under[at]=past?mk5draw::kUnknown:book.vram_under[row*512+v];}
                 if(stain)stain[L]=arcade_stain&&!past?arcade_stain[v]:Blood{};
                 if(!fresh){written[row*kLayerWidth+size_t(L)]=0;if(debug)origin[row*kLayerWidth+size_t(L)]={};}}
+            if(book.On())for(int L=first;L<last;++L){   // the writers as the pens (a loop of its own: the one above stays plain)
+                const bool past=PastVram(L);const size_t at=row*kLayerWidth+size_t(L),v=row*512+size_t(past?0:L-kExtra);
+                book.layer[at]=past?mk5draw::kClear:book.vram[v];book.layer_under[at]=past?mk5draw::kUnknown:book.vram_under[v];
+            }
         }
     }
     // The frame's build starts on its page: its arcade columns from VRAM. The margins stay as the layer has them: what the
