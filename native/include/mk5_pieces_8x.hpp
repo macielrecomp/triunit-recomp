@@ -16,8 +16,11 @@
 namespace mk5presentation {
 // One block of the frame drawn at 8x: its picture's top left in the 8x frame (the art's box less KEEP pixels), its size,
 // its draw's rank, the picture and where the atlas holds it (ax, ay: the window's).
-// sy: the first row of the picture the place shows (a floor line shows 8 rows of its tile's picture).
-struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0,sy=0;};
+// sy: the first row of the picture the place shows (a floor line shows 8 rows of its tile's picture); shear: a smooth
+// floor line's step (8x columns per row): its row j reads the picture Shear(shear, j) columns further (choice Bc).
+struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0,sy=0,shear=0;};
+// Bc: row j (0..7) of a smooth floor line is shifted by (j - 3.5) steps, rounded, centred on the line (the shader the same).
+inline int Shear(int shear,int j){const int v=(2*j-7)*shear+1;return v>=0?v/2:-((1-v)/2);}
 // writers: per frame pixel, the placement + 1 of its writer's picture (low 16 bits, 0: none) and the writer's rank (high
 // 16 bits: 0 the page's clear, draws 1.. in the board's order, kTop a writer no block may cover: the CPU's, a generated
 // margin, a pixel beside a fighter drawn at 4x).
@@ -42,6 +45,13 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
     for(size_t k=0;k<by.size();++k)rank[by[k]]=uint32_t(std::min<size_t>(k+1,kPieceTop-1));
     constexpr int keep=fighter_margin,scale=int(large_scale);
     std::map<std::tuple<uint32_t,int,int>,uint32_t> floor;   // (draw, picture row, tile): its place + 1 (0: no picture)
+    // A smooth floor line's step: the next floor line's column less its own (columns within the picture's row); the last
+    // line keeps the step of the one before it.
+    std::vector<int> step(f.draws.size(),0);
+    {std::vector<uint32_t> lines;for(uint32_t k=0;k<f.draws.size();++k)if(f.draws[k].floor.row>=0&&f.draws[k].floor.smooth)lines.push_back(k);
+     std::sort(lines.begin(),lines.end(),[&](uint32_t a,uint32_t b){return f.draws[a].order<f.draws[b].order;});
+     const auto column=[&](uint32_t k){const auto& d=f.draws[k];return mk5draw::FloorCell(d,int(d.x&0x3ff)).second;};
+     for(size_t n=0;n<lines.size();++n)step[lines[n]]=n+1<lines.size()?column(lines[n+1])-column(lines[n]):n?step[lines[n-1]]:0;}
     const auto floored=[&](uint32_t k,size_t i)->uint32_t{
         const auto& d=f.draws[k];const int x=int(i%width);const auto [row,column]=mk5draw::FloorCell(d,x);
         if(row<0||row>=int(d.floor.height))return 0;
@@ -49,7 +59,7 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
         const auto [at,fresh]=floor.try_emplace({k,row,tile},0);
         if(fresh)if(auto art=find(d,mk5draw::FloorTileKey(d,unsigned(tile)),std::min(mk5draw::kFloorTile,d.floor.width-unsigned(tile)*mk5draw::kFloorTile),d.floor.height)){
             const int ox=x-(column-tile*int(mk5draw::kFloorTile))-keep,oy=int(i/width);
-            out.places.push_back({ox*scale,oy*scale,art->width,unsigned(scale),rank[k],std::move(art),0,0,(row+keep)*scale});
+            out.places.push_back({ox*scale,oy*scale,art->width,unsigned(scale),rank[k],std::move(art),0,0,(row+keep)*scale,step[k]});
             at->second=uint32_t(out.places.size());
         }
         return at->second;
@@ -120,7 +130,7 @@ bool PiecesOver(const PieceFrame& p,unsigned width,unsigned height,int qx,int qy
     bool reached=false;
     for(int k=0;k<n;++k){
         const auto& place=p.places[chosen[k]-1];
-        const int tx=qx-place.ox,ty=qy-place.oy;
+        const int ty=qy-place.oy,tx=qx-place.ox+(place.shear?Shear(place.shear,ty):0);
         if(tx<0||ty<0||tx>=int(place.width)||ty>=int(place.height))continue;
         const uint32_t c=sample(place,tx,ty);const float a=float(c>>24)/255;
         if(!(c>>24))continue;

@@ -109,7 +109,9 @@ def run(all_replays,table):
                           ' '.join(f'{n} {c}' for n,c in zip(('unknown','clear','cpu','generated','hidden','draw'),count)))
             pieces=[x['wide']['pieces'] for x in fw if 'pieces' in x.get('wide',{})]
             if pieces:   # WIDE_DRAW_PIECES (F2): [keys, own changed, checked, differ] at the replay's end
-                keys,changed,checked,wrong=pieces[-1];print(f'  pieces: keys {keys} own_changed {changed} placed {checked} differ {wrong}')
+                keys,changed,checked,wrong,floor,floor_wrong,floor_outside,floor_law=pieces[-1]
+                print(f'  pieces: keys {keys} own_changed {changed} placed {checked} differ {wrong} floor {floor} wrong {floor_wrong} past_the_picture {floor_outside} law {floor_law}')
+                if floor_wrong or floor_law:bad.append(f"F2: floor pixels differ from their picture ({floor_wrong}) or a line is not where the producer's law puts it ({floor_law})")
                 if changed or wrong:bad.append(f"F2: a block's own pixels are not where its draw shows them ({wrong}) or change under one key ({changed})")
             if record and (not rec['frames'] or rec['differ']):bad.append(f"the draw record does not rebuild the shown wide frame ({rec['frames']} frames, {rec['differ']} pixels differ, first frame {first_differ})")
             last=fw[-1]['wide'] if fw else {};checks=fw[-1].get('checks',[0,0,0,0]) if fw else [0,0,0,0]

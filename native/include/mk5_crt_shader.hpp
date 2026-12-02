@@ -77,7 +77,7 @@ bool piecesOver(int2 q,inout float3 rgb){
    last=next;
    int index=int(next&0xffff);
    int4 a=places.Load(int3(2*index-2,0,0)),b=places.Load(int3(2*index-1,0,0));
-   int2 t=q-a.xy;
+   int2 t=q-a.xy;t.x+=((2*t.y-7)*b.z+1)>>1;   // a smooth floor line's shear (mk5presentation::Shear; 0 elsewhere)
    if(all(t>=0)&&all(t<b.xy)){
     float4 c=atlas.Load(int3(a.zw+t,0));
     if(c.a>0){rgb=c.rgb+rgb*(1-c.a);reached=true;}

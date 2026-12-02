@@ -54,6 +54,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         bool fixed = false, fresh = false, stains = false;   // stains: no entry, the floor stains of the world pass (entry: camera, page)
         int16_t layer = -1;
         uint64_t piece = 0;   // the draw record's block key (F2; not state)
+        mk5draw::FloorLine line;   // a floor line's place in its picture (F2; not state)
         template<class A> friend void Fields(A& a, Draw& d) { a(d.entry, d.fixed, d.fresh, d.stains, d.layer); }
     };
     std::vector<Draw> pending;
@@ -303,7 +304,7 @@ private:
     }
     // One pass (not state): the list being walked.
     // object: the drawer's (0: none); still: its velocities are 0; floor: a floor line (a neighbour, never a block).
-    struct Staged { std::array<uint16_t, 12> entry; bool fixed, fresh; mk5draw::Class cls; uint32_t object; bool still, floor; };
+    struct Staged { std::array<uint16_t, 12> entry; bool fixed, fresh; mk5draw::Class cls; uint32_t object; bool still, floor; mk5draw::FloorLine line; };
     std::vector<Staged> plane_;
     bool hud_ = false;
     int list_ = 0, slot_ = -1, wide_lines_ = 0;
@@ -456,7 +457,18 @@ private:
                         entry[2] = uint16_t(source); entry[3] = uint16_t(source >> 16);
                         entry[4] = uint16_t(entry[4] - mk5wide::kWideMargin); entry[6] = mk5wide::kLayerWidth;
                     }
-                    Stage(entry, false, false, mk5draw::Class::scenery, 0, false, true);
+                    // The line's place in the floor's picture (mk5draw::FloorLine): its row from B1, its first column from its source.
+                    mk5draw::FloorLine line; line.smooth = true;
+                    {
+                        const auto fold = [](uint32_t bit) { return bit >= 0xf8000000u ? bit - 0xf8000000u : bit; };
+                        const uint32_t base = fold(Long(w::kFloorImage)), start = fold(s.b[1]), source = fold(entry[2] | uint32_t(entry[3]) << 16);
+                        const int64_t rows = int64_t(start) - int64_t(base), columns = int64_t(source) - int64_t(start);
+                        if (rows >= 0 && rows % w::kFloorRowBits == 0 && columns % 6 == 0) {
+                            line.base = base; line.row = int16_t(rows / w::kFloorRowBits); line.column = int16_t(columns / 6);
+                            line.width = uint16_t(w::kFloorWidth); line.height = Word(w::kFloorHeight);
+                        } else line.row = -2;   // not where the producer's law puts it (counted by the acceptance)
+                    }
+                    Stage(entry, false, false, mk5draw::Class::scenery, 0, false, true, line);
                     break;
                 }
                 }
@@ -472,7 +484,8 @@ private:
     // A staged entry waits for its list's end, so that the list's art is measured whole (mk5wide::MeasureBand). One in
     // a palette slot the pass itself booked for another palette takes its colours from the ROM (mk5wide::Layer::Book);
     // it is left out when the slot holds no ROM palette.
-    void Stage(const std::array<uint16_t, 12>& entry, bool fixed, bool fresh, mk5draw::Class cls, uint32_t object = 0, bool still = false, bool floor = false) {
+    void Stage(const std::array<uint16_t, 12>& entry, bool fixed, bool fresh, mk5draw::Class cls, uint32_t object = 0, bool still = false, bool floor = false,
+               const mk5draw::FloorLine& line = {}) {
         namespace w = wide;
         const unsigned slot = (entry[8] >> 8) & 0x7f;
         if (slot < w::kPaletteSlots) {
@@ -483,7 +496,7 @@ private:
                 layer.Book(slot, pointer, [&](uint32_t bit) { return board->o.program.Word(bit); });
             }
         }
-        plane_.push_back({entry, fixed || Frozen(), fresh, cls, object, still, floor});   // over a frozen picture every draw is the screen's
+        plane_.push_back({entry, fixed || Frozen(), fresh, cls, object, still, floor, line});   // over a frozen picture every draw is the screen's
     }
     // An entry's registers for the layer: x in layer columns, the layer's own columns as its clip.
     std::array<uint16_t, 18> LayerRegisters(const std::array<uint16_t, 12>& entry) const {
@@ -589,12 +602,21 @@ private:
                 [&](unsigned slot) { return slot < wide::kPaletteSlots && !layer.booked[slot] && palettes_[slot] == RomPalette(slot) && SlotExact(slot); },
                 int(int16_t(Word(wide::kCameraY))));
             for (size_t k = 0; k < draws.size(); ++k) pieces[of[k]] = blocks[k].piece;
+            for (size_t k = 0; k < draws.size(); ++k) {   // a floor line: its key names its picture's first tile (the window finds each)
+                const auto& line = plane_[of[k]].line; if (line.row < 0) continue;
+                auto d = Record(draws[k], blocks[k].art.source, blocks[k].pointer, mk5draw::Class::scenery, false); d.floor = line;
+                if (!d.art.palette) continue;
+                pieces[of[k]] = mk5draw::FloorTileKey(d, 0);
+                const unsigned slot = (draws[k][Dma::PALETTE] >> 8) & 0x7f;
+                if (layer.fight && slot < wide::kPaletteSlots && !layer.booked[slot] && palettes_[slot] == RomPalette(slot) && SlotExact(slot))
+                    layer.FloorTiles(d, board->o.blitter.gfx, [&](uint32_t bit) -> unsigned { return bit >= kProgramBaseBit && size_t(bit - kProgramBaseBit) / 8 + 1 < program.bytes.size() ? unsigned(program.Word(bit)) : 0u; });
+            }
         }
         const uint32_t before = layer.serial;
         for (const auto& e : plane_) {
             if (refused[size_t(&e - plane_.data())]) continue;
             Draw d; d.entry = e.entry; d.fixed = e.fixed; d.fresh = e.fresh; d.layer = e.fixed ? int16_t(-1) : int16_t(list_);
-            d.piece = pieces[size_t(&e - plane_.data())];
+            d.piece = pieces[size_t(&e - plane_.data())]; d.line = e.line;
             Place(d, e.cls != mk5draw::Class::none ? e.cls : slot_ >= 0 ? mk5draw::Class::scenery : mk5draw::Class::none);   // the record's class (a far plane: scenery)
         }
         if (backdrop && !draws.empty()) SoftBackdrop(before);
@@ -723,7 +745,7 @@ private:
             Dma::Source(r[Dma::COMMAND], r[Dma::OFFSETLO], r[Dma::OFFSETHI], source);
             auto e = Record(r, source, layer.booked[slot] ? layer.booked_pointer[slot] : RomPalette(slot),
                             Layer::ActorDraw(r[Dma::COMMAND]) ? mk5draw::Class::shadow : d.fixed ? mk5draw::Class::fixed : cls, d.fixed);
-            e.layer = true; e.booked = layer.booked[slot]; e.piece = d.piece;
+            e.layer = true; e.booked = layer.booked[slot]; e.piece = d.piece; e.floor = d.line;
             layer.Author(layer.book.Add(e));
         }
         if (layer.debug) {

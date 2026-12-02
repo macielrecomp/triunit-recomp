@@ -313,7 +313,8 @@ struct Layer {
                 const unsigned v=mk5draw::Bits(gfx,uint64_t(f.base)+uint64_t(at)*bpp,mask);
                 if(!v||v>=count)continue;
                 const unsigned c5=rom(d.art.palette+16+16*v);
-                ctx.argb[size_t(y+b)*ctx.width+size_t(c+b)]=(c>=0&&c<w?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
+                // A smooth floor's rows are read past the tile's own columns (their shift goes on): its border is the picture's.
+                ctx.argb[size_t(y+b)*ctx.width+size_t(c+b)]=(f.smooth||(c>=0&&c<w)?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
             }
             ctx.list=-1;ctx.art=d.art;ctx.world=-2;ctx.row=int(t);contexts.push_back(std::move(ctx));
         }

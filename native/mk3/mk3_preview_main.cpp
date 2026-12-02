@@ -625,7 +625,22 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                                     const uint32_t want = inside ? o->second.rgb[size_t(ty) * o->second.width + size_t(tx)] : 0, shown = 0xff000000u | (s.wide_frame[i] & 0xffffff);
                                     ++checked; wrong += want != shown;
                                 }
-                                std::printf(",\"pieces\":[%zu,%llu,%llu,%llu]", own.size(), changed, checked, wrong);
+                                // The floor: each floor line's pixel against its picture's pen at (row, column) from the ROM bits:
+                                // [pixels, wrong, read past the picture's last row (no picture: 4x), a line the producer's law
+                                // does not place]
+                                static unsigned long long floor_pixels = 0, floor_wrong = 0, floor_outside = 0, floor_law = 0;
+                                for (size_t i = 0; i < f.writer.size(); ++i) {
+                                    if (f.writer[i] < mk5draw::kFirst) continue;
+                                    const auto& d = f.draws[f.writer[i] - mk5draw::kFirst];
+                                    if (d.floor.row == -1) continue;
+                                    ++floor_pixels;
+                                    if (d.floor.row < 0) { ++floor_law; continue; }
+                                    const auto [row, column] = mk5draw::FloorCell(d, int(i % W));
+                                    if (row < 0 || row >= int(d.floor.height)) { ++floor_outside; continue; }
+                                    const unsigned v = mk5draw::Bits(b.o.blitter.gfx, uint64_t(d.floor.base) + (uint64_t(row) * d.floor.width + unsigned(column)) * 6, 63);
+                                    floor_wrong += v != (f.pen[i] & 0xffu);
+                                }
+                                std::printf(",\"pieces\":[%zu,%llu,%llu,%llu,%llu,%llu,%llu,%llu]", own.size(), changed, checked, wrong, floor_pixels, floor_wrong, floor_outside, floor_law);
                             }
                         }
                         std::printf("}");

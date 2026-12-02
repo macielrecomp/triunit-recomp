@@ -34,7 +34,8 @@ struct Art {
 };
 // A floor line (F2): the floor is one picture read a line at a time; the line shows row `row` of that picture (graphics
 // bit `base`, `height` rows of `width` pixels) from its column `column` on at the draw's x. Not part of the art's key.
-struct FloorLine { uint32_t base = 0; int16_t row = -1, column = 0; uint16_t width = 0, height = 0; };
+// smooth: at 8x its rows take a shift that goes from line to line (choice Bc, MK3), not the line's own held (A, MK2).
+struct FloorLine { uint32_t base = 0; int16_t row = -1, column = 0; uint16_t width = 0, height = 0; bool smooth = false; };
 struct Draw {
     Art art;
     uint16_t command = 0;                       // the whole command (flips 0x30, start/end skip encoding 0x40)

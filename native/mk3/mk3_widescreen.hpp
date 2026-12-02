@@ -34,6 +34,10 @@ constexpr uint32_t kTableNext = 0xff804fc0, kCameraLoad = 0xff805000, kListWalk 
 // loads at its start (FF804800), whose x half each list replaces; an object's x and y velocity longs follow each other
 // from 40h on, and each frame's move adds them to its position.
 constexpr uint32_t kCameraY = 0x0105d8a0, kObjectXVelocity = 0x40, kObjectYVelocity = 0x60;
+// The floor's picture (F2), as MK2's: its first row's graphics bit is the long at kFloorImage (FF800270), its rows the
+// word at kFloorHeight; each line reads the next row kFloorRowBits further (1200 pixels of 6 bits); when a line is
+// staged (kFloorStage) B1 holds its row's start.
+constexpr uint32_t kFloorImage = 0x0105f420, kFloorHeight = 0x0105f3c0, kFloorRowBits = 0x1c20; constexpr unsigned kFloorWidth = 1200;
 // Scenery updater: a process calls it every 8 ticks; it rebuilds every plane's blocks from its window (the clip longs
 // and 28h columns, 8 lines around them). kStreamerReturn: the return of that call; kStreamerEnd: its only RETS.
 // kPoolReset: the object pool's free list is made again (the planes are gone).

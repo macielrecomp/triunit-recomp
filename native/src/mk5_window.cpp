@@ -1098,7 +1098,7 @@ struct Mk5Window::Impl {
         write_upload(writer_upload.Get(),writer_layout,p.writers,w,h);write_upload(shadow_upload.Get(),shadow_layout,p.shadow,w,h);
         checked(place_upload->Map(0,&none,&mapped),"D3D12 placement upload map");
         auto* texel=static_cast<unsigned char*>(mapped)+place_layout.Offset;
-        for(const auto& place:p.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay+place.sy,int32_t(place.width),int32_t(place.height),0,0};std::memcpy(texel,a,sizeof a);texel+=sizeof a;}
+        for(const auto& place:p.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay+place.sy,int32_t(place.width),int32_t(place.height),place.shear,0};std::memcpy(texel,a,sizeof a);texel+=sizeof a;}
         place_upload->Unmap(0,nullptr);
         uint64_t drawn=0,shaded=0;
         for(const uint32_t writer:p.writers)if(const uint32_t at=writer&0xffff)drawn+=p.places[at-1].width!=0;

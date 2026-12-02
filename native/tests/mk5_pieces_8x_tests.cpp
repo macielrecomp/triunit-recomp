@@ -103,6 +103,23 @@ int main(){
             if(d.floor.row<0)return d.piece==7?a:d.piece==9?c:nullptr;
             return key==mk5draw::FloorTileKey(d,0)?t0:key==mk5draw::FloorTileKey(d,1)?t1:nullptr;},{},p,&shown);
         need((p.writers[13*W+6]&0xffff)!=0&&p.shadow[13*W+6]==0xff202020u&&want(6,13,0,1,276),"a shadow on the floor keeps the floor's place under it");
+        // A smooth floor (choice Bc): line 12 from column 280, line 13 from 282, a step of 2: line 12's rows read from 3.5
+        // steps before to 3.5 after its own shift (8x columns), centred on it. Its picture's border is the picture's.
+        auto g2=frame();
+        for(int line=12;line<14;++line){
+            mk5draw::Draw d;d.art.palette=0xff800000u;d.art.command=0xe002;d.layer=true;d.x=0;d.y=uint16_t(312+line-12);d.order=uint64_t(50+line);
+            d.cls=mk5draw::Class::scenery;d.floor.base=1000;d.floor.row=int16_t(line-12);d.floor.column=int16_t(line==12?280:282);d.floor.width=600;d.floor.height=2;d.floor.smooth=true;
+            d.piece=mk5draw::FloorTileKey(d,0);g2.draws.push_back(d);
+            for(unsigned x=0;x<W;++x)g2.writer[size_t(line)*W+x]=uint32_t(mk5draw::kFirst+g2.draws.size()-1);
+        }
+        PlacePieces(g2,W,H,[&](const mk5draw::Draw& d,uint64_t key,unsigned,unsigned)->std::shared_ptr<const LargeFighter>{
+            if(d.floor.row<0)return d.piece==7?a:d.piece==9?c:nullptr;
+            return key==mk5draw::FloorTileKey(d,0)?t0:key==mk5draw::FloorTileKey(d,1)?t1:nullptr;},{},p);
+        const auto sub=[&](int x,int line,int j){std::array<float,3> v{0,0,0};
+            need(PiecesOver(p,W,H,x*s+3,line*s+j,v,[](const PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty+place.sy)*place.art->width+tx];}),"a smooth floor pixel shows its picture");
+            return int(std::lround(v[1]*255));};   // the picture's column (low byte, with KEEP)
+        need(Shear(2,0)==-7&&Shear(2,3)==-1&&Shear(2,4)==1&&Shear(2,7)==7&&Shear(0,5)==0,"Bc: (j - 3.5) steps, rounded");
+        need(sub(10,12,0)==((289+keep)&255)&&sub(10,12,3)==((290+keep)&255)&&sub(10,12,7)==((291+keep)&255),"a smooth line's rows move from its shift towards the next line's");
     }catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("pieces 8x: a block is placed by its art's box, shows on its own pixels, spills its edge over older writers "
                 "and the clear, never over a later writer or beside a 4x fighter\n");
