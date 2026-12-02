@@ -124,6 +124,9 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         wide_work[dest]=enabled?expand_rgb(pen&0x8000?layer.Colour(at,pen,memory.palette.data(),wide_dim_work):memory.palette.at(pen&0x7fff)):0;   // Layer::Book
         if(enabled && !shown)wide_work[dest]=layer.debug && !layer.written[at]?mk5wide::kSentinel:mk5wide::kMasked;
         if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,layer.book.layer[at],pen,enabled && shown,layer.book.layer_under[at]);
+        // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
+        if(draw_sampler.valid && enabled && shown && (same?presentation && presentation->BloodPixel(row+((col+unsigned(column))&511)):layer.Enabled() && wide_video->WideBloodPixel(at)))
+            draw_sampler.work.writer[dest]=mk5draw::kGenerated;
         if(!wide_present)continue;
         const int16_t source=!enabled?kBlank:same && shown?int16_t(column):kRaw;
         wide_source_work[dest]=source;

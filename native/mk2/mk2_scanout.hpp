@@ -250,6 +250,8 @@ public:
                 out[dest_x]=enabled?ExpandRgb555(pen&0x8000?video.wide.Colour(base+dest_x,pen,palette):palette[pen&0x7fff]):0xff000000;   // Layer::Book
                 if(enabled&&!shown)out[dest_x]=video.wide.debug&&!video.wide.written[base+dest_x]?mk5wide::kSentinel:mk5wide::kMasked;
                 if(draw_sampler_.valid)draw_sampler_.Pixel(video.wide.book,line+dest_x,video.wide.book.layer[base+dest_x],pen,enabled&&shown,video.wide.book.layer_under[base+dest_x]);
+                // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
+                if(draw_sampler_.valid&&enabled&&shown&&(same?video.BloodPixel(row+((column+unsigned(at))&511))!=0:stains&&stains[dest_x]))draw_sampler_.work.writer[line+dest_x]=mk5draw::kGenerated;
                 if(sources){
                     const int16_t source=!enabled?kBlank:same&&shown?int16_t(at):kRaw;
                     sources[dest_x]=source;

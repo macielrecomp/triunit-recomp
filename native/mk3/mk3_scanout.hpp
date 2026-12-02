@@ -166,6 +166,9 @@ struct Scanout {
             sources[x] = same && shown && !soft ? int16_t(at) : kRaw;
             bloods[x] = !same && shown && !soft && stains ? stains[x] : uint16_t(0);
             if (record) draw_sampler.Pixel(layer.book, line + size_t(x), layer.book.layer[base + size_t(x)], pen, shown, layer.book.layer_under[base + size_t(x)]);
+            // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
+            if (record && shown && !soft && (same ? layers && layers->blood.At(row_base + ((col + unsigned(at)) & 0x1ff)) : stains && stains[x]))
+                draw_sampler.work.writer[line + size_t(x)] = mk5draw::kGenerated;
         }
         if (have) layer.AuditRow(wide_audit_work, unsigned(row_base >> 9));
     }
