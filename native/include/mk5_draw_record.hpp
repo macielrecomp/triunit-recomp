@@ -170,6 +170,9 @@ template <class Put> bool Place(const Draw& d, const Piece& p, size_t stride, Pu
 // The records and the writers: ids kFirst + slot; a slot no pixel names any more is reused (Sweep).
 struct Book {
     std::vector<Draw> slots;
+    // Per slot, beside it: its draw's order and whether it is a shadow (the per-pixel tests read these, not the Draw).
+    std::vector<uint64_t> orders;
+    std::vector<uint8_t> shadows;
     std::vector<uint32_t> free, layer, vram;   // writers per layer pixel and per VRAM word
     // Under a shadow (a Class::shadow draw, the floor's dark copy of a fighter): the writer before it, per pixel; else kUnknown.
     std::vector<uint32_t> layer_under, vram_under;
@@ -182,11 +185,11 @@ struct Book {
     }
     void Forget() {
         if (!On()) return;
-        slots.clear(); free.clear(); live = 0;
+        slots.clear(); orders.clear(); shadows.clear(); free.clear(); live = 0;
         for (auto* w : {&layer, &vram, &layer_under, &vram_under}) std::fill(w->begin(), w->end(), kUnknown);
     }
     const Draw& At(uint32_t id) const { return slots[id - kFirst]; }
-    bool Shadow(uint32_t id) const { return id >= kFirst && At(id).cls == Class::shadow; }
+    bool Shadow(uint32_t id) const { return id >= kFirst && shadows[id - kFirst]; }
     // id writes pixel i of the layer (vram: of VRAM): a shadow keeps the writer it covers, unless that is a shadow too.
     void Write(bool on_vram, size_t i, uint32_t id) {
         auto& w = on_vram ? vram : layer; auto& u = on_vram ? vram_under : layer_under;
@@ -197,15 +200,16 @@ struct Book {
         d.frame = frame; d.order = ++order;
         if (d.piece && !phases.empty()) { const auto it = phases.find(d.piece); d.phase = it == phases.end() ? 0 : it->second; }
         if (free.empty() && slots.size() >= 2 * live + 4096) Sweep();
-        if (free.empty()) { slots.push_back(d); return uint32_t(kFirst + slots.size() - 1); }
-        const uint32_t id = free.back(); free.pop_back(); slots[id - kFirst] = d; return id;
+        const uint8_t shadow = d.cls == Class::shadow;
+        if (free.empty()) { slots.push_back(d); orders.push_back(d.order); shadows.push_back(shadow); return uint32_t(kFirst + slots.size() - 1); }
+        const uint32_t id = free.back(); free.pop_back(); slots[id - kFirst] = d; orders[id - kFirst] = d.order; shadows[id - kFirst] = shadow; return id;
     }
     // Records no pixel names are freed, but not the last kFresh added: a draw adds its records before its pixels name them.
     static constexpr uint64_t kFresh = 16;
     void Sweep() {
         std::vector<uint8_t> used(slots.size());
         for (const auto* w : {&layer, &vram, &layer_under, &vram_under}) for (const uint32_t id : *w) if (id >= kFirst) used[id - kFirst] = 1;
-        for (size_t k = 0; k < slots.size(); ++k) used[k] |= slots[k].order + kFresh > order;
+        for (size_t k = 0; k < slots.size(); ++k) used[k] |= orders[k] + kFresh > order;
         free.clear();
         for (size_t k = slots.size(); k--;) if (!used[k]) free.push_back(uint32_t(kFirst + k));
         live = slots.size() - free.size();
@@ -341,6 +345,7 @@ struct Frame {
 struct Sampler {
     Frame work;
     std::vector<uint32_t> index;   // per book slot (id - kFirst): its copy among the frame's draws + 1 (0: none yet)
+    std::vector<uint64_t> index_order;   // per book slot: the order of the draw copied there (index's, when not 0)
     uint32_t last_id = 0, last = 0; decltype(Draw::order) last_order{};   // Copy's last answer (last_id 0: none)
     bool valid = false;
     void Begin(size_t pixels, unsigned lines) {
@@ -350,22 +355,27 @@ struct Sampler {
         valid = true;
     }
     // One pixel of the frame: its writer in the book (shown: not masked), and the writer under it when it is a shadow.
-    void Pixel(const Book& b, size_t dest, uint32_t id, uint16_t pen, bool shown, uint32_t under = kUnknown) {
+    // Called for every wide pixel: inlined, the common case (the pixel before's writer) makes no call.
+    __attribute__((always_inline)) inline void Pixel(const Book& b, size_t dest, uint32_t id, uint16_t pen, bool shown, uint32_t under = kUnknown) {
         work.pen[dest] = pen;
-        work.writer[dest] = shown ? Copy(b, id) : uint32_t(kHidden);
-        if (shown && b.Shadow(id)) work.under[dest] = Copy(b, under);
+        if (!shown) { work.writer[dest] = uint32_t(kHidden); return; }
+        work.writer[dest] = Copy(b, id);
+        if (id >= kFirst && b.shadows[id - kFirst]) work.under[dest] = Copy(b, under);
     }
     // The frame's name for a book's writer: kFirst + its copy among the frame's draws (ids are reused after a sweep).
-    uint32_t Copy(const Book& b, uint32_t id) {
+    // The pixel before's writer (a line's pixels mostly share one): its copy while the book's slot holds the same draw.
+    __attribute__((always_inline)) inline uint32_t Copy(const Book& b, uint32_t id) {
         if (id < kFirst) return id;
-        // The pixel before's writer (a line's pixels mostly share one): its copy while the book's slot holds the same draw.
-        if (id == last_id && b.At(id).order == last_order) return last;
-        const size_t slot = id - kFirst;
-        if (slot >= index.size()) index.resize(slot + 1, 0u);
+        if (id == last_id && b.orders[id - kFirst] == last_order) return last;
+        return Find(b, id);
+    }
+    __attribute__((noinline)) uint32_t Find(const Book& b, uint32_t id) {
+        const size_t slot = id - kFirst; const uint64_t order = b.orders[slot];
+        if (slot >= index.size()) { index.resize(slot + 1, 0u); index_order.resize(slot + 1, 0); }
         uint32_t& at = index[slot];
-        if (at && work.draws[at - 1].order != b.At(id).order) at = 0;   // the id was reused
-        if (!at) { work.draws.push_back(b.At(id)); at = uint32_t(work.draws.size()); }
-        last_id = id; last_order = work.draws[at - 1].order; last = kFirst + at - 1;
+        if (at && index_order[slot] != order) at = 0;   // the id was reused
+        if (!at) { work.draws.push_back(b.At(id)); at = uint32_t(work.draws.size()); index_order[slot] = order; }
+        last_id = id; last_order = order; last = kFirst + at - 1;
         return last;
     }
     // The frame is complete: it becomes `to` (a frame begun before a load is no record).

@@ -336,10 +336,25 @@ struct Layer {
     // cycle has moved (in any phase seen: cycling) gets a key per phase, made in the colours shown (its list's cycling
     // blocks too), and the book tells its draws that phase; one that uses none keeps its key and the ROM colours.
     std::unordered_map<uint32_t,std::array<uint64_t,4>> cycling;
+    // F8: a screen outside a fight hands the same list build after build. A block's context is its list's registers, arts
+    // and ROM palettes on the canvas, so each block's key is kept per list (the last kLists, told apart whole and exactly);
+    // a block shown in its cycle's colours (they come from the palette RAM) is made again every build.
+    struct Screen{int canvas=0;std::vector<Block> blocks;std::vector<uint64_t> keys;};   // keys: per block, 0 not made yet
+    static constexpr size_t kLists=8;
+    std::vector<Screen> screens;   // the newest last
+    static bool Same(const Block& a,const Block& b){
+        return a.r==b.r&&a.x==b.x&&a.object==b.object&&a.list==b.list&&a.art==b.art&&a.pointer==b.pointer&&a.shaped==b.shaped&&a.unscaled==b.unscaled&&a.still==b.still;
+    }
+    Screen& ScreenOf(const std::vector<Block>& blocks,int canvas){
+        for(auto& s:screens)if(s.canvas==canvas&&std::equal(s.blocks.begin(),s.blocks.end(),blocks.begin(),blocks.end(),Same))return s;
+        if(screens.size()>=kLists)screens.erase(screens.begin());
+        screens.push_back({canvas,blocks,std::vector<uint64_t>(blocks.size(),0)});return screens.back();
+    }
     template<class Blit,class Rom,class Phase,class Ram>
     void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Phase&& phase,Ram&& ram,int camera_y=0){
         if(!fight){stood.clear();walking.clear();}   // objects are told apart per fight (their addresses are reused)
         std::vector<int16_t> who;std::vector<uint16_t> pens;
+        Screen* screen=!fight&&book.On()?&ScreenOf(blocks,canvas):nullptr;
         std::array<uint64_t,128> phases{};std::array<uint8_t,128> asked{};std::array<std::array<uint64_t,4>,128> moved{};
         const auto slot_phase=[&](unsigned s)->uint64_t{s&=0x7f;if(!asked[s]){asked[s]=1;phases[s]=phase(s,moved[s]);}return phases[s];};
         // A block's colour of entry v (-1: none): the ROM palette's, or the palette RAM's where shown and its slot cycles.
@@ -391,17 +406,22 @@ struct Layer {
             // builds after the one before (a block passing others mints a context per step: those stay at 4x).
             if(!fight){
                 if(!fits||!book.On()){e.piece=0;continue;}
-                if(who.empty())Canvas(blocks,canvas,blit,who,pens);
                 uint64_t p=0;const bool uses=cycles(i,p);
-                auto ctx=Context(blocks,i,false,canvas,lo,top,who,pens,blit,colour(uses));
-                uint64_t h=14695981039346656037ull^0x46355343u;   // "F5SC": apart from the fight's keys
-                for(const uint64_t v:{uint64_t(ctx.width)<<16|ctx.height})h=(h^v)*1099511628211ull;
-                for(const uint32_t c:ctx.argb)h=(h^c)*1099511628211ull;
-                e.piece=h?h:1;keep(e.piece,uses,p);
+                mk5draw::Context ctx;bool made=false;
+                const auto make=[&]{if(who.empty())Canvas(blocks,canvas,blit,who,pens);ctx=Context(blocks,i,false,canvas,lo,top,who,pens,blit,colour(uses));made=true;};
+                if(uses||!screen->keys[i]){
+                    make();
+                    uint64_t h=14695981039346656037ull^0x46355343u;   // "F5SC": apart from the fight's keys
+                    for(const uint64_t v:{uint64_t(ctx.width)<<16|ctx.height})h=(h^v)*1099511628211ull;
+                    for(const uint32_t c:ctx.argb)h=(h^c)*1099511628211ull;
+                    e.piece=h?h:1;if(!uses)screen->keys[i]=e.piece;
+                }else e.piece=screen->keys[i];
+                keep(e.piece,uses,p);
                 auto& run=steady[e.piece];
                 if(run.first!=builds){run.second=run.first&&run.first+kGap>=builds?run.second+1:1;run.first=builds;}
                 if(steady.size()>8192)for(auto it=steady.begin();it!=steady.end();)it=it->second.first+kGap<builds?steady.erase(it):std::next(it);
                 if(run.second<kSteady||!p||!Wants(e.piece))continue;
+                if(!made)make();
                 ctx.key=e.piece;ctx.list=e.list;ctx.art=art;ctx.world=-4;ctx.row=int(row);contexts.push_back(std::move(ctx));
                 continue;
             }
