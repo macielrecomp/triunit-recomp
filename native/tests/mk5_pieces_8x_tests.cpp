@@ -141,7 +141,28 @@ int main(){
          h.writer[10*W+5]=faded;
          PieceFrame q;q.writers.assign(h.writer.size(),0);q.shadow.assign(h.writer.size(),0);
          for(size_t i=0;i<h.writer.size();++i)if(h.writer[i]>=mk5draw::kFirst)q.writers[i]=(h.writer[i]-mk5draw::kFirst+1)<<16;
-         h.fight=false;need(!PlaceHud(h,W,H,shown,*std::make_unique<HudPictures>(),q),"outside a fight the HUD stays as before");h.fight=true;
+         // F5: outside a fight the text (kGlyph rows or fewer) and the fills are placed as in a fight; a taller screen-fixed draw
+         // is a picture (PlaceScreen): after kSteady frames showing the same its context is offered once, then its picture is
+         // placed on its own pixels at its draw's rank.
+         {auto o=h;o.fight=false;PieceFrame t=q;need(PlaceHud(o,W,H,shown,*std::make_unique<HudPictures>(),t)==24,"outside a fight the text is placed as in one");
+          o.draws[1].art.height=kGlyph+1;t=q;need(PlaceHud(o,W,H,shown,*std::make_unique<HudPictures>(),t)==20&&t.places.size()==1,"a tall screen-fixed draw is no text");
+          ScreenPictures screen;std::vector<mk5draw::Context> offered;uint64_t asked=0;std::shared_ptr<const LargeFighter> art;
+          const auto find=[&](uint64_t,unsigned w,unsigned hh){++asked;return w==3&&hh==2?art:nullptr;};
+          const auto offer=[&](mk5draw::Context&& c){offered.push_back(std::move(c));};
+          for(unsigned n=1;n<=ScreenPictures::kSteady;++n){PieceFrame u=t;need(!PlaceScreen(o,W,H,shown,screen,find,offer,u),"no picture yet");}
+          need(asked==ScreenPictures::kSteady-1&&offered.size()==1&&offered[0].width==3+16&&offered[0].height==2+16,"asked from its second frame, offered at the kSteady-th");
+          const auto& c=offered[0];need(c.argb[size_t(8)*c.width+8]==0xffffffffu&&c.argb[size_t(9)*c.width+9]==0x8000ff00u&&c.argb[size_t(9)*c.width+10]==0x8000ff00u,
+                                     "its own pixels at 255, the bar shown around them at 128");
+          {PieceFrame u=t;need(!PlaceScreen(o,W,H,shown,screen,find,offer,u)&&offered.size()==1,"offered once");}
+          auto pic=std::make_shared<LargeFighter>();pic->width=(3+2*fighter_margin)*large_scale;pic->height=(2+2*fighter_margin)*large_scale;pic->pixels.assign(size_t(pic->width)*pic->height,0xffffffffu);art=pic;
+          PieceFrame u=t;need(PlaceScreen(o,W,H,shown,screen,find,offer,u)==4&&u.places.back().ox==(6-fighter_margin)*s&&(u.writers[3*W+6]>>16)==(t.writers[3*W+6]>>16),
+                              "its picture on its 4 pixels, at its box less KEEP, at its draw's rank");
+          o.fight=true;PieceFrame v=t;need(!PlaceScreen(o,W,H,shown,screen,find,offer,v),"in a fight no screen picture");
+          // The CPU's writing: a patch of kPatch pixels or more takes a picture; a smaller one stays.
+          auto cpu=o;cpu.fight=false;for(unsigned y=11;y<19;++y)for(unsigned x=30;x<38;++x)cpu.writer[y*W+x]=mk5draw::kCpu;cpu.writer[18*W+2]=mk5draw::kCpu;
+          PieceFrame z;PlacePieces(cpu,W,H,[](auto&&...){return std::shared_ptr<const LargeFighter>();},{},z);ScreenPictures patches;std::vector<std::pair<unsigned,unsigned>> sizes;
+          for(unsigned n=0;n<ScreenPictures::kSteady;++n){PieceFrame zz=z;PlaceScreen(cpu,W,H,shown,patches,[&](uint64_t,unsigned w,unsigned hh){sizes.emplace_back(w,hh);return std::shared_ptr<const LargeFighter>();},offer,zz);}
+          need(std::count_if(offered.begin(),offered.end(),[](const auto& c){return c.width==8+16&&c.height==8+16;})==1&&std::all_of(sizes.begin(),sizes.end(),[](auto p){return p.first==8||p.first==3;}),"the 8x8 patch is offered, the lone CPU pixel is not");}
          HudPictures store;
          need(PlaceHud(h,W,H,shown,store,q)==24&&q.places.size()==2&&store.made==2,"the bar and the name are placed, the faded draw is not");
          need((q.writers[3*W+4]>>16)==kPieceTop-1&&(q.writers[10*W+5]&0xffff)==0,"the bar is above the others; the faded draw has no picture");

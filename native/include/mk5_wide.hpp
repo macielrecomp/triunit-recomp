@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <tuple>
 #include <utility>
@@ -359,15 +360,49 @@ struct Layer {
             e.piece=walks?mk5draw::PieceKey(e.list|0x40000000,art,r[1],unsigned(parts),int(parts>>32)):mk5draw::PieceKey(e.list,art,r[1],row,world);
             constexpr int b=int(mk5draw::kBorder);
             const auto corner=mk5draw::ArtCorner(r[1],r[4]&0x3ff,r[5]&0x1ff,art,r[0]);const int lo=corner.first,top=corner.second;   // the art's whole box (Context)
-            // Handed only in a fight, whole (no skipped column: the picture is the whole art), in its ROM palette as shown,
-            // and with its border inside the canvas (the shadow's clip: else neighbours are cut off).
+            // Handed whole (no skipped column: the picture is the whole art), in its ROM palette as shown, and with its border
+            // inside the canvas (the shadow's clip: else neighbours are cut off). In a fight, once its key is first drawn.
             const bool whole=!mk5draw::StartSkip(r[1],r[0])&&!((r[1]&0x40?r[0]>>8:r[0])&0xff);
-            if(!fight||!whole||!art.palette||!exact((r[8]>>8)&0x7f)||lo-b<0||lo+int(art.width)+b>canvas||!Wants(e.piece))continue;
-            if(who.empty()){   // the list drawn whole, once: each pixel's draw and pen
-                who.assign(size_t(canvas)*512,-1);pens.assign(who.size(),0);
-                for(size_t k=0;k<blocks.size();++k)if(blocks[k].shaped)blit(k,[&](size_t at,uint16_t pen){if(at<who.size()){who[at]=int16_t(k);pens[at]=pen;}});
+            const bool fits=whole&&art.palette&&lo-b>=0&&lo+int(art.width)+b<=canvas;
+            // F5, a screen outside a fight: a list there slides or scrolls without a camera the key above has (the MK1 tower,
+            // MK2's slides and ending), so the key is the context itself (the art with its list around it, as the 8x tool sees
+            // it): it stays while the list moves whole. Handed once it has been drawn kSteady times, none more than kGap
+            // builds after the one before (a block passing others mints a context per step: those stay at 4x).
+            if(!fight){
+                if(!fits||!book.On()){e.piece=0;continue;}
+                if(who.empty())Canvas(blocks,canvas,blit,who,pens);
+                auto ctx=Context(blocks,i,false,canvas,lo,top,who,pens,blit,rom);
+                uint64_t h=14695981039346656037ull^0x46355343u;   // "F5SC": apart from the fight's keys
+                for(const uint64_t v:{uint64_t(ctx.width)<<16|ctx.height})h=(h^v)*1099511628211ull;
+                for(const uint32_t p:ctx.argb)h=(h^p)*1099511628211ull;
+                e.piece=h?h:1;
+                auto& run=steady[e.piece];
+                if(run.first!=builds){run.second=run.first&&run.first+kGap>=builds?run.second+1:1;run.first=builds;}
+                if(steady.size()>8192)for(auto it=steady.begin();it!=steady.end();)it=it->second.first+kGap<builds?steady.erase(it):std::next(it);
+                if(run.second<kSteady||!exact((r[8]>>8)&0x7f)||!Wants(e.piece))continue;
+                ctx.key=e.piece;ctx.list=e.list;ctx.art=art;ctx.world=-4;ctx.row=int(row);contexts.push_back(std::move(ctx));
+                continue;
             }
-            mk5draw::Context ctx;ctx.key=e.piece;ctx.width=uint16_t(art.width+2*b);ctx.height=uint16_t(art.height+2*b);ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
+            if(!fits||!exact((r[8]>>8)&0x7f)||!Wants(e.piece))continue;
+            if(who.empty())Canvas(blocks,canvas,blit,who,pens);
+            auto ctx=Context(blocks,i,walks,canvas,lo,top,who,pens,blit,rom);
+            ctx.key=e.piece;ctx.list=e.list;ctx.art=art;ctx.world=walks?-1:world;ctx.row=walks?-1:int(row);contexts.push_back(std::move(ctx));
+        }
+    }
+    static constexpr unsigned kSteady=8,kGap=30;   // drawn kSteady times, none more than kGap builds after the one before
+    std::unordered_map<uint64_t,std::pair<unsigned,unsigned>> steady;   // F5: a screen block's key: the last build it was drawn in, builds in a row
+    // The list drawn whole on the measuring canvas, once: each pixel's block and pen.
+    template<class Blit>
+    static void Canvas(const std::vector<Block>& blocks,int canvas,Blit&& blit,std::vector<int16_t>& who,std::vector<uint16_t>& pens){
+        who.assign(size_t(canvas)*512,-1);pens.assign(who.size(),0);
+        for(size_t k=0;k<blocks.size();++k)if(blocks[k].shaped)blit(k,[&](size_t at,uint16_t pen){if(at<who.size()){who[at]=int16_t(k);pens[at]=pen;}});
+    }
+    // Block i's context: its art's box (corner lo, top) and kBorder around, from the canvas.
+    template<class Blit,class Rom>
+    static mk5draw::Context Context(const std::vector<Block>& blocks,size_t i,bool walks,int canvas,int lo,int top,const std::vector<int16_t>& who,
+                                    const std::vector<uint16_t>& pens,Blit&& blit,Rom&& rom){
+            constexpr int b=int(mk5draw::kBorder);const auto& art=blocks[i].art;const auto& e=blocks[i];
+            mk5draw::Context ctx;ctx.width=uint16_t(art.width+2*b);ctx.height=uint16_t(art.height+2*b);ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
             // Its own pixels drawn alone (a later block of the list over it does not take them), its list's around them.
             std::vector<int> own(ctx.argb.size(),-1);
             blit(i,[&](size_t at,uint16_t pen){
@@ -384,8 +419,7 @@ struct Layer {
                 const unsigned c5=rom(at+16+16*(pen&0xff));
                 ctx.argb[to]=(k==int(i)?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
             }
-            ctx.list=e.list;ctx.art=art;ctx.world=walks?-1:world;ctx.row=walks?-1:int(row);contexts.push_back(std::move(ctx));
-        }
+            return ctx;
     }
     std::array<uint32_t,2> page_start{};   // the serial when each page's frame started (a later serial: written by the frame)
     std::array<bool,2> cleared{{true,true}};   // the page clear ran on the page since its last build

@@ -361,6 +361,7 @@ struct Mk5Window::Impl {
     // the upload buffer; large_copies: the boxes the texture has not received yet (emptied tiles and new ones).
     std::unique_ptr<LargeStore> large_store;
     mk5presentation::HudPictures hud_pictures;   // F3: the HUD's 8x pictures by content (the composing thread's)
+    mk5presentation::ScreenPictures screen_pictures;   // F5: pictures on screens outside a fight (the composing thread's)
     ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
     std::vector<D3D12_BOX> large_boxes,large_copies;bool large_ready=false,large_shown=false;
     std::vector<mk5presentation::LargeTile> validation_large;
@@ -376,6 +377,7 @@ struct Mk5Window::Impl {
     static constexpr UINT kAtlas=8192;static constexpr UINT64 kAtlasUpload=UINT64(96)<<20;
     mk5presentation::PieceFrame validation_pieces;
     std::atomic<uint64_t> stain_pixels{0},stain_shown{0};   // F4: floor stain pixels given an 8x picture, of those shown
+    std::atomic<uint64_t> screen_pixels{0},screen_offered{0},screen_blocks{0};   // F5: pixels outside a fight given a screen picture; contexts left by it, by the screens' blocks
     std::atomic<uint64_t> hud_pixels{0},hud_made{0};   // F3: of piece_pixels, the HUD's (mk5_hud_8x.hpp); HUD pictures made
     std::atomic<uint64_t> piece_frames{0},piece_validation_frames{0},piece_pixels{0},piece_shown_pixels{0},shadow_pixels{0},shadow_seen{0};
     // MK1_SHOT_8X=<record serial>|<file>: with MK1_GRAPHICS_VALIDATE=1, that frame's picture at 8x (the stage, the scenery
@@ -911,6 +913,9 @@ struct Mk5Window::Impl {
                 if(d.cls!=mk5draw::Class::scenery||d.fixed||!d.art.palette||f.exact[(d.pal>>8)&0x7f]!=d.art.palette)return nullptr;
                 return large_store->FindPiece(key,w,h);},beside,frame.pieces,shade.empty()?nullptr:&shade);
             mk5presentation::PlaceHud(f,frame.width,frame.height,shown,hud_pictures,frame.pieces);hud_made=hud_pictures.made;   // F3: the HUD and text (Scale2x x3)
+            screen_pixels+=mk5presentation::PlaceScreen(f,frame.width,frame.height,shown,screen_pictures,   // F5: the pictures on screens outside a fight
+                [&](uint64_t key,unsigned w,unsigned h){return large_store->FindPiece(key,w,h);},[&](mk5draw::Context&& c){large_store->Offer(std::move(c));},frame.pieces);
+            screen_offered=screen_pictures.offered;
             stain_pixels+=mk5presentation::PlaceStains(f,frame.width,frame.height,[&](uint64_t key,unsigned w,unsigned h){return large_store->FindPiece(key,w,h);},beside,frame.pieces);   // F4: the floor stains
             if(!f.stain.empty())for(const uint32_t tag:f.stain)stain_shown+=tag!=0;
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
@@ -918,6 +923,12 @@ struct Mk5Window::Impl {
         }
         if(frame.actors)mk5presentation::ComposeFighterFrame4x(frame.fighters,frame.width,frame.height,frame.scaled,chosen);
         else if(frame.scenery)mk5stage::Bicubic4x(frame.pixels,frame.backdrop,frame.width,frame.height,frame.scaled);
+        else if(!frame.pieces.places.empty()&&frame.pixels.size()==size_t(frame.width)*frame.height){
+            // F5: a screen without scenery (the CPU's title) whose pictures are drawn at 8x: the stage is its pixels repeated,
+            // none marked as scenery (the filters draw what no picture reaches, as before).
+            constexpr unsigned k=mk5stage::scale;const unsigned w=frame.width*k;frame.scaled.resize(size_t(w)*frame.height*k);
+            for(unsigned y=0;y<frame.height*k;++y)for(unsigned x=0;x<w;++x)frame.scaled[size_t(y)*w+x]=frame.pixels[size_t(y/k)*frame.width+x/k]&0xffffff;
+        }
         else frame.scaled.clear();
         if(std::find(chosen.begin(),chosen.end(),1)!=chosen.end())
             mk5presentation::ComposeFighters8x(frame.fighters,frame.width,frame.height,large,chosen,frame.tiles);
@@ -954,7 +965,7 @@ struct Mk5Window::Impl {
         const unsigned w=staged.width,h=staged.height;
         fighters_scaled=staged.actors;
         scenery_scaled=staged.scenery;
-        stage_scaled=scenery_scaled || fighters_scaled;
+        stage_scaled=scenery_scaled || fighters_scaled || !staged.scaled.empty();   // F5: a screen's pictures over its pixels repeated
         // The native filter chain uses the reconstructed base to avoid drawing a second actor edge.
         const auto& image=fighters_scaled?staged.fighters.underlay:staged.pixels;
         wait_gpu();
@@ -1053,7 +1064,9 @@ struct Mk5Window::Impl {
                     if(u>=0&&v>=0&&u<int(w)&&v<int(h)&&who[size_t(v)*w+unsigned(u)]!=who[size_t(y)*w+x]){shot_cut[size_t(y)*w+x]=255;break;}
                 }
         }
-        if(validate_graphics && (shot||pieces_shown?shot||!piece_validation_frames:large_shown?!large_validation_frames:fighters_scaled?!fighter_validation_frames:
+        // A frame with pictures is validated once, and again if it is the first with 8x fighters (F5: the first with pictures
+        // may be a screen outside a fight).
+        if(validate_graphics && (shot||pieces_shown?shot||!piece_validation_frames||(large_shown&&!large_validation_frames):large_shown?!large_validation_frames:fighters_scaled?!fighter_validation_frames:
                                  scenery_scaled?!stage_validation_frames:!plain_validated)){
             validation_source=image;validation_overlay=overlay_shown?staged.overlay:std::vector<uint32_t>{};
             validation_large=staged.tiles;validation_pieces=staged.pieces;
@@ -1312,7 +1325,9 @@ struct Mk5Window::Impl {
             return rgb;
         };
         const unsigned tolerance=validation_tolerance();
-        const bool color_rounding=tolerance==0&&color_adjusted();
+        // A fractional reference (a colour mode, a shadow's bilinear colours over a block) may round either way within the
+        // conversion's 0.6 ULP; a whole one may not.
+        const bool color_rounding=tolerance==0;
         std::vector<std::array<float,3>> phosphor_row;
         for(UINT y=0;y<target_height;++y){auto* row=reinterpret_cast<const uint32_t*>(static_cast<const unsigned char*>(mapped)+readback_layout.Offset+size_t(y)*readback_layout.Footprint.RowPitch);
             if(crt.phosphor()&&y>=viewport.TopLeftY&&y<viewport.TopLeftY+viewport.Height){
@@ -1632,6 +1647,9 @@ struct Mk5Window::Impl {
     void check_failure(){std::lock_guard<std::mutex> lock(state_mutex);if(!failure.empty())throw std::runtime_error(failure);}
 };
 Mk5Window::Mk5Window(bool immediate_headroom,unsigned across,unsigned down):impl(std::make_unique<Impl>()){
+    // MinGW sets up its float printing (gdtoa) on first use and registers an atexit cleanup then, under the runtime's exit
+    // lock: a window thread printing its first float while the process exits deadlocks. Printed once here, first.
+    {std::ostringstream first;first<<0.5;}
     impl->immediate_headroom=immediate_headroom;impl->across=across;impl->down=down;
     impl->settings();
     if(across*3!=down*4)impl->bezel=false;   // the TV frame's glass is 4:3
@@ -1682,7 +1700,7 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
                         const mk5draw::Frame& draws){
     impl->check_failure();if(!impl->running)return;
     if(draws.serial){++impl->draw_frames;for(size_t k=0;k<draws.count.size();++k)impl->draw_pixels[k]+=draws.count[k];}
-    if(impl->scenery_8x)for(const auto& context:draws.contexts){auto copy=context;impl->large_store->Offer(std::move(copy));}   // read, or left for the tool
+    if(impl->scenery_8x)for(const auto& context:draws.contexts){impl->screen_blocks+=context.world==-4;auto copy=context;impl->large_store->Offer(std::move(copy));}   // read, or left for the tool (F5: world -4, a screen's block)
     if(!width || !height || pixels.size()!=size_t(width)*height)throw std::runtime_error("MK5 window requires complete RGB frame");
     if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
     // The game's thread runs a step above normal: the picture's workers and the rest of the desktop do not hold a frame.
@@ -1762,7 +1780,7 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_fighter_frames\":"<<impl->fighter_frames
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
       <<",\"scenery_8x_frames\":"<<impl->piece_frames<<",\"scenery_8x_validation_frames\":"<<impl->piece_validation_frames<<",\"scenery_8x_pixels\":"<<impl->piece_pixels
-      <<",\"stain_8x_pixels\":"<<impl->stain_pixels<<",\"stain_shown_pixels\":"<<impl->stain_shown<<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made<<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
+      <<",\"stain_8x_pixels\":"<<impl->stain_pixels<<",\"stain_shown_pixels\":"<<impl->stain_shown<<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made<<",\"screen_8x_pixels\":"<<impl->screen_pixels<<",\"screen_8x_offered\":"<<impl->screen_offered<<",\"screen_8x_blocks\":"<<impl->screen_blocks<<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
       <<",\"store_evicted\":"<<(impl->large_store?impl->large_store->Counters().first:0)<<",\"store_fighter_waits\":"<<(impl->large_store?impl->large_store->Counters().second:0)
       <<",\"large_fighter_frames\":"<<impl->large_frames<<",\"large_fighter_validation_frames\":"<<impl->large_validation_frames
       <<",\"draw_record_frames\":"<<impl->draw_frames<<",\"draw_record_pixels\":{"<<[&]{std::string s;
