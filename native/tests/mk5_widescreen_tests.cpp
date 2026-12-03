@@ -152,6 +152,8 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
                 if(mode==2||mode==3||mode==5||mode==6){static struct Told{mk5draw::HudCensus c;~Told(){std::cerr<<"HUD "<<c.Json()<<char(10);}}hud;hud.c.Frame(f,W,before);}}
             if(std::getenv("WIDE_REST_CENSUS")){const unsigned mode=word(mk5widescreen::kMode);   // F4: what no phase takes yet in a fight (mk5draw::RestCensus)
                 if(mode==2||mode==3||mode==5||mode==6){static struct Told{mk5draw::RestCensus c;~Told(){std::cerr<<"REST "<<c.Json()<<char(10);}}rest;rest.c.Frame(f,before);}}
+            if(const char* to=std::getenv("WIDE_SCREEN_ROWS")){static mk5draw::ScreenRows rows(to);   // F5: every shown frame's row (mk5draw::ScreenRows)
+                rows.Frame(f,before,f.fight,int(word(mk5widescreen::kMode)),int(fighter.layers.size()));}
             uint64_t unplaced=0;const uint64_t differ=Rebuild(f,graphics.graphics,W,unplaced);run.record_differ+=differ;run.record_unplaced+=unplaced;
             KeyColours(f,program.bytes,m.palette,run,before);
             for(const auto& c:f.contexts){auto& [seen,list]=run.pieces[c.key];list=c.list;run.arts[c.list][{c.art.source,c.art.palette,c.art.width,c.art.height,c.art.command}].insert(c.world);if(seen.empty())run.piece_pixels+=c.argb.size();

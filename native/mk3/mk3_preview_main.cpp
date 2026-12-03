@@ -602,6 +602,10 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                             std::printf(",\"record\":[%zu,%llu,%llu", f.draws.size(), (unsigned long long)differ, (unsigned long long)unplaced);
                             if (hud_on && l.fight) hud_census.Frame(f, mk3::Scanout::kWideWidth, frame);
                             if (rest_on && l.fight) rest_census.Frame(f, frame);
+                            if (const char* to = std::getenv("WIDE_SCREEN_ROWS")) {   // F5: every shown frame's row (mk5draw::ScreenRows)
+                                static mk5draw::ScreenRows rows(to);
+                                rows.Frame(f, frame, f.fight, int(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]), int(s.fighters.serial ? s.fighters.layers.size() : 0));
+                            }
                             for (const uint64_t c : f.count) std::printf(",%llu", (unsigned long long)c);
                             std::printf("]");
                             if (std::getenv("WIDE_DRAW_PIECES")) {   // F2: the blocks' keys and placement, as MK1's and MK2's acceptances

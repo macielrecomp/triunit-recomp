@@ -229,6 +229,8 @@ FRAME=r'''
                         for(auto v:floor)accept_log<<"\t"<<v;
                         accept_log<<"\n";
                     }
+                    if(const char* to=std::getenv("WIDE_SCREEN_ROWS");record&&to){static mk5draw::ScreenRows rows(to);   // F5: every shown frame's row
+                        rows.Frame(f,scanout.frames(),video.wide.fight,-1,int(scanout.fighter_frame().layers.size()));}
                     if(record&&video.wide.fight&&std::getenv("WIDE_HUD_CENSUS")){   // F3: the HUD's draws in a fight (mk5draw::HudCensus), told at exit
                         static struct Told{mk5draw::HudCensus c;~Told(){std::cerr<<"HUD "<<c.Json()<<char(10);}}hud;hud.c.Frame(f,W,scanout.frames());
                         if(std::getenv("WIDE_REST_CENSUS")){static struct Rest{mk5draw::RestCensus c;~Rest(){std::cerr<<"REST "<<c.Json()<<char(10);}}rest;rest.c.Frame(f,scanout.frames());}   // F4

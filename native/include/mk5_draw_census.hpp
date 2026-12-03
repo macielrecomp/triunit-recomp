@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,64 @@ struct RestCensus {
              ",\"layer\":" + std::to_string(layer) + ",\"keys\":";
         const std::string k = keys.Json();   // its frames/pixels fields are unused: keep keys, growth and top
         return s + k.substr(k.find("\"keys\":") + 7);
+    }
+};
+// F5: one row per shown frame (WIDE_SCREEN_ROWS=path; tab-separated) for the screens outside a fight: frame, fight, the
+// game's mode word (or -1), fighter layers, RestCensus's buckets, pixels whose draw's slot is not its ROM palette
+// (inexact), scaled, the frame's distinct block keys and how many are new, the cpu/unknown/hidden pixels and whether their
+// content (pens and places) is new, the draws, the oldest drawn writer's age in Book orders.
+struct ScreenRows {
+    std::FILE* out = nullptr;
+    std::set<uint64_t> pieces, contents;
+    std::map<uint64_t, std::pair<uint64_t, unsigned>> runs;   // a block key: the last frame it showed, frames in a row
+    explicit ScreenRows(const char* path) : out(path ? std::fopen(path, "w") : nullptr) {}
+    ~ScreenRows() { if (out) std::fclose(out); }
+    void Frame(const mk5draw::Frame& f, uint64_t frame, bool fight, int mode, int fighters) {
+        if (!out) return;
+        std::array<uint64_t, 12> by{}; uint64_t inexact = 0, scaled = 0, loose = 0, fresh = 0;
+        uint64_t h = 14695981039346656037ull, newest = 0, oldest = UINT64_MAX;
+        std::set<uint64_t> here;
+        for (size_t i = 0; i < f.writer.size(); ++i) {
+            const uint32_t w = f.writer[i];
+            if (w < kFirst) {
+                ++by[std::min<uint32_t>(w, 4)];
+                if (w == kCpu || w == kUnknown || w == kHidden) { ++loose; h = (h ^ (uint64_t(i) << 16 | f.pen[i])) * 1099511628211ull; }
+                continue;
+            }
+            const auto& d = f.draws[w - kFirst];
+            by[d.cls == Class::fill ? 10 : d.fixed || d.cls == Class::fixed ? 9 : d.cls == Class::scenery ? (d.piece ? 5 : 6)
+               : d.cls == Class::fighter ? 7 : d.cls == Class::shadow ? 8 : 11]++;
+            if (d.piece) here.insert(d.piece);
+            inexact += !d.art.palette || f.exact[(d.pal >> 8) & 0x7f] != d.art.palette;
+            scaled += d.xstep != 0x100 || d.ystep != 0x100;
+            newest = std::max<uint64_t>(newest, d.order); oldest = std::min<uint64_t>(oldest, d.order);
+        }
+        for (const uint64_t k : here) fresh += pieces.insert(k).second;
+        uint64_t steady = 0;   // keys shown 8 frames in a row now (mk5wide::Layer::kSteady): the screens' blocks handed
+        for (const uint64_t k : here) { auto& r = runs[k]; r.second = r.first + 1 == frame ? r.second + 1 : 1; r.first = frame; steady += r.second == 8; }
+        const bool content = loose && contents.insert(h).second;
+        // Every 10th non-fight frame, one line per draw that shows pixels: D frame bucket w h bpp constant scaled pixels box-w box-h
+        if (!fight && frame % 10 == 0) {
+            std::map<uint32_t, std::array<int, 5>> shown;   // pixels, left, top, right, bottom
+            const unsigned width = f.row.empty() ? 0 : unsigned(f.writer.size() / f.row.size());
+            for (size_t i = 0; i < f.writer.size() && width; ++i) if (f.writer[i] >= kFirst) {
+                auto [at, fresh] = shown.try_emplace(f.writer[i], std::array<int, 5>{0, 1 << 30, 1 << 30, -1, -1});
+                auto& s = at->second; const int x = int(i % width), y = int(i / width);
+                ++s[0]; s[1] = std::min(s[1], x); s[2] = std::min(s[2], y); s[3] = std::max(s[3], x); s[4] = std::max(s[4], y);
+            }
+            for (const auto& [w, s] : shown) {
+                const auto& d = f.draws[w - kFirst];
+                const int b = d.cls == Class::fill ? 10 : d.fixed || d.cls == Class::fixed ? 9 : d.cls == Class::scenery ? (d.piece ? 5 : 6)
+                            : d.cls == Class::fighter ? 7 : d.cls == Class::shadow ? 8 : 11;
+                std::fprintf(out, "D\t%llu\t%d\t%u\t%u\t%u\t%d\t%d\t%d\t%d\t%d\n", (unsigned long long)frame, b, unsigned(d.art.width), unsigned(d.art.height),
+                             unsigned((d.art.command >> 12) & 7), int(bool(d.art.command & 8)), int(d.xstep != 0x100 || d.ystep != 0x100), s[0], s[3] - s[1] + 1, s[4] - s[2] + 1);
+            }
+        }
+        std::fprintf(out, "%llu\t%d\t%d\t%d", (unsigned long long)frame, int(fight), mode, fighters);
+        for (const uint64_t v : by) std::fprintf(out, "\t%llu", (unsigned long long)v);
+        std::fprintf(out, "\t%llu\t%llu\t%zu\t%llu\t%llu\t%d\t%zu\t%llu\t%llu\n", (unsigned long long)inexact, (unsigned long long)scaled, here.size(),
+                     (unsigned long long)fresh, (unsigned long long)loose, int(content), f.draws.size(),
+                     (unsigned long long)(oldest == UINT64_MAX ? 0 : newest - oldest), (unsigned long long)steady);
     }
 };
 }
