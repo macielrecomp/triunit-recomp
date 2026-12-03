@@ -88,8 +88,10 @@ public:
     uint32_t WidePalette(unsigned slot)const;   // the ROM pointer of the palette a slot holds (0: no slot)
     uint16_t WideFade(unsigned slot)const;      // one slot's fade (mk5draw::SlotFade)
     void WideFades(std::array<uint16_t,128>& to)const;
-    void WideExact(std::array<uint32_t,128>& to)const;   // per slot: the ROM palette it holds when the palette RAM is it exactly, else 0
-    bool WideSlotExact(unsigned slot)const;
+    void WideExact(mk5draw::Frame& to)const;   // per slot: the ROM palette it holds when the palette RAM is it exactly or faded (Frame::Shades)
+    uint16_t WideShade(unsigned slot,bool exact_only=false)const;   // mk5draw::SlotShade against the ROM palette the slot holds
+    bool WideSlotExact(unsigned slot)const{return WideShade(slot,true)==256;}
+    uint64_t WideCycle(unsigned slot,std::array<uint64_t,4>& moved)const;   // mk5draw::SlotCycle against the ROM palette the slot holds
 private:
     void WideStage(const WideEntry& e);
     const WideEntry* WideMerge(uint32_t object);

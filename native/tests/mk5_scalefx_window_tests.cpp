@@ -155,6 +155,12 @@ int main(int argc,char** argv){try{
    if(report.find("\"scenery_8x_validation_frames\":1")==std::string::npos||report.find("\"gpu_validation_mismatches\":0")==std::string::npos||
       report.find("\"scenery_8x_frames\":0")!=std::string::npos||report.find("\"scenery_8x_pixels\":0")!=std::string::npos)
     throw std::runtime_error("A block's 8x picture was not shown or differs from the reference: "+report);
+   // F6: the block's slot holds its ROM palette faded: the picture is drawn times the slot's shade, read back equal.
+   draws.exact[3]=0;draws.faded[3]=0xff812340u;draws.shade[3]=150;draws.fade[3]=150;
+   const auto faded=shown("\"fade_8x_validation_frames\":1",false);
+   if(faded.find("\"fade_8x_validation_frames\":1")==std::string::npos||faded.find("\"gpu_validation_mismatches\":0")==std::string::npos||
+      faded.find("\"scenery_8x_pixels\":0")!=std::string::npos)
+    throw std::runtime_error("A faded block's 8x picture was not shown or differs from the reference: "+faded);
    SetEnvironmentVariableW(L"MK1_FIGHTERS_8X",nullptr);SetEnvironmentVariableA("MK1_SCENERY_8X",nullptr);
   }
   std::cout<<"PASS widescreen 534-column frame at 16:9 and stretched over the window, the scenery at 8x\n";return 0;

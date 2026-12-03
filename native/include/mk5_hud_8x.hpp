@@ -3,7 +3,8 @@
 // draw's pixels, as the frame shows them where that draw is the last writer, scaled by Scale2x three times. The scaler
 // only moves the draw's own colours (an empty pixel is a colour of its own); a sub-pixel of the draw's own pixel that it
 // leaves empty keeps that pixel's colour. A screen-fixed fill (an energy bar) is its pixels repeated 8x, above the others:
-// nothing spills onto it. Only where the draw's slot holds its ROM palette (no fade, no cycle). Made on the window's
+// nothing spills onto it. Only where the draw's slot holds its ROM palette, or it faded (F6: the colours are the shown
+// ones, faded already); not a cycle. Made on the window's
 // thread, kept by content, placed and composed as the scenery blocks (mk5_pieces_8x.hpp: PiecesOver, the shader).
 #include "mk5_pieces_8x.hpp"
 #include <list>
@@ -80,7 +81,7 @@ inline uint64_t PlaceHud(const mk5draw::Frame& f,unsigned width,unsigned height,
         const bool fill=d.cls==mk5draw::Class::fill;
         if(f.fight?!(fill?d.fixed:d.fixed||d.cls==mk5draw::Class::fixed)
                   :!(fill?d.fixed:(d.fixed||d.cls==mk5draw::Class::fixed||d.cls==mk5draw::Class::none)&&ScreenText(d)))return nullptr;
-        if(!d.art.palette||f.exact[(d.pal>>8)&0x7f]!=d.art.palette)return nullptr;
+        if(f.Shade(d)==mk5draw::kNoFade)return nullptr;
         return &d;
     };
     for(size_t i=0;i<area;++i)if(const auto* d=taken(i)){

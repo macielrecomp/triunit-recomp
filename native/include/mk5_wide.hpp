@@ -328,12 +328,33 @@ struct Layer {
     struct Block{std::array<uint16_t,18> r{};uint16_t x=0;uint32_t object=0;int list=-1;mk5draw::Art art;uint32_t pointer=0;bool shaped=false,unscaled=false,still=false;uint64_t piece=0;};
     // Each block's key, and the context of a key not handed yet (contexts), from the list drawn whole on the measuring
     // canvas (canvas columns, 512 rows; blit(i, put(index, pen)) draws block i there). rom(bit): the program ROM's word at
-    // a palette bit; exact(slot): the slot's palette RAM holds its ROM palette; camera, camera_y: the list's camera (a
-    // block keeps its key while the camera scrolls; 0: the game has no vertical camera the key needs).
-    template<class Blit,class Rom,class Exact>
-    void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Exact&& exact,int camera_y=0){
+    // a palette bit; phase(slot, moved): 1 when the slot's palette RAM holds its ROM palette, its cycle's phase
+    // (mk5draw::SlotCycle, entries moved in `moved`), 0 otherwise; ram(slot, entry): its colour in the palette RAM; camera,
+    // camera_y: the list's camera (a block keeps its key while the camera scrolls; 0: the game has no vertical camera the
+    // key needs).
+    // A palette cycle (the user's choice, 03/12: one picture per phase): a block whose art uses an entry its palette's
+    // cycle has moved (in any phase seen: cycling) gets a key per phase, made in the colours shown (its list's cycling
+    // blocks too), and the book tells its draws that phase; one that uses none keeps its key and the ROM colours.
+    std::unordered_map<uint32_t,std::array<uint64_t,4>> cycling;
+    template<class Blit,class Rom,class Phase,class Ram>
+    void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Phase&& phase,Ram&& ram,int camera_y=0){
         if(!fight){stood.clear();walking.clear();}   // objects are told apart per fight (their addresses are reused)
         std::vector<int16_t> who;std::vector<uint16_t> pens;
+        std::array<uint64_t,128> phases{};std::array<uint8_t,128> asked{};std::array<std::array<uint64_t,4>,128> moved{};
+        const auto slot_phase=[&](unsigned s)->uint64_t{s&=0x7f;if(!asked[s]){asked[s]=1;phases[s]=phase(s,moved[s]);}return phases[s];};
+        // A block's colour of entry v (-1: none): the ROM palette's, or the palette RAM's where shown and its slot cycles.
+        const auto colour=[&](bool shown){return [&,shown](size_t k,unsigned v)->int{
+            const auto& o=blocks[k];const uint32_t at=o.pointer;if(!at||v>=std::min(rom(at),256u))return -1;
+            const unsigned s=(o.r[8]>>8)&0x7f;return int(shown&&slot_phase(s)>1?ram(s,v):rom(at+16+16*v));};};
+        // Block i's phase (0: refused, 1: the ROM palette) and whether its own art uses an entry its cycle moves.
+        const auto cycles=[&](size_t i,uint64_t& p)->bool{
+            const auto& e=blocks[i];const unsigned s=(e.r[8]>>8)&0x7f;p=e.art.palette?slot_phase(s):0;
+            if(p<2)return false;
+            auto& u=cycling[e.pointer];for(unsigned j=0;j<4;++j)u[j]|=moved[s][j];
+            bool uses=false;blit(i,[&](size_t,uint16_t pen){const unsigned k=pen&0xff;uses|=(u[k>>6]>>(k&63)&1)!=0;});
+            return uses;
+        };
+        const auto keep=[&](uint64_t key,bool uses,uint64_t p){if(uses)book.phases[key]=p;else if(p>1)book.phases.erase(key);};
         for(size_t i=0;i<blocks.size();++i){
             auto& e=blocks[i];const auto& r=e.r;const auto& art=e.art;
             if(!e.shaped||!e.unscaled)continue;
@@ -371,21 +392,25 @@ struct Layer {
             if(!fight){
                 if(!fits||!book.On()){e.piece=0;continue;}
                 if(who.empty())Canvas(blocks,canvas,blit,who,pens);
-                auto ctx=Context(blocks,i,false,canvas,lo,top,who,pens,blit,rom);
+                uint64_t p=0;const bool uses=cycles(i,p);
+                auto ctx=Context(blocks,i,false,canvas,lo,top,who,pens,blit,colour(uses));
                 uint64_t h=14695981039346656037ull^0x46355343u;   // "F5SC": apart from the fight's keys
                 for(const uint64_t v:{uint64_t(ctx.width)<<16|ctx.height})h=(h^v)*1099511628211ull;
-                for(const uint32_t p:ctx.argb)h=(h^p)*1099511628211ull;
-                e.piece=h?h:1;
+                for(const uint32_t c:ctx.argb)h=(h^c)*1099511628211ull;
+                e.piece=h?h:1;keep(e.piece,uses,p);
                 auto& run=steady[e.piece];
                 if(run.first!=builds){run.second=run.first&&run.first+kGap>=builds?run.second+1:1;run.first=builds;}
                 if(steady.size()>8192)for(auto it=steady.begin();it!=steady.end();)it=it->second.first+kGap<builds?steady.erase(it):std::next(it);
-                if(run.second<kSteady||!exact((r[8]>>8)&0x7f)||!Wants(e.piece))continue;
+                if(run.second<kSteady||!p||!Wants(e.piece))continue;
                 ctx.key=e.piece;ctx.list=e.list;ctx.art=art;ctx.world=-4;ctx.row=int(row);contexts.push_back(std::move(ctx));
                 continue;
             }
-            if(!fits||!exact((r[8]>>8)&0x7f)||!Wants(e.piece))continue;
+            uint64_t p=0;const bool uses=book.On()&&cycles(i,p);
+            if(uses)e.piece=mk5draw::PhaseKey(e.piece,p);   // its phase's key
+            if(book.On())keep(e.piece,uses,p);
+            if(!fits||!p||!Wants(e.piece))continue;
             if(who.empty())Canvas(blocks,canvas,blit,who,pens);
-            auto ctx=Context(blocks,i,walks,canvas,lo,top,who,pens,blit,rom);
+            auto ctx=Context(blocks,i,walks,canvas,lo,top,who,pens,blit,colour(uses));
             ctx.key=e.piece;ctx.list=e.list;ctx.art=art;ctx.world=walks?-1:world;ctx.row=walks?-1:int(row);contexts.push_back(std::move(ctx));
         }
     }
@@ -398,9 +423,9 @@ struct Layer {
         for(size_t k=0;k<blocks.size();++k)if(blocks[k].shaped)blit(k,[&](size_t at,uint16_t pen){if(at<who.size()){who[at]=int16_t(k);pens[at]=pen;}});
     }
     // Block i's context: its art's box (corner lo, top) and kBorder around, from the canvas.
-    template<class Blit,class Rom>
+    template<class Blit,class Colour>
     static mk5draw::Context Context(const std::vector<Block>& blocks,size_t i,bool walks,int canvas,int lo,int top,const std::vector<int16_t>& who,
-                                    const std::vector<uint16_t>& pens,Blit&& blit,Rom&& rom){
+                                    const std::vector<uint16_t>& pens,Blit&& blit,Colour&& colour){
             constexpr int b=int(mk5draw::kBorder);const auto& art=blocks[i].art;const auto& e=blocks[i];
             mk5draw::Context ctx;ctx.width=uint16_t(art.width+2*b);ctx.height=uint16_t(art.height+2*b);ctx.argb.assign(size_t(ctx.width)*ctx.height,0);
             // Its own pixels drawn alone (a later block of the list over it does not take them), its list's around them.
@@ -414,9 +439,9 @@ struct Layer {
                 int k=own[to]>=0?int(i):cc>=0&&cc<canvas?who[size_t(cy)*canvas+cc]:-1;
                 if(walks&&k>=0&&blocks[size_t(k)].object!=e.object)k=-1;   // a walker's picture has its own parts only
                 if(k<0)continue;
-                const uint16_t pen=own[to]>=0?uint16_t(own[to]):pens[size_t(cy)*canvas+cc];const uint32_t at=blocks[size_t(k)].pointer;
-                if(!at||(pen&0xff)>=std::min(rom(at),256u))continue;
-                const unsigned c5=rom(at+16+16*(pen&0xff));
+                const uint16_t pen=own[to]>=0?uint16_t(own[to]):pens[size_t(cy)*canvas+cc];
+                const int shown=colour(size_t(k),unsigned(pen&0xff));if(shown<0)continue;
+                const unsigned c5=unsigned(shown);
                 ctx.argb[to]=(k==int(i)?0xff000000u:0x80000000u)|expand(c5>>10&31)<<16|expand(c5>>5&31)<<8|expand(c5&31);
             }
             return ctx;

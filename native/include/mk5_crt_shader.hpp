@@ -59,7 +59,8 @@ float3 encodeSrgb(float3 rgb){
  return lerp(12.92*rgb,1.055*pow(rgb,1.0/2.4)-.055,step(.0031308,rgb));
 }
 // mk5presentation::PiecesOver: the blocks among the writers of q's 3x3 neighbourhood at 1x whose rank is not below its own
-// writer's, in their ranks' order (a writer word is rank << 16 | placement + 1), over rgb. True when one reached q.
+// writer's, in their ranks' order (a writer word is rank << 16 | placement + 1), each times its dim / 256, over rgb. True
+// when one reached q.
 bool piecesOver(int2 q,inout float3 rgb){
  int2 frame=int2(sourceWidth,sourceHeight),p=q>>3;
  uint own=writers.Load(int3(clamp(p,int2(0,0),frame-1),0))>>16;
@@ -80,7 +81,7 @@ bool piecesOver(int2 q,inout float3 rgb){
    int2 t=q-a.xy;t.x+=((2*t.y-7)*b.z+1)>>1;   // a smooth floor line's shear (mk5presentation::Shear; 0 elsewhere)
    if(all(t>=0)&&all(t<b.xy)){
     float4 c=atlas.Load(int3(a.zw+t,0));
-    if(c.a>0){rgb=c.rgb+rgb*(1-c.a);reached=true;}
+    if(c.a>0){if(b.w<256)c.rgb=c.rgb*(float(b.w)/256.0);rgb=c.rgb+rgb*(1-c.a);reached=true;}   // b.w: the place's dim (F6)
    }
   }
  }

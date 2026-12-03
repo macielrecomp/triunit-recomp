@@ -34,6 +34,8 @@ struct Shade {
         now += Sum(palette[pen & 0x7fff]); then += sum;
     }
     uint32_t Apply(uint32_t rgb) const { return DimExpanded(rgb, now, then); }
+    // The dimming as a factor of 256 (256: none; the 8x stains, mk5draw::Frame::stain_shade).
+    uint16_t Factor() const { return now >= then ? 256 : uint16_t(now * 256 / then); }
     template<class A> friend void Fields(A& a, Shade& s) { a(s.now, s.then); }
 };
 } // namespace mk5blood

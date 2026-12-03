@@ -434,16 +434,24 @@ struct BootVideo {
         const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
         return mk5draw::SlotFade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(palette_ram[slot*256+k]);});
     }
-    // The slot's palette RAM holds the ROM palette it names exactly (no fade, no colour the game put there).
-    bool WideSlotExact(unsigned slot)const{
+    // mk5draw::SlotShade: the slot's palette RAM against the ROM palette it names (256: exactly, no fade, no colour the game
+    // put there).
+    uint16_t WideShade(unsigned slot,bool exact_only=false)const{
         const uint32_t pointer=slot<wide_slots.size()?wide_slots[slot]:0;
-        if(!wide_rom||pointer<0xff800000u||size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return false;
+        if(!wide_rom||pointer<0xff800000u||size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return mk5draw::kNoFade;
         const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
-        const unsigned count=std::min(rom(pointer),256u);bool same=count!=0;
-        for(unsigned k=0;k<count&&same;++k)same=rom(pointer+16+16*k)==palette_ram[slot*256+k];
-        return same;
+        return mk5draw::SlotShade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(palette_ram[slot*256+k]);},exact_only);
     }
-    void WideExact(std::array<uint32_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideSlotExact(slot)?wide_slots[slot]:0;}
+    bool WideSlotExact(unsigned slot)const{return WideShade(slot,true)==256;}
+    // mk5draw::SlotCycle: the slot's palette RAM as the ROM palette it names with entries moved (a cycle's phase, 0: none).
+    uint64_t WideCycle(unsigned slot,std::array<uint64_t,4>& moved)const{
+        moved={};const uint32_t pointer=slot<wide_slots.size()?wide_slots[slot]:0;
+        if(!wide_rom||pointer<0xff800000u||size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return 0;
+        const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
+        return mk5draw::SlotCycle(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(palette_ram[slot*256+k]);},moved);
+    }
+    void WideExact(mk5draw::Frame& to)const{to.Shades([&](unsigned slot){return slot<wide_slots.size()?wide_slots[slot]:0u;},[&](unsigned slot){return WideShade(slot);},
+                                                      [&](unsigned slot,std::array<uint64_t,4>& moved){return WideCycle(slot,moved);});}
     // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).
     std::vector<mk5draw::Context> WideContexts()const{return std::exchange(wide.contexts,{});}
     void WideFades(std::array<uint16_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideFade(slot);}
@@ -646,7 +654,10 @@ struct BootVideo {
                     auto r=draws[i];r[12]=0;r[13]=0x1ff;
                     try{Render(r[1],r,r[8],graphics,[&](size_t index,uint16_t pen,bool write){if(write)put(index,pen);},[]{},kCanvas,Passes::write);}
                     catch(const std::runtime_error&){}},
-                rom,exact,wide_camera_y);
+                rom,[&](unsigned slot,std::array<uint64_t,4>& moved)->uint64_t{
+                    if(!(slot<wide_palettes.size()&&!wide.booked[slot]&&wide_palettes[slot]==wide_slots[slot]))return 0;
+                    return WideSlotExact(slot)?1:WideShade(slot)==mk5draw::kNoFade?WideCycle(slot,moved):0;},
+                [&](unsigned slot,unsigned k){return unsigned(palette_ram[slot*256+k]);},wide_camera_y);
             for(size_t i=0;i<wide_plane.size();++i){   // a floor line: its key names its picture's first tile (the window finds each)
                 const auto& line=wide_plane[i].line;if(line.row<0)continue;
                 auto d=Record(draws[i][1],draws[i],draws[i][8],blocks[i].pointer,mk5draw::Class::scenery,false);d.floor=line;

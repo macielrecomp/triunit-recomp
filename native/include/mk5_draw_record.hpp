@@ -51,6 +51,8 @@ struct Draw {
     uint64_t order = 0;                         // the board's order of the draws
     uint64_t piece = 0;                         // a scenery block's cache key (PieceKey), 0: none
     FloorLine floor;                            // a floor line's place in its picture (row -1: not a floor line)
+    uint64_t phase = 0;                         // the cycle phase (SlotCycle) its piece's picture was made in, 0: the ROM palette's
+    bool cycled = false;                        // a Frame's: it shows an entry its slot's cycle moved (Frame::Mark)
 };
 // A scenery block's cache key (F2): its list, its art key and flips, where it stands in its list's world (the row folded
 // to a page, the x plus the list's camera). Its 8x picture is made with the neighbours' border it has there (Context).
@@ -172,6 +174,7 @@ struct Book {
     // Under a shadow (a Class::shadow draw, the floor's dark copy of a fighter): the writer before it, per pixel; else kUnknown.
     std::vector<uint32_t> layer_under, vram_under;
     uint32_t frame = 0;uint64_t order = 0;size_t live = 0;
+    std::unordered_map<uint64_t, uint64_t> phases;   // a piece key minted for a cycle's phase: that phase (Add gives it to the draw)
     bool On() const { return !vram.empty(); }
     void Enable(size_t layer_size, size_t vram_size) {
         *this = Book{}; layer.assign(layer_size, kUnknown); vram.assign(vram_size, kUnknown);
@@ -192,6 +195,7 @@ struct Book {
     }
     uint32_t Add(Draw d) {
         d.frame = frame; d.order = ++order;
+        if (d.piece && !phases.empty()) { const auto it = phases.find(d.piece); d.phase = it == phases.end() ? 0 : it->second; }
         if (free.empty() && slots.size() >= 2 * live + 4096) Sweep();
         if (free.empty()) { slots.push_back(d); return uint32_t(kFirst + slots.size() - 1); }
         const uint32_t id = free.back(); free.pop_back(); slots[id - kFirst] = d; return id;
@@ -217,6 +221,52 @@ template <class Rom, class Ram> uint16_t SlotFade(unsigned count, Rom&& rom, Ram
     for (unsigned k = 0; k < count; ++k) { was += light(rom(k)); now += light(ram(k)); }
     return was ? uint16_t(std::min(256u, now * 256 / was)) : kNoFade;
 }
+// F6 (the user's choice A, "fade depois"): the slot's colours in the palette RAM as the ROM palette it holds times d / 256.
+// 256 when they are that palette exactly; d (0..255) when every channel of every colour is the ROM's times d / 256 within
+// one 5-bit step (the game truncates, the 8x picture does not), d the least-squares fit inside that range; kNoFade when
+// no d holds (a cycle, a colour the game put there) or the slot holds no colours. exact_only: kNoFade at the first colour
+// that differs (the game's own exactness checks, per block and build).
+template <class Rom, class Ram> uint16_t SlotShade(unsigned count, Rom&& rom, Ram&& ram, bool exact_only = false) {
+    bool same = count != 0;
+    for (unsigned k = 0; k < count && same; ++k) same = rom(k) == ram(k);
+    if (same || !count || exact_only) return same ? 256 : kNoFade;
+    int64_t lo = 0, hi = 255, rm = 0, rr = 0;
+    for (unsigned k = 0; k < count; ++k) {
+        const unsigned a = rom(k), b = ram(k);
+        for (const unsigned shift : {10u, 5u, 0u}) {
+            const int64_t r = a >> shift & 31, m = b >> shift & 31;
+            if (!r) { if (m > 1) return kNoFade; continue; }
+            lo = std::max(lo, ((m - 1) * 256 + r - 1) / r); hi = std::min(hi, (m + 1) * 256 / r);   // |m - r d / 256| <= 1
+            rm += r * m; rr += r * r;
+        }
+        if (lo > hi) return kNoFade;
+    }
+    return uint16_t(rr ? std::clamp((256 * rm + rr / 2) / rr, lo, hi) : 0);
+}
+// A palette cycle (the user's choice, 03/12: one 8x picture per phase): the slot's colours in the palette RAM are the ROM
+// palette's own colours, some moved to other entries. Its phase: a hash of the slot's RAM colours (never 0 or 1), and in
+// differs the entries whose colour is not the ROM's; 0 when no colour moved or a colour is not one of the ROM palette's.
+template <class Rom, class Ram> uint64_t SlotCycle(unsigned count, Rom&& rom, Ram&& ram, std::array<uint64_t, 4>& differs) {
+    differs = {};
+    std::vector<unsigned> colours(count);
+    for (unsigned k = 0; k < count; ++k) colours[k] = rom(k);
+    std::sort(colours.begin(), colours.end());
+    uint64_t h = 14695981039346656037ull; bool moved = false;
+    for (unsigned k = 0; k < count; ++k) {
+        const unsigned a = rom(k), b = ram(k);
+        h = (h ^ b) * 1099511628211ull;
+        if (a == b) continue;
+        if (!std::binary_search(colours.begin(), colours.end(), b)) return 0;
+        differs[k >> 6] |= 1ull << (k & 63); moved = true;
+    }
+    return !moved ? 0 : h < 2 ? h + 2 : h;
+}
+// A block's key in a cycle's phase: its key from the ROM palette (base) mixed with the phase, one to one (the window turns
+// a draw keyed in the phase of its build into the key of the phase shown: Frame::Piece).
+inline constexpr uint64_t kPhaseMix = 0x9e3779b97f4a7c15ull, kKeyPrime = 1099511628211ull;
+inline constexpr uint64_t kKeyInverse = [] { uint64_t v = kKeyPrime; for (int k = 0; k < 6; ++k) v *= 2 - kKeyPrime * v; return v; }();
+inline uint64_t PhaseKey(uint64_t base, uint64_t phase) { return (base ^ phase * kPhaseMix) * kKeyPrime; }
+inline uint64_t PhaseBase(uint64_t key, uint64_t phase) { return (key * kKeyInverse) ^ phase * kPhaseMix; }
 
 // A shown frame's record, made by the scanout with the picture: per shown pixel its writer (Writer, or kFirst + index
 // into draws) and its pen as the layer held it; per shown line its layer row; per palette slot the fade (SlotFade, or
@@ -230,15 +280,61 @@ struct Frame {
     // Per palette slot: the ROM palette it holds when its colours in the palette RAM are that palette's exactly, else 0 (a
     // draw's key colours are shown only where this is its art's palette: a slot can hold another palette by scanout).
     std::array<uint32_t, 128> exact{};
+    // F6: per slot, the ROM palette it holds faded (SlotShade below 256), else 0; shade: SlotShade.
+    std::array<uint32_t, 128> faded{};
+    std::array<uint16_t, 128> shade{};
+    // Per slot holding a ROM palette in a cycle (SlotCycle): that palette (cycled), the phase (cycle) and the entries moved.
+    std::array<uint32_t, 128> cycled{};
+    std::array<uint64_t, 128> cycle{};
+    std::array<std::array<uint64_t, 4>, 128> differs{};
+    // Fills exact, faded and shade from each slot's ROM palette (pointer(slot), 0: none) and its SlotShade (of(slot)); a slot
+    // neither, its cycle (cyc(slot, differs): SlotCycle, 0 none).
+    template <class Pointer, class Of, class Cycle> void Shades(Pointer&& pointer, Of&& of, Cycle&& cyc) {
+        for (unsigned s = 0; s < 128; ++s) {
+            const uint16_t d = of(s); const uint32_t p = d == kNoFade ? 0 : pointer(s);
+            exact[s] = d == 256 ? p : 0; faded[s] = d < 256 ? p : 0; shade[s] = d;
+            cycle[s] = d == kNoFade ? cyc(s, differs[s]) : 0; cycled[s] = cycle[s] ? pointer(s) : 0;
+            if (!cycle[s]) differs[s] = {};
+        }
+    }
+    // The factor of 256 a draw's picture takes: 256 where its slot holds its art's ROM palette, the slot's shade where it
+    // holds that palette faded; in a cycle, 256 where its key has a phase (Piece: the phase shown), or it is the ROM
+    // palette's and the draw shows no entry the cycle moved (Mark); kNoFade elsewhere (no key, another palette).
+    uint16_t Shade(const Draw& d) const {
+        const unsigned s = (d.pal >> 8) & 0x7f;
+        if (!d.art.palette) return kNoFade;
+        if (exact[s] == d.art.palette) return 256;
+        if (faded[s] == d.art.palette) return shade[s];
+        if (cycled[s] == d.art.palette && (d.phase || !d.cycled)) return 256;
+        return kNoFade;
+    }
+    // The key of the picture a draw shows: its own, or, keyed in a cycle's phase while its slot shows another, that phase's
+    // (the palette moves between the build and the frame shown).
+    uint64_t Piece(const Draw& d) const {
+        const unsigned s = (d.pal >> 8) & 0x7f;
+        if (!d.phase || !d.piece || cycled[s] != d.art.palette || !cycle[s] || cycle[s] == d.phase) return d.piece;
+        return PhaseKey(PhaseBase(d.piece, d.phase), cycle[s]);
+    }
+    // Each draw's `cycled`: a pixel it shows is an entry its slot's cycle moved.
+    void Mark() {
+        for (auto& d : draws) d.cycled = false;
+        if (std::none_of(cycle.begin(), cycle.end(), [](uint64_t c) { return c != 0; })) return;
+        for (size_t i = 0; i < writer.size() && i < pen.size(); ++i) {
+            if (writer[i] < kFirst) continue;
+            auto& d = draws[writer[i] - kFirst]; const unsigned s = (d.pal >> 8) & 0x7f, k = pen[i] & 0xff;
+            if (cycle[s] && differs[s][k >> 6] >> (k & 63) & 1) d.cycled = true;
+        }
+    }
     std::array<uint64_t, 6> count{};   // the frame's pixels per writer (kWriterNames; hidden: masked, not shown)
     std::vector<Context> contexts;     // blocks first seen since the frame before (Book::contexts)
     bool fight = false;                // the build it shows is a fight's (the HUD at 8x: mk5_hud_8x.hpp)
     // F4, the floor stains: per pixel that shows one, (its picture in stains + 1) << 16 | its offset in that picture's box
-    // (empty: no stain); stain_order: the last draw's order before the stains were laid; stain_dim: a fade dims them.
+    // (empty: no stain); stain_order: the last draw's order before the stains were laid; stain_shade: the factor of 256 a
+    // fade dims them by (mk5blood::Shade's now / then, 256: none).
     std::vector<uint32_t> stain;
     std::vector<Stain> stains;
     uint64_t stain_order = 0;
-    bool stain_dim = false;
+    uint16_t stain_shade = 256;
 };
 // The scanout's side of a Frame being sampled: a line at a time, the records it names copied in (ids are reused after a
 // sweep, a frame's draws are not).
@@ -249,7 +345,7 @@ struct Sampler {
     bool valid = false;
     void Begin(size_t pixels, unsigned lines) {
         work.draws.clear(); std::fill(index.begin(), index.end(), 0u); last_id = 0;
-        work.stain.clear(); work.stains.clear(); work.stain_order = 0; work.stain_dim = false;
+        work.stain.clear(); work.stains.clear(); work.stain_order = 0; work.stain_shade = 256;
         work.writer.assign(pixels, kHidden); work.under.assign(pixels, kUnknown); work.pen.assign(pixels, 0); work.row.assign(lines, 0);
         valid = true;
     }
@@ -276,6 +372,7 @@ struct Sampler {
     void Complete(uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}, bool fight = false) {
         if (!valid) { to.serial = 0; return; }
         work.contexts = std::move(contexts); work.fight = fight;
+        work.Mark();
         work.count = {};
         for (const uint32_t w : work.writer) ++work.count[std::min<uint32_t>(w, kFirst)];
         work.serial = serial; std::swap(work, to); valid = false;

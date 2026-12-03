@@ -162,9 +162,9 @@ public:
                 if(scenery_visible_)backdrop_=backdrop_work_;
                 else backdrop_.clear();
                 ++frames_;
-                if(draw_sampler_.valid){video.WideFades(draw_sampler_.work.fade);video.WideExact(draw_sampler_.work.exact);}
+                if(draw_sampler_.valid){video.WideFades(draw_sampler_.work.fade);video.WideExact(draw_sampler_.work);}
                 if(draw_sampler_.valid&&!draw_sampler_.work.stain.empty()){   // F4: the stains' pictures, their place among the draws, a fade
-                    draw_sampler_.work.stains=video.StainPictures();draw_sampler_.work.stain_order=video.BloodOrder();draw_sampler_.work.stain_dim=shade_.now<shade_.then;}
+                    draw_sampler_.work.stains=video.StainPictures();draw_sampler_.work.stain_order=video.BloodOrder();draw_sampler_.work.stain_shade=shade_.Factor();}
                 draw_sampler_.Complete(frames_,draw_frame_,video.WideContexts(),video.wide.fight);   // serial 0 when the frame has no record (begun before a load)
                 if(fighter_capture_started_){
                     fighter_work_.Complete(frames_,fighters_);

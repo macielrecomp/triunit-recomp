@@ -104,18 +104,29 @@ struct Wide : DmaObserver, CpuVramObserver {
                                  [&](unsigned k) { return unsigned(o.palette[slot * 256 + k]); });
     }
     void Fades(std::array<uint16_t, 128>& to) const { for (unsigned slot = 0; slot < to.size(); ++slot) to[slot] = Fade(slot); }
-    // The slot's palette RAM holds the ROM palette it names exactly (no fade, no colour the game put there).
-    bool SlotExact(unsigned slot) const {
+    // mk5draw::SlotShade: the slot's palette RAM against the ROM palette it names (256: exactly, no fade, no colour the game
+    // put there).
+    uint16_t Shade(unsigned slot, bool exact_only = false) const {
         const auto& o = board->o;
         const uint32_t pointer = RomPalette(slot);
-        if (!pointer) return false;
-        const unsigned count = std::min(unsigned(o.program.Word(pointer)), 256u);
-        bool same = count != 0;
-        for (unsigned k = 0; k < count && same; ++k) same = o.program.Word(pointer + 16 + 16 * k) == o.palette[slot * 256 + k];
-        return same;
+        if (!pointer) return mk5draw::kNoFade;
+        return mk5draw::SlotShade(std::min(unsigned(o.program.Word(pointer)), 256u), [&](unsigned k) { return unsigned(o.program.Word(pointer + 16 + 16 * k)); },
+                                  [&](unsigned k) { return unsigned(o.palette[slot * 256 + k]); }, exact_only);
     }
-    // Per slot: the ROM palette it holds when its palette RAM is that palette exactly, else 0 (mk5draw::Frame::exact).
-    void Exact(std::array<uint32_t, 128>& to) const { for (unsigned slot = 0; slot < to.size(); ++slot) to[slot] = slot < wide::kPaletteSlots && SlotExact(slot) ? RomPalette(slot) : 0; }
+    bool SlotExact(unsigned slot) const { return Shade(slot, true) == 256; }
+    // mk5draw::SlotCycle: the slot's palette RAM as the ROM palette it names with entries moved (a cycle's phase, 0: none).
+    uint64_t Cycle(unsigned slot, std::array<uint64_t, 4>& moved) const {
+        moved = {}; const auto& o = board->o;
+        const uint32_t pointer = RomPalette(slot);
+        if (!pointer) return 0;
+        return mk5draw::SlotCycle(std::min(unsigned(o.program.Word(pointer)), 256u), [&](unsigned k) { return unsigned(o.program.Word(pointer + 16 + 16 * k)); },
+                                  [&](unsigned k) { return unsigned(o.palette[slot * 256 + k]); }, moved);
+    }
+    // Per slot: the ROM palette it holds when its palette RAM is that palette exactly, faded or in a cycle (mk5draw::Frame::Shades).
+    void Exact(mk5draw::Frame& to) const {
+        to.Shades([&](unsigned slot) { return RomPalette(slot); }, [&](unsigned slot) { return Shade(slot); },
+                  [&](unsigned slot, std::array<uint64_t, 4>& moved) { return Cycle(slot, moved); });
+    }
     // The scenery blocks' contexts made since the last call (the scanout hands them to the frame record).
     std::vector<mk5draw::Context> Contexts() { return std::exchange(layer.contexts, {}); }
     // Before every TMS instruction of the game.
@@ -599,7 +610,10 @@ private:
             layer.Pieces(blocks, kCanvas, camera_, [&](size_t k, auto&& put) {
                     auto r = draws[k]; r[Dma::TOPCLIP] = 0; r[Dma::BOTCLIP] = 0x1ff; Render(r, kCanvas, false, put); },
                 [&](uint32_t bit) -> unsigned { return bit >= kProgramBaseBit && size_t(bit - kProgramBaseBit) / 8 + 1 < program.bytes.size() ? unsigned(program.Word(bit)) : 0u; },
-                [&](unsigned slot) { return slot < wide::kPaletteSlots && !layer.booked[slot] && palettes_[slot] == RomPalette(slot) && SlotExact(slot); },
+                [&](unsigned slot, std::array<uint64_t, 4>& moved) -> uint64_t {
+                    if (!(slot < wide::kPaletteSlots && !layer.booked[slot] && palettes_[slot] == RomPalette(slot))) return 0;
+                    return SlotExact(slot) ? 1 : Shade(slot) == mk5draw::kNoFade ? Cycle(slot, moved) : 0; },
+                [&](unsigned slot, unsigned k) { return unsigned(board->o.palette[slot * 256 + k]); },
                 int(int16_t(Word(wide::kCameraY))));
             for (size_t k = 0; k < draws.size(); ++k) pieces[of[k]] = blocks[k].piece;
             for (size_t k = 0; k < draws.size(); ++k) {   // a floor line: its key names its picture's first tile (the window finds each)

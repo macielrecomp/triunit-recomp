@@ -343,7 +343,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             wide->Attach(b, layers.get(), &cpu_tap, &layers->blood); scanout.EnableWide(&wide->layer, true);
             scanout.wide_dim = [&wide] { return wide->Dim(); };
             scanout.wide_fades = [&wide](std::array<uint16_t, 128>& to) { wide->Fades(to); };
-            scanout.wide_exact = [&wide](std::array<uint32_t, 128>& to) { wide->Exact(to); };
+            scanout.wide_exact = [&wide](mk5draw::Frame& to) { wide->Exact(to); };
             scanout.wide_contexts = [&wide] { return wide->Contexts(); };
             scanout.wide_fight = [&wide] { return wide->layer.fight; };
         }

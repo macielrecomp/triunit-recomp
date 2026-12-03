@@ -49,6 +49,52 @@ int main(){
         std::vector<uint8_t> near(size_t(W)*H,0);near[6*W+12]=1;
         PlacePieces(f,W,H,[&](const mk5draw::Draw& d,auto&&...){return d.piece==7?a:d.piece==9?c:nullptr;},near,p);
         need(!at(12*s+3,6*s+3).first,"a pixel beside a 4x fighter keeps its 4x picture");
+        // F6, the fades: a slot's RAM as its ROM palette times d / 256 (the game truncating each 5-bit channel) gives d back
+        // within the law; exactly the ROM gives 256; a cycled colour, or light where the ROM has none, gives none.
+        {const std::vector<unsigned> rom{0x7fff,0x1234,0x0421,0x5ad6,0};std::vector<unsigned> ram;
+         const auto shade=[&](const std::vector<unsigned>& r){return mk5draw::SlotShade(unsigned(rom.size()),[&](unsigned k){return rom[k];},[&](unsigned k){return r[k];});};
+         for(const unsigned d:{0u,37u,128u,200u,255u}){
+             ram.clear();for(const unsigned c:rom)ram.push_back(((c>>10&31)*d>>8)<<10|((c>>5&31)*d>>8)<<5|((c&31)*d>>8));
+             const uint16_t got=shade(ram);
+             need(got<256&&std::abs(int(got)-int(d))<=16,"a truncated fade gives its factor back");
+             for(size_t k=0;k<rom.size();++k)for(const unsigned sh:{10u,5u,0u})
+                 need(std::abs(int(ram[k]>>sh&31)*256-int(rom[k]>>sh&31)*int(got))<=256,"within one 5-bit step on every channel");}
+         need(shade(rom)==256,"the ROM palette itself is exact");
+         ram=rom;std::swap(ram[1],ram[3]);need(shade(ram)==mk5draw::kNoFade,"a cycle is no fade");
+         ram=rom;ram[4]=0x0003;need(shade(ram)==mk5draw::kNoFade,"light where the ROM has none is no fade");}
+        // A block whose slot holds its art's ROM palette faded is placed with the slot's shade, its colour times it.
+        {auto g=frame();g.draws[0].art.palette=0x100;g.draws[0].pal=0x100;g.faded[1]=0x100;g.shade[1]=100;
+         PlacePieces(g,W,H,[&](const mk5draw::Draw& d,auto&&...){return d.piece==7?a:d.piece==9?c:nullptr;},{},p);
+         need(p.places[(p.writers[5*W+12]&0xffff)-1].dim==100&&p.places[(p.writers[5*W+7]&0xffff)-1].dim==256,"a faded block takes its slot's shade, the others 256");
+         const auto faded=at(12*s+3,6*s+3);
+         need(faded.first&&std::abs(faded.second[2]-100.f/256)<1e-6f&&faded.second[0]<1e-6f,"its picture's colour times the shade, over nothing of the 4x");
+         g.faded[1]=0;PlacePieces(g,W,H,[&](const mk5draw::Draw& d,auto&&...){return d.piece==7?a:d.piece==9?c:nullptr;},{},p);
+         need(p.places[(p.writers[5*W+12]&0xffff)-1].dim==256,"PlacePieces leaves the gate to find: without a shade the place is plain");}
+        // A palette cycle (one picture per phase): the ROM's colours moved between entries give a phase and the entries moved;
+        // the ROM itself, a colour the ROM palette lacks, give none; two phases differ.
+        {const std::vector<unsigned> rom{0x7fff,0x1234,0x0421,0x5ad6,0};std::array<uint64_t,4> moved{};
+         const auto cycle=[&](const std::vector<unsigned>& r){return mk5draw::SlotCycle(unsigned(rom.size()),[&](unsigned k){return rom[k];},[&](unsigned k){return r[k];},moved);};
+         auto ram=rom;std::rotate(ram.begin()+1,ram.begin()+2,ram.begin()+4);
+         const uint64_t one=cycle(ram);need(one>1&&moved[0]==0b1110,"the ROM's colours moved are a cycle, its moved entries told");
+         std::rotate(ram.begin()+1,ram.begin()+2,ram.begin()+4);need(cycle(ram)>1&&cycle(ram)!=one,"another phase, another hash");
+         need(cycle(rom)==0&&moved[0]==0,"the ROM palette itself is no cycle");
+         ram=rom;ram[1]=0x1235;need(cycle(ram)==0,"a colour the ROM palette lacks is no cycle");
+         // The gate (Frame::Shade): a draw keyed in a phase is placed in that phase only; one keyed by the ROM palette only
+         // where it shows no entry the cycle moved (Mark, from the shown pens).
+         auto g=frame();g.draws[0].art.palette=0x100;g.draws[0].pal=0x100;g.cycled[1]=0x100;g.cycle[1]=one;g.differs[1][0]=0b1110;
+         for(int y=5;y<9;++y)for(int c=10;c<16;++c)g.pen[size_t(y)*W+c]=0x100;   // entry 0: not moved
+         g.Mark();need(!g.draws[0].cycled&&g.Shade(g.draws[0])==256,"keyed by the ROM, showing no moved entry: its picture");
+         g.pen[6*W+12]=0x102;g.Mark();need(g.draws[0].cycled&&g.Shade(g.draws[0])==mk5draw::kNoFade,"showing a moved entry: 4x");
+         need(mk5draw::PhaseBase(mk5draw::PhaseKey(1234,one),one)==1234,"a phase's key gives its base back");
+         g.draws[0].piece=mk5draw::PhaseKey(7,one);g.draws[0].phase=one;
+         need(g.Shade(g.draws[0])==256&&g.Piece(g.draws[0])==g.draws[0].piece,"keyed in the phase shown: its own picture");
+         g.draws[0].piece=mk5draw::PhaseKey(7,one+5);g.draws[0].phase=one+5;
+         need(g.Shade(g.draws[0])==256&&g.Piece(g.draws[0])==mk5draw::PhaseKey(7,one),"keyed in the build's phase: the picture of the phase shown");
+         PlacePieces(g,W,H,[&](const mk5draw::Draw& d,uint64_t key,auto&&...){return key==mk5draw::PhaseKey(7,one)?a:d.piece==9?c:nullptr;},{},p);
+         need(p.places[(p.writers[5*W+12]&0xffff)-1].cycle&&p.places[(p.writers[5*W+12]&0xffff)-1].dim==256,"placed whole, told as a cycle's");
+         // The book hands a draw the phase its key was minted for.
+         mk5draw::Book b;b.Enable(4,4);b.phases[77]=one;mk5draw::Draw k;k.piece=77;
+         need(b.At(b.Add(k)).phase==one,"the book gives the key's phase");k.piece=78;need(b.At(b.Add(k)).phase==0,"other keys none");}
         // A shadow: the book keeps the writer it covers; the frame shows that block's picture there, the shadow over it.
         mk5draw::Book book;book.Enable(16,16);
         mk5draw::Draw floor;floor.cls=mk5draw::Class::scenery;mk5draw::Draw dark;dark.cls=mk5draw::Class::shadow;
@@ -163,6 +209,8 @@ int main(){
           PieceFrame z;PlacePieces(cpu,W,H,[](auto&&...){return std::shared_ptr<const LargeFighter>();},{},z);ScreenPictures patches;std::vector<std::pair<unsigned,unsigned>> sizes;
           for(unsigned n=0;n<ScreenPictures::kSteady;++n){PieceFrame zz=z;PlaceScreen(cpu,W,H,shown,patches,[&](uint64_t,unsigned w,unsigned hh){sizes.emplace_back(w,hh);return std::shared_ptr<const LargeFighter>();},offer,zz);}
           need(std::count_if(offered.begin(),offered.end(),[](const auto& c){return c.width==8+16&&c.height==8+16;})==1&&std::all_of(sizes.begin(),sizes.end(),[](auto p){return p.first==8||p.first==3;}),"the 8x8 patch is offered, the lone CPU pixel is not");}
+         {auto g=h;g.faded[2]=0x200;g.shade[2]=128;PieceFrame t=q;HudPictures st;
+          need(PlaceHud(g,W,H,shown,st,t)==25&&t.places.size()==3&&t.places.back().dim==256,"F6: a draw whose slot holds its palette faded is placed, from its shown colours");}
          HudPictures store;
          need(PlaceHud(h,W,H,shown,store,q)==24&&q.places.size()==2&&store.made==2,"the bar and the name are placed, the faded draw is not");
          need((q.writers[3*W+4]>>16)==kPieceTop-1&&(q.writers[10*W+5]&0xffff)==0,"the bar is above the others; the faded draw has no picture");
@@ -183,7 +231,9 @@ int main(){
          const auto& pl=r.places.back();const uint32_t rank=r.writers[12*W+20]>>16;
          need(pl.ox==(20-fighter_margin)*s&&pl.oy==(12-fighter_margin)*s,"a stain's picture stands at its box (pixel less offset) less KEEP");
          need(rank>(q.writers[5*W+12]>>16)&&rank<(q.writers[5*W+17]>>16),"a stain ranks after the draws before it and before the later ones");
-         auto dim=h;dim.stain_dim=true;PieceFrame d2=q;need(!PlaceStains(dim,W,H,find,{},d2),"a stain a fade dims stays at 4x");
+         auto dim=h;dim.stain_shade=128;PieceFrame d2=q;need(PlaceStains(dim,W,H,find,{},d2)==8&&d2.places.back().dim==128,"F6: a stain a fade dims takes its factor");
+         {std::array<float,3> v{0,0,0};PiecesOver(d2,W,H,21*s,12*s+4,v,[](const PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty)*place.art->width+tx];});
+          need(std::abs(v[0]-.5f)<1e-6f&&v[1]<1e-6f,"its red at half");}
          std::vector<uint8_t> near(h.writer.size(),0);near[12*W+20]=1;PieceFrame n2=q;need(PlaceStains(h,W,H,find,near,n2)==7,"not beside a fighter drawn at 4x");}
     }catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("pieces 8x: a block is placed by its art's box, shows on its own pixels, spills its edge over older writers "

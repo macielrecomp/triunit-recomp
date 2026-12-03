@@ -10,7 +10,7 @@ needed, and the picture's content is not what is judged here). It checks:
   2. without pictures no frame is drawn at 8x (but the HUD, which needs none) and the folder receives the pending layers;
      with them, frames are;
   3. the window's GPU readback agrees with its reference: it validates the first frame of each kind it draws (plain,
-     4x scenery, 4x fighters, 8x fighters) and reports the last one's mismatches, so the run with pictures must have
+     4x scenery, 4x fighters, 8x fighters, 8x pictures under a fade, in a palette cycle) and reports the last one's mismatches, so the run with pictures must have
      validated a frame with 8x fighters and no run may end on a mismatch (the pixels of an 8x frame are judged one by
      one, with negative controls, in native/tests/mk5_scalefx_window_tests.cpp).
 It prints, per game, the distinct layers the replay left pending and the frames drawn at 8x, and exits 1 on any failure.
@@ -130,6 +130,8 @@ def judge(name,play,scratch):
         if name in ('mk2','mk3') and not full[1].get('stain_8x_pixels'):bad.append('2: no floor stain was drawn at 8x with the pictures (F4; the MK1 replay keeps none)')
         if not full[1].get('scenery_8x_pixels'):bad.append('2: no scenery was drawn at 8x with the pictures')
         if not full[1].get('scenery_8x_validation_frames'):bad.append('3: no frame with 8x scenery was validated')
+        if not full[1].get('fade_8x_validation_frames'):bad.append('3: no frame with a faded 8x picture was validated (F6: the fade laid on it)')
+        if name=='mk2' and not full[1].get('cycle_8x_validation_frames'):bad.append('3: no frame with an 8x picture of a palette cycle was validated (the water in the MK2 replay)')
     if not full[1]['large_fighter_frames']:bad.append('2: no frame was drawn at 8x with the pictures')
     for label,(_,window) in (('off',off),('empty',empty),('pictures',full)):
         if window['gpu_validation_mismatches'] or not window['gpu_validation_frames']:
@@ -138,7 +140,8 @@ def judge(name,play,scratch):
     print(f'{name.upper()}:','FAIL' if bad else 'PASS',{'distinct_layers':pending,'fighter_frames':full[1]['bicubic_fighter_frames'],
           'frames_at_8x':full[1]['large_fighter_frames'],'validated':[w['gpu_validation_frames'] for _,w in (off,empty,full)],'validated_at_8x':full[1]['large_fighter_validation_frames'],
           **({'blocks':blocks,'scenery_frames':full[1].get('scenery_8x_frames'),'scenery_share':full[1].get('scenery_8x_share'),
-              'scenery_validated':full[1].get('scenery_8x_validation_frames'),'hud_pixels':full[1].get('hud_8x_pixels'),'stain_pixels':full[1].get('stain_8x_pixels'),'stain_shown':full[1].get('stain_shown_pixels'),'hud_pictures':full[1].get('hud_8x_pictures')} if name in ('mk1','mk2','mk3') else {})})
+              'scenery_validated':full[1].get('scenery_8x_validation_frames'),'hud_pixels':full[1].get('hud_8x_pixels'),'stain_pixels':full[1].get('stain_8x_pixels'),'stain_shown':full[1].get('stain_shown_pixels'),'hud_pictures':full[1].get('hud_8x_pictures'),
+              'fade':full[1].get('fade_8x'),'fade_validated':full[1].get('fade_8x_validation_frames'),'left':full[1].get('left_8x'),'cycle_validated':full[1].get('cycle_8x_validation_frames')} if name in ('mk1','mk2','mk3') else {})})
     return [f'{name.upper()} {m}' for m in bad]
 
 

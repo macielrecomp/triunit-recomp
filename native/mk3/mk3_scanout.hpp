@@ -91,7 +91,7 @@ struct Scanout {
     mk5draw::Sampler draw_sampler; mk5draw::Frame draw_frame_;
     std::function<void(std::array<uint16_t, 128>&)> wide_fades;
     // F2: each slot's ROM palette when exact (mk3::Wide::Exact) and the blocks' contexts made since (mk3::Wide::Contexts).
-    std::function<void(std::array<uint32_t, 128>&)> wide_exact;
+    std::function<void(mk5draw::Frame&)> wide_exact;
     std::function<std::vector<mk5draw::Context>()> wide_contexts;
     std::function<bool()> wide_fight;   // the build is a fight's (the frame record's fight)
     const mk5draw::Frame& draw_frame() const { return draw_frame_; }   // the last complete wide frame's record (serial 0: none)
@@ -233,9 +233,9 @@ struct Scanout {
             mk5wide::SoftMargins(wide_frame.data(), unsigned(kFrameHeight), mk5wide::StraightEnd(wide_frame.data(), unsigned(kFrameHeight), kWideShort), [&](size_t i) { wide_source[i] = kRaw; wide_blood[i] = 0;
                 if (draw_sampler.valid) draw_sampler.work.writer[i] = mk5draw::kGenerated; }, kWideShort);
         if (draw_sampler.valid && wide_fades) wide_fades(draw_sampler.work.fade);
-        if (draw_sampler.valid && wide_exact) wide_exact(draw_sampler.work.exact);
+        if (draw_sampler.valid && wide_exact) wide_exact(draw_sampler.work);
         if (draw_sampler.valid && !draw_sampler.work.stain.empty() && layers) {   // F4: the stains' pictures, their place among the draws, a fade
-            draw_sampler.work.stains = layers->blood.pictures; draw_sampler.work.stain_order = layers->blood.order; draw_sampler.work.stain_dim = shade.now < shade.then; }
+            draw_sampler.work.stains = layers->blood.pictures; draw_sampler.work.stain_order = layers->blood.order; draw_sampler.work.stain_shade = shade.Factor(); }
         draw_sampler.Complete(frames + 1, draw_frame_, wide_contexts ? wide_contexts() : std::vector<mk5draw::Context>{}, wide_fight && wide_fight());   // serial 0 when the frame has no record
         wide_shift = wide_shift_work; wide_whole = wide_whole_work; wide_soft = wide_soft_work;
         wide_centre = wide_centre_work; wide_filled = wide_filled_work; wide_audit = wide_audit_work;

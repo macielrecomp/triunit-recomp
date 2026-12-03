@@ -18,8 +18,12 @@ namespace mk5presentation {
 // its draw's rank, the picture and where the atlas holds it (ax, ay: the window's).
 // sy: the first row of the picture the place shows (a floor line shows 8 rows of its tile's picture); shear: a smooth
 // floor line's step (8x columns per row): its row j reads the picture Shear(shear, j) columns further (choice Bc).
-// hud: a screen-fixed draw's (mk5_hud_8x.hpp; counted apart).
-struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0,sy=0,shear=0;bool hud=false;};
+// hud: a screen-fixed draw's (mk5_hud_8x.hpp; counted apart). dim (F6, the user's choice A): the game's fade of the draw's
+// slot, of 256, laid on the picture's colours (made from the ROM palette) as it is composed.
+struct PiecePlace {int ox=0,oy=0;unsigned width=0,height=0;uint32_t rank=0;std::shared_ptr<const LargeFighter> art;int ax=0,ay=0,sy=0,shear=0;bool hud=false;uint16_t dim=256;bool cycle=false;};   // cycle: its slot is in a palette cycle (validation)
+// A draw's dim: its slot's fade where it holds the draw's ROM palette faded (mk5draw::Frame::Shade), else 256.
+inline uint16_t Dim(const mk5draw::Frame& f,const mk5draw::Draw& d){const uint16_t s=f.Shade(d);return s<256?s:256;}
+inline bool InCycle(const mk5draw::Frame& f,const mk5draw::Draw& d){return f.cycle[(d.pal>>8)&0x7f]!=0;}
 // Bc: row j (0..7) of a smooth floor line is shifted by (j - 3.5) steps, rounded, centred on the line (the shader the same).
 inline int Shear(int shear,int j){const int v=(2*j-7)*shear+1;return v>=0?v/2:-((1-v)/2);}
 // writers: per frame pixel, the placement + 1 of its writer's picture (low 16 bits, 0: none) and the writer's rank (high
@@ -60,7 +64,7 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
         const auto [at,fresh]=floor.try_emplace({k,row,tile},0);
         if(fresh)if(auto art=find(d,mk5draw::FloorTileKey(d,unsigned(tile)),std::min(mk5draw::kFloorTile,d.floor.width-unsigned(tile)*mk5draw::kFloorTile),d.floor.height)){
             const int ox=x-(column-tile*int(mk5draw::kFloorTile))-keep,oy=int(i/width);
-            out.places.push_back({ox*scale,oy*scale,art->width,unsigned(scale),rank[k],std::move(art),0,0,(row+keep)*scale,step[k]});
+            out.places.push_back({ox*scale,oy*scale,art->width,unsigned(scale),rank[k],std::move(art),0,0,(row+keep)*scale,step[k],false,Dim(f,d)});
             at->second=uint32_t(out.places.size());
         }
         return at->second;
@@ -72,11 +76,11 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
         const auto placed=[&](uint32_t k){   // draw k's place + 1 (0: no picture), found from this pixel's line
             if(!tried[k]){
                 tried[k]=1;const auto& d=f.draws[k];
-                if(auto art=d.piece?find(d,d.piece,d.art.width,d.art.height):nullptr){
+                if(auto art=d.piece?find(d,f.Piece(d),d.art.width,d.art.height):nullptr){
                     const auto [column,top]=mk5draw::ArtCorner(d.command,d.x,d.y,d.art,d.lrskip);
                     const unsigned line=unsigned(i/width);   // this pixel's frame line holds layer row f.row[line]
                     const int y=int(line)-int((f.row[line]-unsigned(top))&511),x=column+(d.layer?0:d.dx);
-                    out.places.push_back({(x-keep)*scale,(y-keep)*scale,art->width,art->height,rank[k],std::move(art)});
+                    out.places.push_back({(x-keep)*scale,(y-keep)*scale,art->width,art->height,rank[k],std::move(art),0,0,0,0,false,Dim(f,d),InCycle(f,d)});
                     place[k]=uint32_t(out.places.size());
                 }
             }
@@ -93,12 +97,13 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
 
 // F4: the floor stains with a picture (find(key, width, height): that stain picture's 8x one, or null) over the frame's
 // pixels that show them (Frame::stain), ranked just after the last draw made before them (Frame::stain_order), so a draw
-// laid later is not reached by their soft edge; none while a fade dims them, nor beside a fighter drawn at 4x (near_4x).
+// laid later is not reached by their soft edge; dimmed as a fade dims them (Frame::stain_shade); none beside a fighter
+// drawn at 4x (near_4x).
 // Returns the stain pixels given a picture.
 template<class Find>
 uint64_t PlaceStains(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& find,const std::vector<uint8_t>& near_4x,PieceFrame& out){
     const size_t area=size_t(width)*height;
-    if(!f.serial||f.stain_dim||f.stain.size()!=area||f.stains.empty()||out.writers.size()!=area)return 0;
+    if(!f.serial||f.stain.size()!=area||f.stains.empty()||out.writers.size()!=area)return 0;
     uint32_t before=0;for(const auto& d:f.draws)before+=d.order<=f.stain_order;
     const uint32_t rank=std::min<uint32_t>(2*before+1,kPieceTop-1);
     constexpr int keep=fighter_margin,scale=int(large_scale);
@@ -113,7 +118,7 @@ uint64_t PlaceStains(const mk5draw::Frame& f,unsigned width,unsigned height,Find
         const int x=int(i%width)-int(k%s.width),y=int(i/width)-int(k/s.width);
         const auto [at,fresh]=placed.try_emplace({kind,x,y},0);
         if(fresh)if(auto art=find(s.key,unsigned(s.width),unsigned(s.height))){
-            out.places.push_back({(x-keep)*scale,(y-keep)*scale,art->width,art->height,rank,std::move(art)});
+            out.places.push_back({(x-keep)*scale,(y-keep)*scale,art->width,art->height,rank,std::move(art),0,0,0,0,false,f.stain_shade});
             at->second=uint32_t(out.places.size());
         }
         if(at->second){out.writers[i]=rank<<16|at->second;++given;}
@@ -140,8 +145,9 @@ inline float ShadowOver(const PieceFrame& p,unsigned width,unsigned height,int q
     return cover;
 }
 // The blocks' colour over `under` (colour, 0..1, as the 4x picture holds it) at a pixel of the 8x frame: those among the
-// writers of the pixel's 3x3 neighbourhood at 1x whose rank is not below the pixel's own writer's, in their ranks' order.
-// sample(place, x, y): the place's picture at that point, premultiplied BGRA. True when a block reached the pixel.
+// writers of the pixel's 3x3 neighbourhood at 1x whose rank is not below the pixel's own writer's, in their ranks' order,
+// each picture's colour times its place's dim / 256. sample(place, x, y): the place's picture at that point, premultiplied
+// BGRA. True when a block reached the pixel.
 template<class Sample>
 bool PiecesOver(const PieceFrame& p,unsigned width,unsigned height,int qx,int qy,std::array<float,3>& under,Sample&& sample){
     const int x=qx/int(large_scale),y=qy/int(large_scale);
@@ -164,7 +170,7 @@ bool PiecesOver(const PieceFrame& p,unsigned width,unsigned height,int qx,int qy
         if(tx<0||ty<0||tx>=int(place.width)||ty>=int(place.height))continue;
         const uint32_t c=sample(place,tx,ty);const float a=float(c>>24)/255;
         if(!(c>>24))continue;
-        for(unsigned ch=0;ch<3;++ch)under[ch]=float((c>>(16-8*ch))&255)/255+under[ch]*(1-a);
+        for(unsigned ch=0;ch<3;++ch){const float v=float((c>>(16-8*ch))&255)/255;under[ch]=(place.dim<256?v*(float(place.dim)/256):v)+under[ch]*(1-a);}
         reached=true;
     }
     return reached;

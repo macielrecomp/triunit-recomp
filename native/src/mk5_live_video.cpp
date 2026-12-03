@@ -391,15 +391,20 @@ uint16_t Mk5LiveVideo::WideFade(unsigned slot)const{
     return mk5draw::SlotFade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(m.palette[slot*256+k]);});
 }
 void Mk5LiveVideo::WideFades(std::array<uint16_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideFade(slot);}
-bool Mk5LiveVideo::WideSlotExact(unsigned slot)const{
+uint16_t Mk5LiveVideo::WideShade(unsigned slot,bool exact_only)const{
     const uint32_t pointer=WidePalette(slot);
-    if(!wide_rom || pointer<0xff800000u || size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return false;
+    if(!wide_rom || pointer<0xff800000u || size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return mk5draw::kNoFade;
     const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
-    const unsigned count=std::min(rom(pointer),256u);bool same=count!=0;
-    for(unsigned k=0;k<count&&same;++k)same=rom(pointer+16+16*k)==m.palette[slot*256+k];
-    return same;
+    return mk5draw::SlotShade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(m.palette[slot*256+k]);},exact_only);
 }
-void Mk5LiveVideo::WideExact(std::array<uint32_t,128>& to)const{for(unsigned slot=0;slot<to.size();++slot)to[slot]=WideSlotExact(slot)?WidePalette(slot):0;}
+uint64_t Mk5LiveVideo::WideCycle(unsigned slot,std::array<uint64_t,4>& moved)const{
+    moved={};const uint32_t pointer=WidePalette(slot);
+    if(!wide_rom || pointer<0xff800000u || size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return 0;
+    const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
+    return mk5draw::SlotCycle(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(m.palette[slot*256+k]);},moved);
+}
+void Mk5LiveVideo::WideExact(mk5draw::Frame& to)const{to.Shades([&](unsigned slot){return WidePalette(slot);},[&](unsigned slot){return WideShade(slot);},
+                                                                [&](unsigned slot,std::array<uint64_t,4>& moved){return WideCycle(slot,moved);});}
 unsigned Mk5LiveVideo::WideDim()const{
     std::vector<unsigned> slots;
     for(unsigned slot=0;slot<mk5widescreen::kPaletteSlots;++slot){
@@ -467,7 +472,9 @@ void Mk5LiveVideo::WidePieces(const std::vector<std::array<uint16_t,18>>& draws,
         k.art=Record(draws[i],d,k.pointer,mk5draw::Class::scenery,false).art;k.unscaled=d.xstep==0x100&&d.ystep==0x100;
     }
     wide.Pieces(blocks,canvas,wide_camera,[&](size_t i,auto&& put){DmaShape d;if(Shape(draws[i],gfx,d))Blit(draws[i],d,gfx,put,size_t(canvas));},
-                rom,[&](unsigned slot){return WideSlotExact(slot);});
+                rom,[&](unsigned slot,std::array<uint64_t,4>& moved)->uint64_t{
+                    return WideSlotExact(slot)?1:!wide.booked[slot]&&WideShade(slot)==mk5draw::kNoFade?WideCycle(slot,moved):0;},
+                [&](unsigned slot,unsigned k){return unsigned(m.palette[slot*256+k]);});
     for(size_t i=0;i<wide_plane.size();++i)wide_plane[i].piece=blocks[i].piece;
 }
 // The frame ends at the display interrupt: the margins without a scenery layer's art are masked.
