@@ -27,11 +27,14 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  uint16_t source_pc=0;uint64_t requested=0,chip_cycle=0,pcm_phase=0,bus_cycle=0,output_samples=0;
  WilliamsResampler fm_stream{3579545/64},fm_right_stream{3579545/64},oki_stream{1000000/132},dac_stream{48000*32};
  std::array<YmTime,2> timers{};YmTime timer_origin{0,0},busy_end{0,0};int32_t fm_sample=0,oki_sample=0;
- struct Yield {};
+ // An instruction that reaches past the horizon stops there (yielded) and is replayed from its start in the next slice;
+ // its accesses before the stop are answered from completed_accesses. The rest of that execute() runs with every bus
+ // access a no-op, then step() puts back the CPU state and bus cycle of the stop: what a throw from the stop left.
+ bool yielded=false;Cpu6809State yield_state{};
  struct Access {uint16_t address;uint8_t value;bool write;};
  std::array<Access,40> completed_accesses{};size_t access_count=0,access_cursor=0;
  Cpu6809State instruction_start{};uint8_t instruction_bank=0,interrupt_kind=0;
- uint64_t horizon=0;bool pending_instruction=false,replaying=false;
+ uint64_t horizon=0,yield_state_bus=0;bool pending_instruction=false,replaying=false;
  using ScheduleTime=unsigned __int128;
  // Shared scheduler timestamps use the reference's integer attoseconds.
  // Its YM wrapper forms a delay as clocks * floor(1e18 / clock_hz).
@@ -94,7 +97,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  }
  // Bus taps in the reference observe a cycle after it has been consumed.
  void begin_bus(unsigned cost){bus_cycle=c.cycles+cost;}
- void await_cycle(uint64_t cycle){if(cycle>horizon)throw Yield{};chips(cycle);}
+ bool await_cycle(uint64_t cycle){if(cycle>horizon){yielded=true;yield_state=c;yield_state_bus=bus_cycle;return true;}chips(cycle);return false;}
  bool access_replayed(uint16_t address,bool write,uint8_t& value){
   if(!replaying)return false;
   if(access_cursor<access_count){const auto& old=completed_accesses[access_cursor++];
@@ -110,28 +113,30 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  }
  void log(uint16_t address,uint8_t value,bool write){events.push_back({bus_cycle,source_pc,address,value,bank,write});}
  uint8_t r8(uint16_t a){
+  if(yielded)return 0;
   uint8_t cached=0;if(access_replayed(a,false,cached))return cached;
-  if(replaying)await_cycle(bus_cycle);
+  if(replaying&&await_cycle(bus_cycle))return 0;
   if(a<0x2000){auto v=ram[a];remember_access(a,false,v);return v;}
   if(a>=0xfb9c && a<=0xfbc6){auto v=hidden[a-0xfb9c];remember_access(a,false,v);return v;}
   if(a>=0xc000){auto v=u3[0x3c000+a-0xc000];remember_access(a,false,v);return v;}
   if(a>=0x4000){auto v=u3[size_t(bank)*0x8000+a-0x4000];remember_access(a,false,v);return v;}
-  if(replaying)await_cycle(bus_cycle);else chips(bus_cycle);
+  if(replaying){if(await_cycle(bus_cycle))return 0;}else chips(bus_cycle);
   uint8_t v=0xff;
   switch(a&0xfc00){case 0x2400:v=ym.read(a&1);break;case 0x2c00:v=oki.Status();break;case 0x3000:v=latch;irq=false;if(shared)clear_time=clock_time(bus_cycle)+ScheduleTime(1000)*schedule_unit;break;default:break;}
   log(a,v,false);remember_access(a,false,v);return v;
  }
  uint16_t r16(uint16_t a){bool io=replaying || (a>=0x2000 && a<0x4000);if(io && bus_cycle>c.cycles)--bus_cycle;uint16_t hi=r8(a);if(io)++bus_cycle;return uint16_t((hi<<8)|r8(uint16_t(a+1)));}
  void w8(uint16_t a,uint8_t v){
+  if(yielded)return;
   if(access_replayed(a,true,v))return;
-  if(replaying)await_cycle(bus_cycle);
+  if(replaying&&await_cycle(bus_cycle))return;
   if(a<0x2000){log(a,v,true);
    // Original ROM E501 activates a DAC stream. Bit 7 of its process type
    // distinguishes the music process from effect/voice processes (08/88).
    if(remastered&&source_pc==0xe501&&a==uint16_t((c.dp<<8)|0x2a)&&size_t(c.u)+4<ram.size())dac_music=(ram[c.u+4]&0x80)!=0;
    ram[a]=v;remember_access(a,true,v);return;}
   if(a>=0xfb9c && a<=0xfbc6){log(a,v,true);hidden[a-0xfb9c]=v;remember_access(a,true,v);return;}
-  if(a>=0x2000 && a<0x4000){if(replaying)await_cycle(bus_cycle);else chips(bus_cycle);}
+  if(a>=0x2000 && a<0x4000){if(replaying){if(await_cycle(bus_cycle))return;}else chips(bus_cycle);}
   log(a,v,true);
   switch(a&0xfc00){case 0x2000:bank=v&7;break;case 0x2400:ym.write(a&1,v);break;case 0x2800:dac=v;break;case 0x2c00:oki.Write(v);break;case 0x3400:samples.SelectBank(v);break;case 0x3c00:talkback=v;break;default:throw std::runtime_error("unmapped audio write");}
   remember_access(a,true,v);
@@ -165,7 +170,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  }
  void push8(uint16_t& sp,uint8_t v){w8(--sp,v);++bus_cycle;}void push16(uint16_t& sp,uint16_t v){push8(sp,uint8_t(v));push8(sp,uint8_t(v>>8));}
  uint8_t pop8(uint16_t& sp){auto v=r8(sp);++sp;++bus_cycle;return v;}uint16_t pop16(uint16_t& sp){uint16_t v=pop8(sp);return uint16_t((v<<8)|pop8(sp));}
- void finish(unsigned cycles){if(replaying)await_cycle(c.cycles+cycles);c.cycles+=cycles;++c.instructions;chips(c.cycles);}
+ void finish(unsigned cycles){if(yielded||(replaying&&await_cycle(c.cycles+cycles)))return;c.cycles+=cycles;++c.instructions;chips(c.cycles);}
  bool interrupt(){
   if(interrupt_kind==2){bus_cycle=c.cycles+4;c.cc&=0x7f;push16(c.s,c.pc);push8(c.s,c.cc);c.cc|=0x50;bus_cycle=c.cycles+9;c.pc=r16(0xfff6);++c.firq_entries;finish(10);return true;}
   if(interrupt_kind==1){bus_cycle=c.cycles+4;c.cc|=0x80;push16(c.s,c.pc);push16(c.s,c.u);push16(c.s,c.y);push16(c.s,c.x);push8(c.s,c.dp);push8(c.s,c.b);push8(c.s,c.a);push8(c.s,c.cc);c.cc|=0x10;bus_cycle=c.cycles+18;c.pc=r16(0xfff8);++c.irq_entries;finish(19);return true;}
@@ -174,7 +179,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  void execute(){source_pc=instruction_start.pc;bus_cycle=c.cycles;if(interrupt())return;
 #include "mk5_audio_graph.inc"
  }
- void step(){
+ bool step(){
   if(!pending_instruction){instruction_start=c;instruction_bank=bank;access_count=0;pending_instruction=true;
    // A fractional timer expiry is dispatched while the CPU is waiting for
    // its next clock edge. A timer exactly on that edge remains ordered after
@@ -184,8 +189,9 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
    interrupt_kind=firq && !(c.cc&0x40)?2:irq && !(c.cc&0x10)?1:0;
   }
   c=instruction_start;access_cursor=0;replaying=true;
-  try{execute();replaying=false;pending_instruction=false;}
-  catch(const Yield&){replaying=false;throw;}
+  execute();replaying=false;
+  if(yielded){yielded=false;c=yield_state;bus_cycle=yield_state_bus;return false;}
+  pending_instruction=false;return true;
  }
  void advance(uint64_t quanta){
   if(quanta<requested)throw std::invalid_argument("audio time reversed");
@@ -195,7 +201,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   // RESET enters the four-cycle vector sequence (dummy, high, low, dummy)
   // before MAIN. These are bus cycles, not a translated ROM instruction.
   if(reset_vector_pending && c.cycles<target){if(c.cycles+4>target){chips(target);return;}c.cycles+=4;chips(c.cycles);reset_vector_pending=false;}
-  try{while((pending_instruction || c.cycles<target) && !frontier && !(shared && (mode_pending||check_pending)))step();}catch(const Yield&){}
+  while((pending_instruction || c.cycles<target) && !frontier && !(shared && (mode_pending||check_pending)))if(!step())break;
   if(!(shared && (mode_pending||check_pending)))chips(target);
  }
  void deliver(uint64_t q,uint16_t value){
