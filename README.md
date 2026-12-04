@@ -162,6 +162,9 @@ more room before a frame is late or the sound stutters.
   Kombat 3).** Its clocks and counts come out as if every instruction had run.
 - **Interrupts leave the generated code by a plain return (Mortal Kombat).**
   They used to leave it through a C++ exception, hundreds of times a frame.
+- **The sound CPU pauses without an exception (Mortal Kombat, since v0.19.0).**
+  The 6809 used to stop at the end of each slice of time by throwing one,
+  about 450 times a frame; fights now take about 13% less work per frame.
 - **Colours come from tables**, and the page clear and the wide frame are
   handled in runs instead of pixel by pixel.
 - **Nothing else changes.** Each of these was accepted only with the same
