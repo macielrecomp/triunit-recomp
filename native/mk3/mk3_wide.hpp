@@ -28,10 +28,6 @@ struct Wide : DmaObserver, CpuVramObserver {
     static constexpr uint8_t kFresh = 32;
     // A margin pixel past a far backdrop's end, shown soft (SoftBackdrop; the scanout resolves its colour).
     static constexpr uint8_t kSoft = 64;
-    // A far plane's end that the arcade shows within its last columns at its camera limit (a margin's width of them)
-    // still counts as an end the plane is held at (mk5wide::Layer::seen): an arena's wall that stops short of the
-    // arcade's last screen, which shows the page's background past it.
-    static constexpr int kSeen = mk5wide::kWideMargin;
     Layer layer;
     Board* board = nullptr;
     DmaObserver* next_dma = nullptr;        // the Remastered layers
@@ -60,14 +56,19 @@ struct Wide : DmaObserver, CpuVramObserver {
     std::vector<Draw> pending;
     uint64_t faults = 0, streamer_skips = 0, passes = 0;   // diagnostics (kept with the state, so a loaded session logs the same)
     uint32_t fault_pc = 0;                                  // bit 0: in the walk; bit 1: an exception
+    // Diagnostics (not state; the acceptance's floor criterion): the last pass's floor slot (-1: none) with its plane's
+    // camera and the world's, the floor picture's column at the layer's first column on the floor's first line and on
+    // the line that moves with the world (world_line; kNoLine: not staged), and a slope moved under a routine not known.
+    static constexpr int kNoLine = -(1 << 30);
+    struct FloorView { int slot = -1, plane = 0, world = 0, world_line = -1, first = kNoLine, at_world = kNoLine; bool unknown = false; } floor_view;
     template<class A> friend void Fields(A& a, Wide& w) {
-        w.layer.LayerFields(a);
+        w.layer.LayerFields(a); w.layer.EvenFields(a);
         a(w.layer.builds, w.layer.ended, w.layer.idle, w.layer.idle_serial);   // the builds' count and the pause without one (Layer::EndFrame)
         a(w.streamer, w.streaming, w.walk_drawn, w.shadow_post, w.walk_entries, w.pending, w.fill_start, w.fill_count,
           w.faults, w.streamer_skips, w.passes, w.fault_pc, w.updater_idle, w.cpu_next, w.cpu_run, w.hand);
     }
 
-    void Start() { layer.Enable(board->o.vram, true); layer.seen = kSeen; layer.edges = false; layer.even = false; layer.arena_lines = Layer::kPicture; }
+    void Start() { layer.Enable(board->o.vram, true); layer.edges = false; layer.arena_lines = Layer::kPicture; }
     // A state saved without widescreen was loaded: the layer starts over from what VRAM holds.
     void Restart() {
         layer.Reset(); Start();
@@ -331,10 +332,11 @@ private:
     uint32_t Long(uint32_t bit) const { return RamLong(board->o.ram, bit); }
 
     // The shadow's clip and camera, written through the journal: with a window offset the world's scroll moves by it and
-    // each far plane's by its ratio times it, held where its art covers the wide screen (mk5wide::Layer::PlaneScroll).
+    // each far plane at its even pace between the arcade's views of it at the arena's limits (mk5wide::Layer::PlaneScroll).
     void View() {
         namespace w = wide;
         auto& o = board->o;
+        floor_view = {};
         o.Write32(w::kClipTopLeft, w::WideTopLeft()); o.Write32(w::kClipBottomRight, w::WideBottomRight());
         const int camera = int16_t(Word(w::kCameraX));
         const int64_t offset = mk5wide::ScrollOffset(int32_t(Long(w::kScrollFirst + w::kWorldSlot * 0x20)), layer.shift, layer.AtLimit(camera));
@@ -344,15 +346,24 @@ private:
             const auto wide_scroll = slot == w::kWorldSlot ? int32_t(arcade + offset) : layer.PlaneScroll(slot, arcade, camera, offset);
             if (wide_scroll != arcade) { o.Write32(scroll, uint32_t(wide_scroll)); layer.Whole(); }
             // The floor follows this slot's velocity from its own longs, each line faster than the one above it (the
-            // fighters stand on the line that moves with the world): they move by the slot's share of the window's
-            // offset, whether or not the slot's plane is held at its art's end, so the floor stays under the fighters.
-            if (offset && Long(w::kFloorVelocity) == scroll - w::kScrollVelocityGap) {
+            // fighters stand on the line that moves with the world). Its first line moves as the slot's plane does here
+            // (its even pace), so the floor stays under the wall; the line that moves with the world (128 lines down for
+            // each plane column the world gains) moves by the window's offset, so the floor stays under the fighters.
+            // A plane that keeps the arcade's place moves by its share of the offset: the arcade's own slope.
+            if (Long(w::kFloorVelocity) == scroll - w::kScrollVelocityGap) {
                 const auto& r = layer.ratio[slot];
-                const int32_t moved = int32_t(r.world ? offset * r.plane / r.world : offset);
+                const int64_t moved = int64_t(wide_scroll) - arcade;
+                const int64_t slope = r.plane > 0 && r.plane < r.world ? (offset - moved) * r.plane / ((r.world - r.plane) << w::kFloorSlopeShift)
+                                                                       : moved >> w::kFloorSlopeShift;
+                floor_view.slot = int(slot); floor_view.plane = wide_scroll >> 16;
+                if (r.plane > 0 && r.plane < r.world) floor_view.world_line = int(((r.world - r.plane) * 128 + r.plane / 2) / r.plane);
+                if (!moved && !slope) continue;
                 o.Write32(w::kFloorX, Long(w::kFloorX) - uint32_t(moved));
-                if (Long(w::kFloorRoutine) == w::kFloorPerspective) o.Write32(w::kFloorSlope, Long(w::kFloorSlope) - uint32_t(moved >> w::kFloorSlopeShift));
+                if (Long(w::kFloorRoutine) == w::kFloorPerspective) o.Write32(w::kFloorSlope, Long(w::kFloorSlope) - uint32_t(slope));
+                else floor_view.unknown = true;
             }
         }
+        floor_view.world = int16_t(Word(w::kCameraX));
     }
     void Undo() {
         auto& o = board->o;
@@ -384,9 +395,10 @@ private:
             layer.Offset(w::Shifting(mode) || w::Demo(mode, low, high, layer.arena, layer.fight, camera == layer.held[0]), camera, low, high,
                          mode != w::kAttractMode && !w::ScreenLimits(low, high));
             hand = layer.fight && w::ScreenLimits(low, high);
-            if (const auto world = int32_t(Long(w::kScrollFirst + w::kWorldSlot * 0x20 - w::kScrollVelocityGap)))
-                for (unsigned slot = 0; slot < w::kScrollSlots; ++slot)
-                    layer.PlaneRatio(slot) = mk5wide::MeasuredRatio(int32_t(Long(w::kScrollFirst + slot * 0x20 - w::kScrollVelocityGap)), world);
+            // With the world still too: a plane the game moves by itself keeps the arcade's scroll (Layer::Velocity).
+            const auto world = int32_t(Long(w::kScrollFirst + w::kWorldSlot * 0x20 - w::kScrollVelocityGap));
+            for (unsigned slot = 0; slot < w::kScrollSlots; ++slot)
+                layer.Velocity(slot, int32_t(Long(w::kScrollFirst + slot * 0x20 - w::kScrollVelocityGap)), world);
         }
         o.shadow_on = true; o.shadow_fault = false; o.shadow_journal.clear();
         View();
@@ -477,6 +489,8 @@ private:
                         if (rows >= 0 && rows % w::kFloorRowBits == 0 && columns % 6 == 0) {
                             line.base = base; line.row = int16_t(rows / w::kFloorRowBits); line.column = int16_t(columns / 6);
                             line.width = uint16_t(w::kFloorWidth); line.height = Word(w::kFloorHeight);
+                            if (!line.row) floor_view.first = line.column;
+                            if (line.row == floor_view.world_line) floor_view.at_world = line.column;
                         } else line.row = -2;   // not where the producer's law puts it (counted by the acceptance)
                     }
                     Stage(entry, false, false, mk5draw::Class::scenery, 0, false, true, line);

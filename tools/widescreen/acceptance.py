@@ -18,6 +18,8 @@ TRIUNIT_WIDE_DEBUG), and checks:
  13. MK2: the floor stands while the arcade's camera moves under a wide camera standing on its limit;
  14. MK2: a far object the game parked off its screen flies on out of the margin (the replays must reach one);
  15. MK2: no far object's flight starts or ends inside the wide picture;
+ 16. MK3: the floor's first line stays on its plane and its world line under the fighters;
+ 17. MK3: the floor's plane keeps its pace against the world's to an arena's ends;
 all of it for MK1, MK2 and MK3 (--all adds the long replays that visit every arena).
 It prints the edge coverage table (per arena and scenery layer: the fewest margin columns its art covered) and exits 1 on
 any failure. Needs the authenticated ROMs and the setup's generated code; nothing is written outside a temporary tree."""

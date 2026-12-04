@@ -3,7 +3,7 @@
 The Remastered edition of MK1 rev 5.0, MK2 L3.1 and MK3 rev 2.1 can show a 16:9 picture: the arcade's own 400 columns in the
 middle and 67 more on each side. It is purely visual: the game runs exactly as in 4:3. The picture's 400 centre columns
 are the arcade frame, bit for bit, with three exceptions: near an arena's ends in a fight, where the wide picture stops at
-the end of the arena's art instead of showing black beside it (see *Arena ends* below); in a fight of MK1 and MK2, the
+the end of the arena's art instead of showing black beside it (see *Arena ends* below); in a fight, the
 planes behind the fighters, which move a little slower than in the arcade away from the arena's middle (see *Far planes
 move at an even pace*), and MK1's backdrops fixed to the screen (see *A backdrop fixed to the screen keeps its edge*);
 and, in MK1 and MK3, where a scenery block is entering the arcade's screen and the arcade has
@@ -64,7 +64,7 @@ centre does, and only there:
 - **The arcade's camera passes its limits a little.** At a wall the game's camera goes up to 3 columns past its own
   limit, and the arcade's last columns then show the page's background past the art's end. The wide camera stays on
   its limit meanwhile (for up to 8 columns), so those columns fall outside the wide picture.
-- **Far planes move at an even pace (MK1, MK2).** A far plane (sky, walls, crowd) scrolls slower than the world, and
+- **Far planes move at an even pace.** A far plane (sky, walls, crowd) scrolls slower than the world, and
   its art is made for what the arcade shows of it: it can end a few columns past the arcade's last screen. The wide
   picture needs 67 columns more on each side. So each far plane moves steadily between the arcade's own views of it at
   the arena's two camera limits: at a wall the wide picture is the arcade's picture at that wall, plane by plane, with
@@ -213,14 +213,13 @@ screen are the same. The differences come from how its arenas and its screens ar
 - **The picture ends where the arcade's ends, plane by plane.** Nearly everything in an MK3 arena is a far plane with
   its own parallax (the wall behind the fighters too), and each plane's art is made to measure for what the arcade
   shows of it at the camera's limits: a wall can stop in a ragged edge a few columns short of the arcade's last screen,
-  which then shows the page's background past it. MK3 keeps each plane at the arcade's own place away from the
-  arena's ends and eases it into its end (its art's ends are measured from its draws on a canvas wider than the
-  screen; an end learned while the plane already stands near it is taken only when taking it moves nothing), instead
-  of the even pace of MK1 and MK2. So each far plane is held where the wide screen's edge meets the
-  arcade's own last column of that plane (its camera at the arena's limits, moved in by 67 columns): at an arena's
-  end the wide picture shows of every plane what the arcade shows at its limit, no more. A plane is held this way once
-  any of its lines ends within the arcade's last 67 columns at a limit, or short of them; a plane whose art goes on is
-  not held. The world's plane (fighters, floor) follows the limited wide camera as in the other games.
+  which then shows the page's background past it. The planes move at the even pace of MK1 and MK2 (*Far planes move at
+  an even pace*): at an arena's end the wide picture shows of every plane what the arcade shows at its limit, no more,
+  and on the way there every plane keeps one pace against the world. Up to v0.19.1 MK3 kept each plane at the arcade's
+  own place and eased it into a hold where its art ended: over the last 120 columns before an arena's end the wall
+  behind the fighters slowed down to a stop (from 0.69 of the world's pace to 0.11 in the arena of the stone arches)
+  while the floor went on under the fighters, and the floor seemed to slide against the wall. The world's plane
+  (fighters, floor) follows the limited wide camera as in the other games.
 - **No edge policy.** Past a layer's end the wide picture shows what the arcade shows there: a farther plane or the
   page's background. Nothing is masked and no line is continued (MK1's and MK2's *Edge policy* is not used).
 - **A far backdrop's soft sides.** Several arenas have a far backdrop that hardly scrolls and is a picture the size
@@ -241,9 +240,12 @@ screen are the same. The differences come from how its arenas and its screens ar
   place in the draw order. Up to v0.12.0 the rails stopped at the 4:3 screen's columns and seemed to slide over the
   floor with the camera.
 - **The floor.** The floor is drawn line by line with a perspective of its own: it keeps its own place, tied to the
-  scroll of the plane behind the fighters, each line a little faster than the one above it. With an offset window the
-  shadow pass moves that place by the plane's share of the offset, so the floor stays under the fighters whether or
-  not the plane itself is held at its end.
+  scroll of the plane behind the fighters, each line a little faster than the one above it, so that one of its lines
+  moves with the world (the fighters stand on it). The shadow pass moves the floor's first line by what that plane
+  moves in the wide picture and the world's line by the window's offset: the floor stays under the wall and under the
+  fighters, and its lines shear evenly between the two the whole way. Up to v0.19.1 the first line moved by the
+  plane's share of the offset, whatever the plane itself did: near an arena's end the floor also slid against the
+  wall's foot (22 columns in the arena of the stone arches).
 - **Draws outside the walk.** A draw the game makes outside its display walk (the fighters' floor shadows, by direct
   DMA) lands at the wide window's column, so it stays under its fighter near an arena's end; a fill that reaches the
   video RAM line's end column (a wipe, a clear) goes on over the layer's columns past it. The floor stains of the
@@ -362,6 +364,15 @@ legal replay runs without and with widescreen, and the command checks:
 15. **A flight starts and ends off the picture.** In MK2's fight frames no far object's flight shows up or is gone
    with more than 12 columns inside the wide picture, unless the game itself started it in view (a scene that opens
    with the object on the arcade's screen).
+16. **The floor stays on its plane and under the fighters.** In MK3, over each run of fight frames in one arena, the
+   floor picture's column on its first line stays within 2 columns of its plane's camera, and on the line that moves
+   with the world within 4 columns of the world's camera (both as the shadow pass stages them). A floor that moves by
+   its plane's share of the window's offset while the plane moves otherwise fails (39 columns in two arenas up to
+   v0.19.1). A slope moved under a perspective routine that is not the known one fails too.
+17. **The floor's plane keeps its pace.** In MK3, over each such run in which the world's camera moves 96 columns or
+   more, the camera of the floor's plane (the wall behind the fighters) moves, over every stretch of 48 world columns,
+   75% or more of what the run's whole way gives it. A plane eased into a hold at its art's end fails (15% in the
+   arena of the stone arches up to v0.19.1). The replays must have such a run.
 
 The command also lists, per replay, the frames whose margins flash alone (`mk5wide::Flash`, advisory, on the presented
 frame in MK1 and MK3): a pixel flashes when the frames before and after it agree and it differs from them by more than

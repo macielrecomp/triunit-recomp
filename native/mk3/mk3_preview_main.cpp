@@ -595,6 +595,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                             std::printf("%s[%u,%d,%d]", k ? "," : "", unsigned(l.bands_done[k].layer), left, right);
                         }
                         std::printf("]");
+                        if (const auto& v = wide->floor_view; v.slot >= 0)   // the last pass's floor (Wide::FloorView)
+                            std::printf(",\"floor\":[%d,%d,%d,%d,%d,%d,%d]", v.slot, v.plane, v.world, v.world_line, v.first, v.at_world, int(v.unknown));
                         // The draw record (TRIUNIT_DRAW_RECORD): the frame rebuilt from it: draws, differ, unplaced, pixels per writer.
                         if (const auto& f = s.draw_frame(); f.serial) {
                             uint64_t unplaced = 0;

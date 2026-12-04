@@ -19,6 +19,8 @@ ADVISORY=range(200,591)                   # frames of the power-on advisory scre
 LAG=2                                     # frames from a build's facts (limits, a pass without the updater) to its picture
 SAME=('rgb','prev','palette','cycle','pcm','state','scenery','fighters','blood','rm','game')
 SPECK=16   # masked margin pixels a lit fight frame may show (criterion 7)
+FLOOR_NONE=-(1<<30);FLOOR_PLANE,FLOOR_WORLD=2,4   # criterion 16: a line not staged; columns the floor may leave its plane, the world
+PACE_WINDOW,PACE_LEAST=48,75   # criterion 17: world columns of a stretch; the least share (%) of the run's own pace the floor's plane keeps over one
 
 
 def replays(all_replays):
@@ -117,6 +119,37 @@ def run(all_replays,table):
                 if floor_wrong or floor_law:bad.append(f"F2: floor pixels differ from their picture ({floor_wrong}) or a line is not where the producer's law puts it ({floor_law})")
                 if changed or wrong:bad.append(f"F2: a block's own pixels are not where its draw shows them ({wrong}) or change under one key ({changed})")
             if record and (not rec['frames'] or rec['differ']):bad.append(f"the draw record does not rebuild the shown wide frame ({rec['frames']} frames, {rec['differ']} pixels differ, first frame {first_differ})")
+            # 16: the floor (mk3::Wide::FloorView) per run of the fight's frames in one arena, from its LAG+1th frame on: the
+            # picture column of its first line less its plane's camera, and of the line that moves with the world less the
+            # world's camera, each within a few columns from the run's start to its end (the cameras' fractions).
+            # 17: the floor's plane (the wall behind the fighters) keeps its pace against the world's to the arena's ends: over
+            # any stretch of the run in which the world's camera moves PACE_WINDOW columns, the plane's camera moves
+            # PACE_LEAST % or more of what the run's whole way gives it (a plane held at its art's end stands there while the
+            # floor goes on under the fighters). Runs whose world moves less than two stretches are not judged.
+            floor={'runs':0,'frames':0,'plane':0,'world':0,'unknown':0,'pace':100,'paced':0};run_key=None;run=[]
+            def floor_run():
+                if len(run)>LAG+1:
+                    floor['runs']+=1;floor['frames']+=len(run)-LAG-1
+                    for name,column,camera in (('plane',4,1),('world',5,2)):
+                        v=[f[column]-f[camera] for f in run[LAG+1:] if f[column]!=FLOOR_NONE]
+                        if v:floor[name]=max(floor[name],max(v)-min(v))
+                    steps=[(abs(b[2]-a[2]),abs(b[1]-a[1])) for a,b in zip(run[LAG+1:],run[LAG+2:])]
+                    world,plane=sum(w for w,_ in steps),sum(p for _,p in steps)
+                    if world>=2*PACE_WINDOW and plane:
+                        floor['paced']+=1;w=p=first=0
+                        for step in steps:
+                            w+=step[0];p+=step[1]
+                            while w-steps[first][0]>=PACE_WINDOW:w-=steps[first][0];p-=steps[first][1];first+=1
+                            if w>=PACE_WINDOW:floor['pace']=min(floor['pace'],p*world*100//(w*plane))
+            for x in fw:
+                f=x['wide'].get('floor');mode,_,low,high=x['game']
+                key=(low,high,f[0]) if f and mode==2 and (mode,low,high)!=PASSAGE and not x['wide']['hand'] and not x['wide']['soft'] else None
+                if key!=run_key:floor_run();run=[];run_key=key
+                if key:run.append(f);floor['unknown']+=f[6]
+            floor_run()
+            if floor['plane']>FLOOR_PLANE or floor['world']>FLOOR_WORLD:bad.append(f"16: the floor left its plane ({floor['plane']} columns) or the fighters ({floor['world']} columns)")
+            if floor['pace']<PACE_LEAST:bad.append(f"17: the floor's plane lost its pace against the world ({floor['pace']}% of its own over {PACE_WINDOW} world columns)")
+            if floor['unknown']:bad.append(f"16: the floor's slope moved under a routine that is not the known one ({floor['unknown']} frames)")
             last=fw[-1]['wide'] if fw else {};checks=fw[-1].get('checks',[0,0,0,0]) if fw else [0,0,0,0]
             if total['centre']:bad.append(f"2: the centre differs from the arcade frame ({total['centre']} pixels)")
             if arena['sentinel']:bad.append(f"3: a fight frame shows {arena['sentinel']} margin pixels no draw wrote")
@@ -138,12 +171,14 @@ def run(all_replays,table):
                    'parallax':checks[:2],'still':checks[2:],'fight_frames':arena['frames'],'fight_measured':arena['measured'],
                    'fight_sentinel':arena['sentinel'],'fight_stale':arena['stale'],'fight_masked':arena['masked'],'masked_frames':arena['masked_frames'],
                    'finisher_frames':arena['finisher'],'finisher_soft':arena['finisher_soft'],'hand_frames':arena['hand'],'hand_sharp':arena['hand_sharp'],
-                   'end_shifted':arena['end_shifted'],'end_jump':arena['end_jump'],'advisory_sharp':arena['advisory_sharp'],'wide_hash':f'{wide_hash:016x}',
+                   'end_shifted':arena['end_shifted'],'end_jump':arena['end_jump'],'advisory_sharp':arena['advisory_sharp'],'floor':floor,'wide_hash':f'{wide_hash:016x}',
                    **({'record_frames':rec['frames'],'record_differ':rec['differ'],'record_unplaced':rec['unplaced'],
                        'record_pixels':dict(zip(('unknown','clear','cpu','generated','hidden','draw'),pixels))} if record else {})})
             if coverage:table(f'MK3 {name}: edge coverage',list(coverage.values()))
             failures+=[f'MK3 {name}: {m}' for m in bad]
-            suite['parallax']+=checks[0];suite['fight']+=arena['frames']
+            suite['parallax']+=checks[0];suite['fight']+=arena['frames'];suite['floor']+=floor['frames'];suite['paced']+=floor['paced']
     if not suite['fight']:failures.append('MK3: 3: no fight frame was reached')
+    if not suite['floor']:failures.append("MK3: 16: no fight frame's floor was checked")
+    if not suite['paced']:failures.append("MK3: 17: no run's pace of the floor's plane was judged")
     if not suite['parallax']:failures.append('MK3: 5: no parallax comparison was made')
     return failures

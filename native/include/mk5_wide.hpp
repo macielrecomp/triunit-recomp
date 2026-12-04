@@ -535,7 +535,7 @@ struct Layer {
     // plane slows down into the bound instead of stopping dead: over the last 2g columns before it, g being how far past
     // the bound the plane would stand at the wide camera's limit, it moves along a parabola (slope 1 to 0). Everything
     // depends on the camera alone: with the camera still, every plane stands still.
-    // even (MK1, MK2; the game's configuration, not state): holding each plane at its own art's end stops some planes
+    // even (the three games since MK3 took it, 04/12/2026; the game's configuration, not state): holding each plane at its own art's end stops some planes
     // of an arena well before the others (rows of one crowd then slide against each other while the screen scrolls).
     // Instead every far plane moves at an even pace between the arcade's own views of it at the arena's two camera
     // limits: at a wall the wide picture is the arcade's picture there, plane by plane (no plane shows art the arcade
@@ -640,7 +640,6 @@ struct Layer {
     void NewArena(){   // a new arena forgets the old one's ratios and bounds
         if(ratio_limits[0]!=limits[0]||ratio_limits[1]!=limits[1]){ratio={};bound=want=Unbound();span=NoSpan();anchor=NoAnchor();alone={};ratio_limits={limits[0],limits[1]};}
     }
-    Ratio& PlaneRatio(unsigned slot){NewArena();return ratio[std::min(slot,unsigned(ratio.size()-1))];}
     // ending: the scenery layer whose draws are reaching the layer. The first draw of another one (or a screen-fixed
     // staged draw: the HUD) finds that layer's art whole and nothing over it yet: its ends are taken then (Ends). A
     // mirrored draw of no layer (a real DMA the shadow did not stage) may come among a layer's own and ends nothing.
