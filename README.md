@@ -200,10 +200,12 @@ keeps its whole-line raster and is not stretched.
   screen's edge in the line's own colours, under whatever passes in front of
   it. Bars on a plane that stands still (the subway's rails in Mortal Kombat 3)
   go on to the edge too.
-- **Far planes move at an even pace (Mortal Kombat, Mortal Kombat II).** Each
-  far plane scrolls steadily from one wall of the arena to the other: at a wall
-  the wide picture is the arcade's picture at that wall with more arena beside
-  it, and no plane stops early or runs out of art on the way.
+- **Far planes move at an even pace.** Each far plane scrolls steadily from
+  one wall of the arena to the other: at a wall the wide picture is the
+  arcade's picture at that wall with more arena beside it, and no plane stops
+  early or runs out of art on the way. Since v0.20.0 in Mortal Kombat 3 too:
+  the wall behind the fighters no longer slows to a stop near an arena's end
+  while the floor goes on, so the floor does not seem to slide against it.
 - **Backdrops fixed to the screen keep their edge (Mortal Kombat).** A far
   picture the arcade never scrolls and that starts at one edge of its screen
   (the Courtyard's mountain, and since v0.19.1 the mountain under the bridge
@@ -570,7 +572,9 @@ point of its program where it stopped.
 |---------|--------|
 | **Linux and macOS versions** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). Today the video, input and build are Windows-only. |
 
-Already shipped, most recent first: two more causes of a Mortal Kombat
+Already shipped, most recent first: the light behind the Dead Pool's air
+vents (Mortal Kombat II Remastered) and a widescreen floor that stays on its
+wall in Mortal Kombat 3, two more causes of a Mortal Kombat
 session that closed on its own fixed (the joystick read that lands on the
 palette, the start of the fight against Goro), fighters at 8x (optional) in the three Remastered editions, the
 picture in the monitor's own pixels under Windows scaling and widescreen
