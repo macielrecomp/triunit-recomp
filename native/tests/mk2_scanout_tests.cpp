@@ -83,12 +83,55 @@ void blood_in_front_of_retained_fighter() {
                                      frame.underlay.at(0)==0x0000ff),
             "the retained fighter layer stays behind the sampled blood");
 }
+
+// The vents (mk2_vents.hpp): a four-column line across the tall grate's art row 100, its box starting at video RAM column
+// 510 (the screen's first), over a line cleared to pen 5.
+void vents_light_the_holes_of_a_grate() {
+    mk2::BootVideo video;
+    mk2::BoardBootControls board;
+    board.io[1]=50;board.io[2]=52;board.io[3]=252;
+    board.io[5]=20;board.io[6]=21;board.io[7]=288;board.io[8]=0xe410;
+    board.io[27]=255;
+    video.EnableBackdrop();
+    video.palette_ram[5]=0x0421;video.palette_ram[9]=0x7fff;
+    std::fill_n(video.vram.begin()+512,512,uint16_t(5));
+    video.CopyBackdrop(512,512,true);video.MarkCleared(512);video.StartVents(0);
+    std::array<uint16_t,18> grate{};grate[4]=510;grate[5]=uint16_t((1-100)&0x1ff);
+    mk2::BootVideo::Vent(video.vents,0,grate,0xe002,0,27,0);
+    mk2::BootVideo::Vent(video.vents,0,grate,0xe002,0,27,0);
+    require(video.vents[0].size()==1 && video.vents[1].empty() && video.vents[0].front().Row(1)==100 && video.vents[0].front().Row(0)==99 &&
+            video.vents[0].front().Row(69)==-1,"a grate's draw staged twice is one box on its clip's page, its rows the art's");
+    video.vram[512+511]=9;   // something drawn over the hole at column 511
+    const auto light=mk2::vents::kArts[0].Light(100,256);
+    require(light==0xffba3000 && mk2::vents::kArts[0].Light(0,256)==0xff700e00 && mk2::vents::kArts[0].Light(167,256)==0xffa61f00 &&
+            mk2::vents::kArts[0].Light(100,128)==0xff5d1800,
+            "the ramp keeps its first knot above its first row, ends on its last knot and dims with the fade");
+    const auto frame=[&](mk2::Scanout& scanout){
+        board.vcount=20;board.display_address=0x10;scanout.Line(board,video);
+        board.vcount=21;scanout.Line(board,video);
+    };
+    mk2::Scanout original,remastered(true);
+    frame(original);frame(remastered);
+    const uint32_t hole=original.pixels().at(0);
+    require(original.pixels()==std::vector<uint32_t>{hole,0xffffffff,hole,hole} && original.presentation()==original.pixels() &&
+            remastered.pixels()==original.pixels(),"the vents leave the arcade raster and the Original edition alone");
+    require(remastered.presentation()==std::vector<uint32_t>{light,0xffffffff,hole,hole},
+            "only a hole inside the grate's box shows the light: not what is drawn over it, not the cleared pen outside the box");
+    require(remastered.backdrop_pixels().at(0)==(mk5stage::scenery|(light&0xffffff)) &&
+            (remastered.backdrop_pixels().at(1)&0xffffff)==(light&0xffffff) &&
+            remastered.backdrop_pixels().at(2)==(mk5stage::scenery|(hole&0xffffff)),
+            "the backdrop keeps the light under what covers a hole");
+    video.StartVents(0);
+    frame(remastered);
+    require(remastered.presentation()==remastered.pixels(),"a page built again without the grate has no light");
+}
 }
 
 int main() { try {
     first_fighter_dma(true);
     first_fighter_dma(false);
     blood_in_front_of_retained_fighter();
+    vents_light_the_holes_of_a_grate();
     mk2::BootVideo video;
     mk2::BoardBootControls board;
     board.io[1]=50;board.io[2]=52;board.io[3]=252;

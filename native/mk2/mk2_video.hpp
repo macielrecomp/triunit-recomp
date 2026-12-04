@@ -2,6 +2,7 @@
 #include "mk2_board.hpp"
 #include "mk2_program.hpp"
 #include "mk2_widescreen.hpp"
+#include "mk2_vents.hpp"
 #include "../include/mk5_fighter_video.hpp"
 #include "../include/mk5_blood_shade.hpp"
 #include <algorithm>
@@ -370,7 +371,7 @@ struct BootVideo {
     }
 
     unsigned StartDma(uint16_t command, BoardBootControls& board, const std::vector<uint8_t>& graphics,
-                      bool scenery=false,uint64_t fighter=0) {
+                      bool scenery=false,uint64_t fighter=0,const std::vector<uint16_t>* ram=nullptr) {   // ram: the palette slots' table (main RAM)
         auto draw=fighters.Draw(fighter);
         const auto prepare_fighter_surface=[&]{
             if(!fighter || !fighters_enabled || fighters.enabled())return;
@@ -392,6 +393,12 @@ struct BootVideo {
         const int mirror_extra=mk5wide::kExtra-(wide_mirror_world?wide.shift:0);
         if(wide_mirror){const auto [lo,hi]=mk5wide::Span(dma_registers[4],dma_registers[6],dma_registers[10],(command&0x10)!=0);
             wide.Draw(mk5wide::Kind::real,lo+mirror_extra,hi+mirror_extra);}
+        if(BackdropEnabled())if(const int art=VentArt(dma_registers,command);art>=0){   // a grate (mk2_vents.hpp): its box in VRAM, and in the layer when mirrored
+            const unsigned slot=(dma_palette>>8)&0x7f;const size_t at=(mk2::wide::kPaletteTable+slot*mk2::wide::kPaletteEntry-0x01000000)/16;
+            const uint32_t palette=ram&&slot<mk2::wide::kPaletteSlots&&at+1<ram->size()?(*ram)[at]|uint32_t((*ram)[at+1])<<16:0;
+            Vent(vents,art,dma_registers,command,0,slot,palette);
+            if(wide_mirror)Vent(wide_vents,art,dma_registers,command,mirror_extra,slot,palette);
+        }
         // The draw record: VRAM's writer, and the layer's when mirrored (at its own column offset; ROM colours when booked).
         uint32_t vram_author=mk5draw::kUnknown;
         if(wide.book.On()){
@@ -428,8 +435,8 @@ struct BootVideo {
     // record's keys and fades; not state.
     std::array<uint32_t,mk2::wide::kPaletteSlots> wide_slots{};const std::vector<uint8_t>* wide_rom=nullptr;
     // One slot's fade (mk5draw::SlotFade): its colours in the palette RAM against the ROM palette it holds; kNoFade without one.
-    uint16_t WideFade(unsigned slot)const{
-        const uint32_t pointer=slot<wide_slots.size()?wide_slots[slot]:0;
+    uint16_t WideFade(unsigned slot)const{return PaletteFade(slot<wide_slots.size()?wide_slots[slot]:0,slot);}
+    uint16_t PaletteFade(uint32_t pointer,unsigned slot)const{   // the slot's colours against the ROM palette at `pointer`
         if(!wide_rom||pointer<0xff800000u||size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return mk5draw::kNoFade;
         const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
         return mk5draw::SlotFade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(palette_ram[slot*256+k]);});
@@ -468,7 +475,29 @@ struct BootVideo {
     // The wide layer (mk5_wide.hpp): pens, floor stains, marks and writers over both pages.
     mk5wide::Layer<uint16_t> wide;
     bool wide_hud=false,wide_mirror_world=false;   // a list with a screen-fixed camera (the HUD); a mirrored real DMA of scenery
-    void MarkCleared(size_t index){wide.MarkCleared(index);}
+    void MarkCleared(size_t index){wide.MarkCleared(index);vent_pen[(index>>17)&1]=vram[index];}
+    // The vents (mk2_vents.hpp), for the Remastered scanout: the grates' boxes drawn on each page of VRAM and of the wide
+    // layer since the page's build began (StartVents, at the frame's queue reset: after its page clear, before its draws),
+    // and the pen of each VRAM page's last clear (the layer keeps its own, line by line). Recorded with the backdrop (the
+    // Remastered presentation).
+    mk2::vents::Pages vents,wide_vents;std::array<uint16_t,2> vent_pen{};
+    void StartVents(unsigned page_row){const unsigned page=(page_row>>8)&1;vents[page].clear();wide_vents[page].clear();}
+    static int VentArt(const std::array<uint16_t,18>& r,uint16_t command){
+        if((command&15)==12)return -1;   // a fill reads no art
+        uint32_t source=r[2]|(uint32_t(r[3])<<16);if(source>=0xf8000000)source-=0xf8000000;
+        return mk2::vents::Find(source,r[6]&0x3ff,r[7]&0x3ff);
+    }
+    // A grate's draw at registers r into `to` (dx: the target's column offset); its page is its clip's; palette: the ROM
+    // palette its slot holds (0: none).
+    static void Vent(mk2::vents::Pages& to,int art,const std::array<uint16_t,18>& r,uint16_t command,int dx,unsigned slot,uint32_t palette){
+        const auto& a=mk2::vents::kArts[art];
+        const auto corner=mk5draw::ArtCorner(command,r[4],r[5],mk5draw::Art{a.source,0,a.width,a.height,0},r[0]);
+        const mk2::vents::Box box{int16_t(corner.first+dx),uint16_t(corner.second),uint8_t(art),uint8_t(slot),(command&0x20)!=0,palette};
+        auto& page=to[(r[12]>>8)&1];
+        if(page.size()<mk2::vents::kMost&&std::find(page.begin(),page.end(),box)==page.end())page.push_back(box);
+    }
+    // A vent's light, of 256: the game's fade of its grate's palette, from the palette RAM as it is now.
+    unsigned VentFade(const mk2::vents::Box& box)const{const auto fade=PaletteFade(box.palette,box.slot);return fade==mk5draw::kNoFade?256u:fade;}
     // The frame ends at the display interrupt: the margins without a scenery layer's art are masked.
     void EndWideFrame(){wide.EndFrame();}
     std::vector<uint32_t> wide_walk_entries;   // queue cursors of the walk's entries this frame (real staging)
@@ -695,6 +724,8 @@ struct BootVideo {
     // Layer registers drawn into the layer; fixed: screen-fixed pixels. The draw record: the draw at these registers (its
     // layer x and clip), its class from `draw`.
     bool RenderLayer(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& graphics,bool fixed=false,const WideDraw* draw=nullptr){
+        if(BackdropEnabled())if(const int art=VentArt(r,r[1]);art>=0){const unsigned slot=(r[8]>>8)&0x7f;   // a grate (mk2_vents.hpp): its box in the layer
+            Vent(wide_vents,art,r,r[1],0,slot,slot<wide_palettes.size()&&!wide.booked[slot]?wide_palettes[slot]:0);}
         if(wide.book.On()){
             const unsigned slot=(r[8]>>8)&0x7f;const bool held=draw&&draw->fixed;
             const auto cls=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5draw::Class::shadow:held?mk5draw::Class::fixed:draw&&draw->layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;
@@ -776,7 +807,8 @@ private:
     // blood_pixels is decoded from the program ROM by EnableBlood and stays with the live session.
     template<class A> friend void Fields(A& a,BootVideo& v){
         a(v.palette_ram,v.vram,v.shift_register,v.dma_palette,v.dma_registers,v.backdrop_list,v.world_object_list,
-          v.backdrop,v.fighters,v.fighter_objects,v.draw_queue,v.blood_draw,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor);
+          v.backdrop,v.fighters,v.fighter_objects,v.draw_queue,v.blood_draw,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,
+          v.vents,v.wide_vents,v.vent_pen);
         v.WideFields(a);
     }
     // Widescreen state (W4), kept when the session has the wide layer: a session without it drops a file's, and one with

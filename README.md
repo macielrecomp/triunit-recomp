@@ -135,6 +135,7 @@ The digests that the generated output must reproduce are in
 | Arcade Original and Remastered editions | ✅ | ✅ | ✅ |
 | Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
 | Floor blood that stays (Remastered) | ✅ | ✅ | ✅ |
+| Light behind the Dead Pool's air vents (Remastered) | — | ✅ | — |
 | Fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
 | Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
 | Video filters, CRT presets, TV frame, VRR, HDR10 | ✅ | ✅ | ✅ |
@@ -243,6 +244,17 @@ stay on the arena floor for the whole fight and are cleared when a new fight
 starts (in Mortal Kombat 3 also when the fight moves to another arena). The
 stains dim with the arena when it fades or darkens. It is a presentation
 layer: the game's state, rules and timing do not change.
+
+### Light behind the Dead Pool's air vents (Remastered)
+
+In Mortal Kombat II's Dead Pool, the Remastered edition shows a warm light
+behind the grates of the two air vents of the back wall, where the arcade
+shows a flat dark colour through their bars. Only the openings change: the
+bars, the wall and everything drawn in front of them (fighters, blood, the
+HUD) are the arcade's. The light follows the grates as the camera moves, in
+4:3 and in widescreen, and dims with them when the arena darkens. It is a
+presentation layer: the game's state, rules and timing do not change, and the
+Arcade Original edition does not have it.
 
 ### Fighters at 8x (Remastered, optional)
 
@@ -400,7 +412,7 @@ the SHA-256 that record holds. Each game has two modes:
 |---|---|---|
 | Image | Arcade image (video filters stay optional) | Video filters (scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter) and a CRT television frame drawn in code |
 | Audio | The board's audio exactly as the arcade produces it; never reads `custom_audio/` | The board's own sound mastered in stereo (rebuilt treble, equalizer, width, short room); optional music supplied by you in Mortal Kombat and Mortal Kombat II |
-| Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games) |
+| Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games); light behind the Dead Pool's air vents (Mortal Kombat II) |
 | Rules, timing, voices, effects | Arcade | Same as Arcade Original |
 
 `python tools/launcher/build.py` builds the app by hand (`--if-stale` skips an

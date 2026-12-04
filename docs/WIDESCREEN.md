@@ -98,6 +98,11 @@ centre does, and only there:
   offset window the shadow pass moves that place by the plane's share of the offset, so the floor stays under the
   fighters. The floor stains of the Remastered edition and the fighters' floor shadows (drawn by direct DMA, outside
   the display walk) land at the wide window's column too.
+- **The light behind the Dead Pool's vents follows the layer's own grates** (MK2, Remastered; `mk2_vents.hpp`). The
+  scanout lights a pixel whose pen is its page clear's inside the art box of a grate's draw: the boxes of the draws
+  into video RAM for the 4:3 frame, those of the shadow pass's draws into the wide layer for the wide one. A wide
+  pixel takes the arcade column's presentation only when both show the same light or none; the light the arcade
+  column keeps in its backdrop under a HUD pixel is dropped where the wide frame has no grate behind that pixel.
 - **A layer narrower than the wide screen goes on from its own art.** A far layer whose art is not as wide as the
   wide picture (the red-sky arena's sky in MK2 is 424 columns) has each of its lines continued to the screen's edge in
   the line's own last columns. Those columns are taken when the layer's last draw is in and nothing nearer is drawn

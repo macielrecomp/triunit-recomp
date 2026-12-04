@@ -49,7 +49,7 @@ public:
     BootOps(const Program& p, DcsBootMachine& m, BootContinuation& result)
         : fill_remaining_(result.execution.fill_remaining),fill_b_(result.execution.fill_b),
           last_instruction_pc_(result.execution.last_instruction_pc),last_instruction_cycles_(result.execution.last_instruction_cycles),
-          shift_loaded_(result.execution.shift_loaded),program(p), machine(m), out(result), s(result.ready) {}
+          shift_loaded_(result.execution.shift_loaded),program(p), machine(m), out(result), s(result.ready) {out.video.wide_rom=&program.bytes;}   // the palettes' fades (BootVideo::PaletteFade)
     void ObservePresentation() {
         if(out.video.BackdropEnabled()) {
             if(s.next_pc==0xff805020) {
@@ -409,7 +409,7 @@ public:
                 out.video.wide_mirror_world=s.next_pc!=mk2::wide::kDrain || own!=walk.end();
                 if(own!=walk.end())walk.erase(own);
                 WideSlots();
-                const auto pixels = out.video.StartDma(value, s.board, program.graphics,draw.scenery,draw.fighter);
+                const auto pixels = out.video.StartDma(value, s.board, program.graphics,draw.scenery,draw.fighter,&out.main_ram);
                 out.video.wide_mirror=false;
                 machine.ScheduleDma(pixels, dma_start_offset);
                 dma_line_event_ = true;

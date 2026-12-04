@@ -21,6 +21,11 @@ class Scanout {
     mk5blood::Shade shade_,frame_shade_;
     std::vector<size_t> fighter_blood_;
     std::vector<uint32_t> backdrop_work_,backdrop_;
+    // The Dead Pool's vents (mk2_vents.hpp, Remastered): the light shown in the holes of the grates. This line's by arcade
+    // column (alpha 255: shown; alpha 0: in the backdrop, under what covers the hole; 0: none) and the light of the layer's
+    // boxes by wide column (scratch of one Line call); vent_under_: the frame's holes with something drawn over them, as
+    // triples (pixel, light, the hole's own colour), for the fighters' underlay at the frame's end.
+    std::vector<uint32_t> vent_line_,vent_wide_line_,vent_under_;
     mk5presentation::FighterCapture fighter_work_;
     mk5presentation::FighterFrame fighters_;
     // Widescreen: every VRAM column of each line, the visible ones at the centre, from the shadow pass's wide layer when it
@@ -31,8 +36,11 @@ class Scanout {
     // Widescreen presentation (Remastered, W3): each wide pixel's arcade column, where its pen is the arcade's own at that
     // column (the world's x = L-56+d; a pixel of a screen-fixed draw, the layer's fixed mark, the HUD's x = L-56), so the
     // Remastered layers of that column apply; kRaw where
-    // only the shadow pass has it (margins, fitted planes): its raw colour, as scenery; kBlank on a blanked line.
-    static constexpr int16_t kRaw=-1,kBlank=-2;
+    // only the shadow pass has it (margins, fitted planes): its raw colour, as scenery; kBlank on a blanked line; kVent
+    // where the layer shows a vent's light that the arcade column does not (its colour in wide_blood_); kUnder - x: arcade
+    // column x, whose backdrop holds a vent's light under what covers the hole, where the layer has no grate behind the
+    // pixel (a HUD pixel with the window offset): the backdrop gets the hole's own colour (in wide_blood_).
+    static constexpr int16_t kRaw=-1,kBlank=-2,kVent=-3,kUnder=-4;
     bool wide_present_=false;std::vector<int16_t> wide_source_work_,wide_source_;
     std::vector<uint32_t> wide_blood_work_,wide_blood_;   // the floor stain on a kRaw pixel (0: none), dimmed as the frame's
     std::vector<uint32_t> wide_presentation_,wide_backdrop_;mk5presentation::FighterFrame wide_fighters_;
@@ -61,8 +69,16 @@ class Scanout {
                     if(fighter_backdrop)std::copy_n(fighter_backdrop_from+a,run,fighter_backdrop_to+i);}
                 x+=run;continue;
             }
-            const uint32_t raw=raws[i],blood=bloods[i]?frame_shade_.Apply(bloods[i]):0,shown=blood?blood:raw;
-            const uint32_t scenery=source==kRaw&&!blood?(raw&0xffffff)|mk5stage::scenery:0;
+            if(source<=kUnder){
+                const size_t a=line+size_t(kUnder-source);const uint32_t hole=bloods[i];
+                shown_to[i]=shown_from[a];if(backdrop)backdrop_to[i]=(backdrop_from[a]&~0xffffffu)|hole;
+                if(fighters){underlay_to[i]=underlay_from[a];order_to[i]=order_from[a];covered_to[i]=covered_from[a];
+                    if(fighter_backdrop)fighter_backdrop_to[i]=(fighter_backdrop_from[a]&~0xffffffu)|hole;}
+                ++x;continue;
+            }
+            const bool vent=source==kVent;   // a vent's light: scenery, as the hole it fills
+            const uint32_t raw=vent?bloods[i]:raws[i],blood=!vent&&bloods[i]?frame_shade_.Apply(bloods[i]):0,shown=blood?blood:raw;
+            const uint32_t scenery=(source==kRaw||vent)&&!blood?(raw&0xffffff)|mk5stage::scenery:0;
             shown_to[i]=shown;if(backdrop)backdrop_to[i]=scenery;
             if(fighters){underlay_to[i]=shown&0xffffff;order_to[i]=UINT64_MAX;covered_to[i]=0;if(fighter_backdrop)fighter_backdrop_to[i]=scenery;}
             ++x;
@@ -74,7 +90,7 @@ class Scanout {
         auto enabled=s.display_enabled_.to_string();
         a(s.width_,s.height_,s.rows_,s.frames_,s.collecting_,s.scenery_visible_,s.fighter_capture_started_,enabled,
           s.work_,s.complete_,s.blood_work_,s.presentation_,s.blood_cover_,s.backdrop_work_,s.backdrop_,
-          s.fighter_work_,s.fighters_,s.shade_,s.frame_shade_,s.fighter_blood_);
+          s.fighter_work_,s.fighters_,s.shade_,s.frame_shade_,s.fighter_blood_,s.vent_under_);
         if constexpr(A::reading)s.display_enabled_=std::bitset<289>(enabled);
         s.WideFields(a);
     }
@@ -170,6 +186,13 @@ public:
                     fighter_work_.Complete(frames_,fighters_);
                     if(fighters_.serial)for(const auto pixel:fighter_blood_)
                         if(fighters_.covered[pixel])fighters_.underlay[pixel]=shade_.Apply(fighters_.underlay[pixel]);
+                    if(fighters_.serial)for(size_t k=0;k+2<vent_under_.size();k+=3){   // a vent's hole under a fighter shows its light
+                        const size_t pixel=vent_under_[k];const uint32_t light=vent_under_[k+1]&0xffffff,hole=vent_under_[k+2];
+                        if(!fighters_.covered[pixel]||fighters_.underlay[pixel]!=hole)continue;
+                        fighters_.underlay[pixel]=light;
+                        if(!fighters_.backdrop.empty()&&(fighters_.backdrop[pixel]&0xffffff)==hole)
+                            fighters_.backdrop[pixel]=(fighters_.backdrop[pixel]&~0xffffffu)|light;
+                    }
                     // Persistent blood can cover actor texels retained on the page.
                     if(fighters_.serial)for(const auto pixel:blood_cover_){
                         fighters_.opaque_order[pixel]=UINT64_MAX;
@@ -187,7 +210,7 @@ public:
             if(remastered_ && video.BackdropEnabled())backdrop_work_.resize(work_.size());
             else backdrop_work_.clear();
             fighter_capture_started_=false;
-            blood_cover_.clear();fighter_blood_.clear();shade_={};
+            blood_cover_.clear();fighter_blood_.clear();shade_={};vent_under_.clear();
         }
         if (!collecting_ || board.vcount<io[5] || board.vcount>=io[6]) return;
         if (rows_!=unsigned(board.vcount-io[5])) { collecting_=false;return; }
@@ -219,6 +242,25 @@ public:
                 }
             }
             scenery_visible_|=scenery_seen;
+            // The vents: a pixel inside a grate's box whose pen is its page clear's (a hole of the grate, the wall behind it
+            // cleared) shows the light of its art row; so does the backdrop under whatever is drawn over a hole.
+            bool lit=false;
+            if(shown&&enabled)for(const auto& box:video.vents[(row>>17)&1]){
+                const int art_row=box.Row(row>>9);if(art_row<0)continue;
+                const auto& art=mk2::vents::kArts[box.art];
+                const uint32_t light=art.Light(art_row,video.VentFade(box));const uint16_t hole=video.vent_pen[(row>>17)&1]&0x7fff;
+                if(!lit){vent_line_.assign(width_,0);lit=true;}
+                for(int v=std::max<int>(box.left,0),end=std::min<int>(box.left+art.width,512);v<end;++v){
+                    const unsigned x=(unsigned(v)-column)&511;if(x>=width_)continue;
+                    const bool open=(pens[v]&0x7fff)==hole&&!video.BloodPixel(row+unsigned(v));
+                    if(open){shown[x]=light;vent_line_[x]=light;}
+                    if(behind&&(video.BackdropPixel(row+unsigned(v))&0x7fff)==hole){
+                        if(!open){vent_under_.insert(vent_under_.end(),{uint32_t(first+x),light,behind[x]&0xffffff});vent_line_[x]=light&0xffffff;}
+                        behind[x]=(behind[x]&~0xffffffu)|(light&0xffffff);
+                    }
+                }
+            }
+            if(!lit)vent_line_.clear();
         }
         if(wide_on_){
             const unsigned margin=(kWideWidth-width_)/2;
@@ -240,6 +282,18 @@ public:
             const uint8_t* marks=layer?video.wide.fixed.data()+base:nullptr;
             const auto* written=layer?video.wide.written.data()+base:nullptr;   // Layer::Shown, column by column
             static_assert(kWideWidth<=mk5wide::kLayerWidth);
+            // The vents in the layer (as the arcade line's above): the light of the grates' boxes by wide column, shown where
+            // the layer's pen is its line's page clear's; the arcade page's hole colour on this line.
+            const uint32_t* arcade_light=vent_line_.empty()?nullptr:vent_line_.data();uint32_t* wide_light=nullptr;
+            const uint16_t wide_hole=layer?video.wide.clear_pen[row>>9]:0;
+            const uint32_t hole_colour=arcade_light?ExpandRgb555(palette[video.vent_pen[(row>>17)&1]&0x7fff])&0xffffff:0;
+            if(sources&&layer&&enabled)for(const auto& box:video.wide_vents[(row>>17)&1]){
+                const int art_row=box.Row(row>>9);if(art_row<0)continue;
+                const auto& art=mk2::vents::kArts[box.art];const uint32_t light=art.Light(art_row,video.VentFade(box));
+                if(!wide_light){vent_wide_line_.assign(kWideWidth,0);wide_light=vent_wide_line_.data();}
+                const int from=std::max<int>(box.left,0),to=std::min<int>(box.left+art.width,int(kWideWidth));
+                if(from<to)std::fill(wide_light+from,wide_light+to,light);
+            }
             for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){
                 const uint16_t own=vram[(column+dest_x-margin)&511];
                 const uint16_t pen=layer?pens[dest_x]:own;
@@ -260,9 +314,16 @@ public:
                         auto& s=draw_sampler_.work.stain;if(s.empty())s.assign(draw_sampler_.work.writer.size(),0u);s[line+dest_x]=tag;}
                 }
                 if(sources){
-                    const int16_t source=!enabled?kBlank:same&&shown?int16_t(at):kRaw;
+                    // A pixel is the arcade column's only when both show the same light, or none (the layer's grate may stand
+                    // elsewhere than the arcade's: a margin, a plane fitted to the wide window); and the light the arcade
+                    // column keeps under its pixel stays only where the layer has that grate behind it too (kUnder).
+                    const uint32_t box=wide_light?wide_light[dest_x]:0,light=box&&shown&&pen==wide_hole&&!(stains&&stains[dest_x])?box:0;
+                    const uint32_t arcade=same&&arcade_light?arcade_light[at]:0;
+                    const bool copy=same&&shown&&(!layer||(arcade>>24?light==arcade:!light));
+                    const bool under=copy&&layer&&arcade&&!(arcade>>24)&&(box&0xffffff)!=arcade;
+                    const int16_t source=!enabled?kBlank:under?int16_t(kUnder-at):copy?int16_t(at):light?kVent:kRaw;
                     sources[dest_x]=source;
-                    bloods[dest_x]=source==kRaw&&shown&&stains&&stains[dest_x]?ExpandRgb555(stains[dest_x]):0;
+                    bloods[dest_x]=under?hole_colour:source==kVent?light:source==kRaw&&shown&&stains&&stains[dest_x]?ExpandRgb555(stains[dest_x]):0;
                 }
             }
             wide_added_work_+=added;wide_centre_work_+=centre;
