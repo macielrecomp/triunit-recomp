@@ -205,7 +205,8 @@ keeps its whole-line raster and is not stretched.
   it, and no plane stops early or runs out of art on the way.
 - **Backdrops fixed to the screen keep their edge (Mortal Kombat).** A far
   picture the arcade never scrolls and that starts at one edge of its screen
-  (the Courtyard's mountain) starts at the same edge of the wide picture.
+  (the Courtyard's mountain, and since v0.19.1 the mountain under the bridge
+  over the pit) starts at the same edge of the wide picture.
 - **The floor stays under the fighters (Mortal Kombat II).** At an arena's end
   the floor, its stains and the fighters' shadows keep their place under the
   wide picture.
