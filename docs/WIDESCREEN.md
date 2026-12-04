@@ -82,6 +82,13 @@ centre does, and only there:
   stands on the wide picture's edge. The Courtyard's mountain starts at the arcade's left edge and ends behind the
   pagoda: up to v0.16.0 the wide picture showed its cut 67 columns in, with the sky beside it (issue #16). A plane not
   seen moving yet (before the fighters first walk) is treated alike; one the game scrolls follows the even pace above.
+  A picture the game draws as screen-fixed objects instead of a far plane is treated the same way in a fight when its
+  art ends exactly on the arcade's first or last column: its parts are the unscaled objects of one palette, drawn behind
+  the world (before the build's first scenery list), whose columns run on without a gap (the parts of a ring, the
+  clouds over the pit, drift and are left out; so does a zoom).
+  The Pit's mountain is six such parts from the arcade's left edge to under the bridge: up to v0.19.0 the wide picture
+  showed its cut 67 columns in (issue #21). Text that crosses the arcade's edge (the winner's name at a match's end) and
+  screen-fixed objects outside a fight (the fighters' portraits sliding in at the arcade's edge) keep the arcade's place.
 - **Such frames come from the shadow's draws.** In a frame whose wide camera is not the arcade's, or with a far plane
   away from the arcade's place (in MK1 and MK2, nearly every frame of a fight), the world of the whole picture comes
   from the shadow pass, and the HUD from the real draws. The acceptance tests count these frames apart.

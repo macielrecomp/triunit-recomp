@@ -511,6 +511,35 @@ bool Mk5LiveVideo::WidePlane(){
     for(const auto& e:wide_plane)WideStage(e);
     wide_plane.clear();return true;
 }
+// A picture the game draws as screen-fixed objects keeps its edge on the wide picture's (mk5wide::Layer::FixedBackdropShift).
+// Its parts: the build's staged screen-fixed objects drawn behind the world (before its first scenery list), unscaled, of
+// one palette, whose columns run on without a gap (a ring's parts and copies drift and are left out, the clouds over the
+// pit; so is a zoom, "FIGHT!" growing as it comes in).
+// A run moved so is no HUD: drawn as the world's, the whole picture from the shadow's draws, so the real walk's draws of
+// it stay out of the layer.
+void Mk5LiveVideo::WideFixedBackdrops(){
+    struct Part{int lo,hi;unsigned slot;size_t at;};std::vector<Part> parts;
+    for(size_t i=0;i<wide_staged.size()&&wide_staged[i].layer<0;++i){   // behind the world: before the first scenery list's draws
+        const auto& e=wide_staged[i];
+        const bool scaled=(e.regs[10]&&e.regs[10]!=0x100)||(e.regs[11]&&e.regs[11]!=0x100);
+        if(!e.fixed||!e.object||scaled||std::any_of(wide_wrap.begin(),wide_wrap.end(),[&](const WideWrapPart& w){return w.object==e.object;}))continue;
+        const auto [lo,hi]=mk5wide::Span(e.regs[4],e.regs[6],e.regs[10],(e.regs[1]&16)!=0);
+        parts.push_back({lo+mk5wide::kExtra,hi+mk5wide::kExtra,unsigned((e.regs[8]>>8)&0x7f),i});
+    }
+    std::sort(parts.begin(),parts.end(),[](const Part& a,const Part& b){return a.slot!=b.slot?a.slot<b.slot:a.lo<b.lo;});
+    for(size_t first=0;first<parts.size();){
+        size_t end=first+1;int hi=parts[first].hi;
+        for(;end<parts.size()&&parts[end].slot==parts[first].slot&&parts[end].lo<=hi;++end)hi=std::max(hi,parts[end].hi);
+        if(const int by=wide.FixedBackdropShift(parts[first].lo,hi)){
+            for(size_t k=first;k<end;++k){
+                auto& e=wide_staged[parts[k].at];e.fixed=false;
+                e.regs[4]=uint16_t((e.regs[4]&~0x3ffu)|((e.regs[4]+by)&0x3ffu));
+            }
+            wide.Whole();
+        }
+        first=end;
+    }
+}
 uint32_t Mk5LiveVideo::CpuRead(uint32_t bit,unsigned width)const{
     if(width && width<=32 && bit>=0x02000000 && uint64_t(bit)+width<=0x08000000ULL){
         uint32_t value=0;

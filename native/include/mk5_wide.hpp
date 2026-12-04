@@ -557,9 +557,21 @@ struct Layer {
     bool backdrop=false;
     // The columns to move a far list's draws by: [lo, hi) their layer columns, slot its scroll slot (-1: none).
     int BackdropShift(int slot,int lo,int hi)const{
-        if(!backdrop||!even||slot<0||!limits[2]||lo>=hi)return 0;
+        if(!backdrop||!even||slot<0||!limits[2])return 0;
         const Ratio& r=ratio[std::min(size_t(slot),ratio.size()-1)];
         if(r.world&&r.plane)return 0;   // the game scrolls it
+        return EdgeShift(lo,hi);
+    }
+    // The same for a picture the game draws as screen-fixed objects (The Pit's mountain: six parts of one palette laid
+    // edge to edge from the arcade's left edge, issue #21): [lo, hi) the layer columns of a run of such parts. Its art
+    // ends exactly on the arcade's edge column (the screen's edge is the picture's); a run that crosses the edge (the
+    // winner's name at a match's end) is passing text and keeps its place. Only in a fight's build: other screens (the
+    // fighters' portraits sliding in at the arcade's edge) keep the arcade's place too.
+    int FixedBackdropShift(int lo,int hi)const{
+        return backdrop&&even&&fight&&limits[2]&&(lo==kWideMargin||hi==kWideMargin+kVisible)?EdgeShift(lo,hi):0;
+    }
+    static int EdgeShift(int lo,int hi){
+        if(lo>=hi)return 0;
         if(lo>0&&lo<=kWideMargin&&hi<=kWideMargin+kVisible)return -lo;
         if(hi<kLayerWidth&&hi>=kWideMargin+kVisible&&lo>=kWideMargin)return kLayerWidth-hi;
         return 0;

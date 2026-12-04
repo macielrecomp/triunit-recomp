@@ -117,6 +117,7 @@ private:
     }
     void DrawBlood(const ResetTrace&, bool arena_visible);
     bool WidePlane();   // the waiting list's draws: measured (a band's lines) and staged
+    void WideFixedBackdrops();   // the staged screen-fixed pictures that keep their edge (mk5wide::Layer::FixedBackdropShift)
     bool IsBackdropMode()const;
     bool IsBackdropDma(uint32_t caller)const;
     uint32_t ObjectDrawReturn(uint32_t pc)const;
@@ -184,6 +185,7 @@ public:
     bool ShadowWrite(unsigned offset,uint16_t value);
     uint16_t ShadowRead(unsigned offset)const{const auto v=shadow_regs.at(offset==0?1:offset);return offset<=1?uint16_t(v&0x7fff):v;}
     void WideEnd(bool complete){wide_plane.clear();wide_walk_drawn=complete;shadow_active=false;
+        if(complete)WideFixedBackdrops();
         if(!complete){wide_staged.clear();wide.bands.clear();wide.page_shift[wide.page]=wide.shift=0;wide.page_whole[wide.page]=wide.whole=false;}}   // the real walk, mirrored whole: centred
     uint64_t wide_faults=0,wide_streamer_skips=0;uint32_t wide_fault_pc=0;   // diagnostics, not state
     uint64_t wide_ring=0;   // ring copies staged (WideRing; diagnostics)
