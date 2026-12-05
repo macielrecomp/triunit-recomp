@@ -140,6 +140,7 @@ FRAME=r'''
                     // pixel the draw is the last writer of; unplaced: drawn pixels the record cannot place.
                     const auto& f=scanout.draw_frame();const bool record=f.serial==scanout.frames();uint64_t differ=0,unplaced=0;
                     if(record){
+                        mk5draw::HashLine(f,scanout.frames());   // WIDE_RECORD_HASHES
                         std::vector<int> line(512,-1);for(size_t y=0;y<f.row.size();++y)line[f.row[y]]=int(y);
                         std::vector<uint32_t> canvas(f.writer.size(),~0u);std::map<std::tuple<uint32_t,uint32_t,uint16_t,uint16_t,uint16_t>,mk5draw::Piece> pieces;
                         for(size_t k=0;k<f.draws.size();++k){

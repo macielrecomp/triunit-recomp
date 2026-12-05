@@ -62,7 +62,8 @@ def run(all_replays,table):
             plain=p.run(*options,timeout=14400,output_limit=1<<30)
             wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
                        **({'WIDE_DRAW_PIECES':'1','TRIUNIT_DRAW_PIECES_EVERY':'1'} if os.environ.get('WIDE_DRAW_PIECES') else {}),
-                       **({k:'1' for k in ('WIDE_HUD_CENSUS','WIDE_REST_CENSUS') if os.environ.get(k)})})
+                       **({k:'1' for k in ('WIDE_HUD_CENSUS','WIDE_REST_CENSUS') if os.environ.get(k)}),
+                       **({k:os.environ[k] for k in ('WIDE_RECORD_HASHES',) if os.environ.get(k)})})
             for k in ('hud','rest'):   # F3, F4 censuses (WIDE_HUD_CENSUS, WIDE_REST_CENSUS)
                 if k in wide['summary']:print(f'MK3 {name}: {k}',wide['summary'][k])
             bad=[];fp,fw=plain['frames'],wide['frames']

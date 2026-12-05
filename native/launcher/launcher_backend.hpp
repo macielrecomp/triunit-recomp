@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "mk5_controls.hpp"
 #include <array>
+#include <cwctype>
 #include <deque>
 #include <filesystem>
 #include <string>
@@ -20,7 +21,16 @@ struct SetupGame {
  int unitsDone=0,unitsTotal=0;double elapsed=0,estimate=0; // estimate: seconds of the last finished setup here (0 = none)
  std::vector<std::pair<std::string,std::string>> files; // last --verify-only report: file name, status
  std::vector<std::string> checks;              // digests the manifest pins (size, crc32, sha1, sha256)
+ std::vector<std::string> lines;               // Hi-Res Art (Backend::art): what it will fetch, from where and its size
 };
+// The name the user reads for the 8x pictures (plan 2026-12-04 "Nome"; tools/remaster/provide.py NAME, the same). The folder
+// fighters_8x/, the fighters8x key and MK1_FIGHTERS_8X keep their names.
+inline constexpr wchar_t artName[]=L"Hi-Res Art";
+inline std::wstring artTitle(){std::wstring s=artName;for(auto& c:s)c=wchar_t(towupper(c));return s;}   // HI-RES ART
+// A fighter layer the game counted in fewer frames is not drawn yet (tools/remaster/sprites.py's RARE, the same).
+inline constexpr unsigned rareFrames=3;
+// Minutes left at the pace seen: done poses in ms; 0 (say nothing) before the first one.
+constexpr size_t minutesLeft(size_t left,size_t done,unsigned long long ms){return done&&left?size_t(left*ms/done/60000+1):0;}
 struct SetupRequirements {bool checked=false,ok=false,windows64=false,pythonSupported=false;std::string python,compiler,validated;};
 struct VideoConfig {
  int scanlines=0,filter=0,sync=1,color=0,brightness=100,scalefxAmount=100,scaleMode=0,cas=0,bilateral=0;
@@ -110,6 +120,12 @@ public:
  std::wstring failureHint(int index)const;
  std::wstring setupReport(int index)const;         // Copy report: versions, step, code, detail, log tail; %USERPROFILE% hidden
  std::filesystem::path setupOutput(int index)const; // generated/<game>/<sha>/ of the finished record, empty without one
+ // Hi-Res Art's files (UTILITIES): tools/setup/setup.py --fighters-8x in this queue, as setupGame(artJob). describeArt runs it
+ // without consent: it reports what it would fetch (art().lines, the lines a terminal prints before its YES) and stops with
+ // nothing fetched (state "declined"); prepareArt, after the launcher's CONFIRM, runs it with --accept-download. The run
+ // needs a Python provide.py accepts (else state "failed", code "python_version", and failureText says what to install).
+ static constexpr int artJob=3;
+ const SetupGame& art()const{return setupGames_[artJob];}bool describeArt();bool prepareArt();bool artReady()const;
  bool launchNativeExperiment(const std::filesystem::path& manifest,const std::filesystem::path& settings={});
  // 8x fighters (MK1, native MK2 and MK3, Remastered, VideoConfig::fighters8x): the game leaves each pose it has no 8x picture
  // of in fighters_8x/<game>/pending; while no game runs (drawFighters: when the launcher opens and when a game closes)
@@ -146,11 +162,12 @@ private:
  // run ended, 2 it ended at the tool's limit (tools/remaster/sprites.py LIMIT, exit code 2).
  // fightersTotal_: every game's pending poses when the queue (re)started, at launch or after a game closed.
  // fightersReady_: when the queue last ended with nothing left (0: not since it started).
- int fightersGame_=0;size_t fightersPoses_=0,fightersTotal_=0;ULONGLONG fightersStarted_=0,fightersReady_=0;std::array<int,3> fightersEnd_{};bool fightersHeld_=false;
+ // fightersDrawn_/fightersSpent_: poses done and milliseconds of the queue's runs that ended (the pace of minutes left).
+ int fightersGame_=0;size_t fightersPoses_=0,fightersTotal_=0,fightersDrawn_=0;ULONGLONG fightersStarted_=0,fightersReady_=0,fightersSpent_=0;std::array<int,3> fightersEnd_{};bool fightersHeld_=false;
  void stopFighters();
- struct SetupJob {int game;bool verify;}; // game -1: --requirements
+ struct SetupJob {int game;bool verify;}; // game -1: --requirements; artJob: Hi-Res Art (verify: describe only)
  std::deque<SetupJob> setupQueue_;SetupJob activeSetup_{-1,false};
- std::array<SetupGame,3> setupGames_{};SetupRequirements requirements_;
+ std::array<SetupGame,4> setupGames_{};SetupRequirements requirements_;   // [artJob]: Hi-Res Art's files
  std::wstring interpreter_,candidateInterpreter_;SetupRequirements candidate_;size_t interpreterTry_=0;bool setupCancelled_=false,acknowledged_=false;ULONGLONG nextSetupRead_=0;
  void pollSetup();void startSetupJob(SetupJob);void finishSetup(DWORD code);void readSetupProgress(int game);
  void loadSetupFolders();bool saveSetupFolders()const;void refreshSetupEstimate(int game);

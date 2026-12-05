@@ -110,7 +110,8 @@ std::vector<uint32_t> load_bezel(const mk5bezel::Tv& tv){
 // MK1_FIGHTERS_8X: the fighters' 8x versions (mk5_fighter_8x.hpp) and the scenery blocks' (mk5_draw_record.hpp, F2), read
 // on a thread of its own so that no frame waits for the disk: a layer or block is drawn at 4x until its picture is in
 // memory. <folder>/<key>.png is the picture, made outside the game (tools/remaster/sprites.py); one without it is left in
-// <folder>/pending for that tool (a block only when the game hands its context, once a session: Offer).
+// <folder>/pending for that tool (a block only with the context the game hands once a session, Offer, and once a frame
+// has shown it: Hold).
 // shortcut: a picture made while the game runs is seen on the next start, until the folder is watched.
 class LargeStore {
     using Art=std::shared_ptr<const mk5presentation::LargeFighter>;
@@ -130,6 +131,12 @@ class LargeStore {
     std::unordered_map<uint64_t,uint64_t> shown;   // frames each layer was drawn in this session, for <folder>/seen.txt
     size_t bytes=0,block_bytes=0;uint64_t clock=0;unsigned pending=0,pending_blocks=0;bool stop=false;
     std::unordered_set<uint64_t> offered;   // blocks whose context was handed (left at most once a session)
+    // The contexts of blocks without a picture that no frame has shown yet: kept here, out of <folder>/pending, until a
+    // frame shows the block (FindPiece). kHeld bytes at most, the one handed first leaving first: that block is left by
+    // a later session that shows it. MK1's attract mode keeps 21 MB in 9,000 frames and 63 MB in 27,000, and showed a
+    // block up to 71 MB of contexts after its own (plan 2026-12-04, F2 item 4).
+    static constexpr size_t kHeld=size_t(128)<<20;
+    std::unordered_map<uint64_t,Ask> held;std::deque<uint64_t> held_order;size_t held_bytes=0;
     // Diagnostics (the log): pictures dropped for the budget; draws of a fighter layer whose picture was still being read.
     std::unordered_set<uint64_t> reading;uint64_t evicted=0,fighter_waits=0;
     std::thread worker;
@@ -165,6 +172,19 @@ class LargeStore {
          if(!file){std::error_code ignored;std::filesystem::remove(partial,ignored);return;}}
         std::filesystem::rename(partial,path);++count;
     }
+    // A block's context no frame has shown yet is kept (held) instead of left: true if it was.
+    bool Hold(Ask& ask){
+        if(ask.magic!=kPieceMagic||ask.argb.empty())return false;
+        std::lock_guard<std::mutex> lock(mutex);
+        if(shown.count(ask.key))return false;
+        const uint64_t key=ask.key;
+        held_bytes+=ask.argb.size()*4;held_order.push_back(key);held.emplace(key,std::move(ask));
+        while(held_bytes>kHeld){   // a key FindPiece already took is no longer in `held`
+            const auto oldest=held.find(held_order.front());held_order.pop_front();
+            if(oldest!=held.end()){held_bytes-=oldest->second.argb.size()*4;held.erase(oldest);}
+        }
+        return true;
+    }
     void Work(){
         const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         ComPtr<IWICImagingFactory> factory;CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory));
@@ -174,12 +194,12 @@ class LargeStore {
         std::unique_lock<std::mutex> lock(mutex);
         while(wake.wait(lock,[&]{return stop||!asked.empty()||!asked_blocks.empty();}),!stop){
             auto& queue=asked.empty()?asked_blocks:asked;
-            const Ask ask=std::move(queue.front());queue.pop_front();const uint64_t key=ask.key;
+            Ask ask=std::move(queue.front());queue.pop_front();const uint64_t key=ask.key;
             lock.unlock();
             wchar_t name[17];swprintf(name,17,L"%016llx",static_cast<unsigned long long>(key));
             Art art;
             // An unreadable picture or a full disk leaves the layer at 4x.
-            try{if(factory)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),ask);if(!art)Leave(name,ask);}catch(...){}
+            try{if(factory)art=Read(factory.Get(),folder/(std::wstring(name)+L".png"),ask);if(!art&&!Hold(ask))Leave(name,ask);}catch(...){}
             lock.lock();reading.erase(key);
             if(!art)continue;
             const bool block=ask.magic==kPieceMagic;auto& kept=block?block_bytes:bytes;
@@ -234,11 +254,14 @@ public:
         std::lock_guard<std::mutex> lock(mutex);
         const auto [entry,fresh]=known.try_emplace(key);
         if(fresh){asked_blocks.push_back({key,kPieceMagic,L".piece",0,0,(width+border)*scale,(height+border)*scale,{}});wake.notify_one();}
+        if(auto kept=held.extract(key)){   // the first frame that shows a block whose context was kept: the worker leaves it now
+            held_bytes-=kept.mapped().argb.size()*4;asked_blocks.push_back(std::move(kept.mapped()));wake.notify_one();
+        }
         entry->second.used=++clock;++shown[key];
         return entry->second.art;
     }
     // A block's context, handed by the game once a session (on the producer's thread, before a frame asks for the block):
-    // its picture is read, or the context left for the tool.
+    // its picture is read, or the context left for the tool once a frame shows the block (Hold).
     void Offer(mk5draw::Context&& context){
         constexpr unsigned border=2*mk5presentation::fighter_margin,scale=mk5presentation::large_scale,around=2*mk5draw::kBorder;
         if(context.width<=around||context.height<=around)return;
@@ -875,6 +898,8 @@ struct Mk5Window::Impl {
     }
     void prepare_frame(Frame& frame){
         LARGE_INTEGER before{};QueryPerformanceCounter(&before);
+        frame.draws.Resolve();   // the record's draws named here, off the game's thread (plan 2026-12-04, F5); a frame the game outran is not counted
+        if(frame.draws.serial){++draw_frames;for(size_t k=0;k<frame.draws.count.size();++k)draw_pixels[k]+=frame.draws.count[k];}
         frame.actors=!frame.fighters.layers.empty();
         frame.scenery=frame.actors?!frame.fighters.backdrop.empty():!frame.backdrop.empty();
         // A layer whose 8x version is in memory leaves the 4x picture and is drawn from that version.
@@ -1761,7 +1786,6 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
                         const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,
                         const mk5draw::Frame& draws){
     impl->check_failure();if(!impl->running)return;
-    if(draws.serial){++impl->draw_frames;for(size_t k=0;k<draws.count.size();++k)impl->draw_pixels[k]+=draws.count[k];}
     if(impl->scenery_8x)for(const auto& context:draws.contexts){impl->screen_blocks+=context.world==-4;auto copy=context;impl->large_store->Offer(std::move(copy));}   // read, or left for the tool (F5: world -4, a screen's block)
     if(!width || !height || pixels.size()!=size_t(width)*height)throw std::runtime_error("MK5 window requires complete RGB frame");
     if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
@@ -1799,7 +1823,7 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
             pending.fighters.layers.clear();
         }
         else pending.fighters=fighters;
-        if(impl->scenery_8x){pending.draws=draws;pending.draws.contexts.clear();}
+        if(impl->scenery_8x||draws.serial||pending.draws.serial){pending.draws=draws;pending.draws.contexts.clear();}   // as sampled: prepare_frame resolves it
         pending.width=width;pending.height=height;pending.ready=true;
         if(impl->controls.training){
             for(unsigned p=0;p<2;++p)impl->history.Push(p,mk5training::held[p]);

@@ -223,7 +223,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
                 const int move=int(mk2::Scanout::kWideWidth-scanout.width())/2;
                 for(auto& box:boxes)box.x+=move;
                 window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),
-                                scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),boxes,scanout.draw_frame());
+                                scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),boxes,scanout.draw_record());
             }else if(!hold_frames || speculating)window->Present(scanout.presentation(),scanout.width(),scanout.height(),
                                                            scanout.backdrop_pixels(),scanout.fighter_frame(),mk5hitbox::Take());
         }

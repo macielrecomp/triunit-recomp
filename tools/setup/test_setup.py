@@ -250,7 +250,7 @@ class FightersTests(unittest.TestCase):
         weights={'large':('large.pth',hashlib.sha256(good).hexdigest()),'light':('light.pth',hashlib.sha256(good).hexdigest())}
         with tempfile.TemporaryDirectory() as d,mock.patch.object(provide,'WEIGHTS',weights),contextlib.redirect_stdout(io.StringIO()) as said:
             folder=Path(d)/'fighters_8x'
-            with mock.patch.object(provide,'PYTHONS',()),self.assertRaises(SystemExit):provide.provide(folder,lambda _:'YES',ran.append,fetch)   # a Python the fixed versions do not exist for
+            with mock.patch.object(provide,'PYTHONS',((3,0),)),self.assertRaises(SystemExit):provide.provide(folder,lambda _:'YES',ran.append,fetch)   # a Python the fixed versions do not exist for
             self.assertEqual(provide.provide(folder,lambda _:'yes',ran.append,fetch),1)          # only YES is a yes
             self.assertEqual((ran,asked,folder.exists()),([],[],False))
             self.assertIn(provide.ORIGIN+'v0.1.0/large.pth',said.getvalue());self.assertIn('onnxruntime-directml',said.getvalue())
@@ -263,6 +263,38 @@ class FightersTests(unittest.TestCase):
             with self.assertRaises(SystemExit):provide.provide(folder,lambda _:'YES',lambda command,check:None,fetch)
             self.assertEqual(sorted(p.name for p in folder.iterdir()),['large.pth','light.pth'])   # a wrong download is not kept, nor its partial file
             self.assertEqual((folder/'large.pth').read_bytes(),b'damaged')
+
+    def test_the_launcher_shows_the_lines_the_terminal_prints(self):
+        # One source: the lines go to the terminal and, in the progress file, to the launcher's PREPARE HI-RES ART.
+        import re
+        from tools.remaster import provide
+        reported={}
+        with tempfile.TemporaryDirectory() as d,contextlib.redirect_stdout(io.StringIO()) as said,mock.patch.object(provide,'PYTHONS',(sys.version_info[:2],)):
+            self.assertEqual(provide.provide(Path(d)/'fighters_8x',lambda _:'',report=lambda step=None,**f:reported.update(f)),1)
+        self.assertEqual(said.getvalue().splitlines()[:len(reported['lines'])],reported['lines'])
+        self.assertIn('no licence',' '.join(reported['lines']));self.assertTrue(any(provide.ORIGIN in line for line in reported['lines']))
+        self.assertEqual(reported['state'],'declined')
+        header=(Path(setup.ROOT)/'native/launcher/launcher_backend.hpp').read_text(encoding='utf-8')
+        self.assertEqual(re.search(r'artName\[\]=L"([^"]+)"',header).group(1),provide.NAME)   # the name the user reads, in both languages
+
+    def test_the_launcher_consents_with_an_argument_and_a_python_without_the_packages_is_refused_with_what_to_install(self):
+        from tools.remaster import provide
+        accepted=[]
+        with mock.patch.object(provide,'provide',lambda folder,accept,report:accepted.append(accept('?')) or 0):
+            self.assertEqual(setup.main(['--fighters-8x','--accept-download']),0)
+            with mock.patch('builtins.input',lambda _:'typed'):self.assertEqual(setup.main(['--fighters-8x']),0)
+        self.assertEqual(accepted,['YES','typed'])   # the terminal still asks
+        with tempfile.TemporaryDirectory() as d,mock.patch.object(setup,'ROOT',Path(d)),mock.patch.object(provide,'PYTHONS',((3,12),(3,13))),\
+             mock.patch.object(sys,'version_info',(3,14,0)),contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(setup.main(['--fighters-8x','--accept-download','--progress',str(Path(d)/'p.json')]),1)
+            state=json.loads((Path(d)/'p.json').read_text(encoding='utf-8'))
+            self.assertEqual(os.listdir(d),['p.json'])   # nothing made, nothing fetched
+        self.assertEqual((state['state'],state['code'],state['mode']),('failed','python_version','hi-res-art'))
+        self.assertIn('Install Python 3.13',state['message']);self.assertLessEqual(len(state['message']),200)   # launcher_backend plain()
+        with tempfile.TemporaryDirectory() as d,mock.patch.object(setup,'ROOT',Path(d)),mock.patch.object(provide,'PYTHONS',(sys.version_info[:2],)),\
+             mock.patch.object(Path,'is_symlink',lambda self:True),contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(setup.main(['--fighters-8x','--progress',str(Path(d)/'p.json')]),1)
+            self.assertNotEqual(json.loads((Path(d)/'p.json').read_text(encoding='utf-8'))['code'],'python_version')   # a link is no version error
 
 
 class RequirementsTests(unittest.TestCase):

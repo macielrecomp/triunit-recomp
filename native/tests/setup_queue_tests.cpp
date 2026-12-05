@@ -11,6 +11,16 @@ void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 const char* stub=R"(import json,os,sys,time
 a=sys.argv[1:]
 if '--requirements' in a:print(json.dumps(dict(windows_64bit=True,python='3.test',ok=False,compiler=dict(version=None,validated='16.1.0'))));sys.exit(1)
+if '--fighters-8x' in a:
+    progress=a[a.index('--progress')+1];logs=os.path.dirname(progress)
+    open(os.path.join(logs,'art-argv'),'a').write(' '.join(a)+'|')
+    def put(**s):
+        s.update(mode='hi-res-art');open(progress+'.partial','w').write(json.dumps(s));os.replace(progress+'.partial',progress)
+    if os.path.exists(os.path.join(logs,'old-python')):
+        put(step='python',state='failed',code='python_version',message='Hi-Res Art needs Python 3.12 or 3.13; this is Python 3.14. Install Python 3.13 from python.org.');sys.exit(1)
+    put(step='confirm',state='running',lines=['This will fetch:','  from PyPI: numpy','  no licence for the weights'])
+    if '--accept-download' not in a:print('Nothing was fetched.');put(step='confirm',state='declined',lines=['This will fetch:','  from PyPI: numpy','  no licence for the weights']);sys.exit(1)
+    put(step='weights',state='running',units=dict(done=1,total=2));sys.exit(0)
 game=a[a.index('--game')+1];progress=a[a.index('--progress')+1];verify='--verify-only' in a
 def put(**s):
     s.update(game=game,mode='verify' if verify else 'setup',elapsed=1.5)
@@ -85,6 +95,20 @@ int wmain(int argc,wchar_t** argv){
   check(b.setupGame(0).state=="cancelled"&&!b.setupGame(0).queued,"queued game cancelled too");
   check(waitFor([&]{return !alive(child);},10),"Job Object ends the whole tree");
   check(fs::exists(b.setupLog(2))&&b.setupOutput(2).empty(),"log kept, no output without a record");
+  // Hi-Res Art: the describe run shows provide.py's lines and fetches nothing; CONFIRM is the consent, as an argument.
+  using mklauncher::Backend;const auto argv=[&]{std::ifstream f(root/L"logs/art-argv");std::string t;std::getline(f,t);return t;};
+  check(!b.prepareArt(),"no CONFIRM before the lines were shown");
+  check(b.describeArt()&&waitFor([&]{return !b.setupRunning();},60),"describe run finishes");
+  check(b.art().state=="declined"&&b.art().lines.size()==3&&b.art().lines[2]=="  no licence for the weights","the lines shown are the ones setup.py reported");
+  check(argv().rfind("--fighters-8x --progress ",0)==0&&argv().find("setup-fighters-8x.progress.json|")!=std::string::npos&&argv().find("accept")==std::string::npos,"without CONFIRM no consent argument");
+  check(b.prepareArt()&&waitFor([&]{return !b.setupRunning();},60)&&b.art().state=="done","CONFIRM runs the preparation");
+  {const auto t=argv();check(t.find("|--fighters-8x --progress ")!=std::string::npos&&t.size()>18&&t.compare(t.size()-19,19," --accept-download|")==0,"CONFIRM passes the consent argument");}
+  check(!b.prepareArt(),"one CONFIRM per describe");
+  {std::ofstream old(root/L"logs/old-python");}
+  check(b.describeArt()&&waitFor([&]{return !b.setupRunning();},60),"refused Python run finishes");
+  check(b.art().state=="failed"&&b.art().code=="python_version"&&b.failureText(Backend::artJob).find(L"Install Python 3.13")!=std::wstring::npos&&!b.prepareArt(),
+        "a Python without the packages is refused with what to install, and nothing is confirmed");
+  check(fs::exists(b.setupLog(Backend::artJob)),"its own log");
   std::cout<<"setup queue tests passed\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

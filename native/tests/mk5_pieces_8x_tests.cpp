@@ -95,6 +95,22 @@ int main(){
          // The book hands a draw the phase its key was minted for.
          mk5draw::Book b;b.Enable(4,4);b.phases[77]=one;mk5draw::Draw k;k.piece=77;
          need(b.At(b.Add(k)).phase==one,"the book gives the key's phase");k.piece=78;need(b.At(b.Add(k)).phase==0,"other keys none");}
+        // F5: the scanout's frame as sampled (the book's ids), named afterwards (Frame::Resolve): a slot reused inside the
+        // frame names the draw it held when its line was sampled; a stain over a shadow keeps the draw named and the writer
+        // under it; a line never sampled is hidden.
+        {mk5draw::Book r;r.Enable(4,4);mk5draw::Draw one;one.pal=0x100;mk5draw::Draw two;two.pal=0x200;two.cls=mk5draw::Class::shadow;
+         const uint32_t a1=r.Add(one);mk5draw::Sampler s;s.Begin(r,6,3);
+         s.Row(r,0,7);s.Pixel(r,0,a1,1,true);s.Pixel(r,1,a1,2,false);
+         r.free.push_back(a1);const uint32_t a2=r.Add(two);   // the game draws between two lines: the slot is another draw's
+         s.Row(r,1,8);s.Pixel(r,2,a2,3,true,mk5draw::kClear);s.Pixel(r,3,a2,4,true,mk5draw::kCpu);s.Generated(3);
+         mk5draw::Frame f;s.Complete(r,9,f);need(f.raw&&f.serial==9&&a1==a2&&!r.logging,"as sampled: the book's ids");f.Resolve();
+         using mk5draw::kFirst;using mk5draw::kHidden;using mk5draw::kUnknown;
+         need(!f.raw&&f.draws.size()==2&&f.draws[0].pal==0x100&&f.draws[1].pal==0x200,"each line names the draw its slot held then");
+         need(f.writer==std::vector<uint32_t>{kFirst,kHidden,kFirst+1,mk5draw::kGenerated,kHidden,kHidden}&&
+              f.under==std::vector<uint32_t>{kUnknown,kUnknown,mk5draw::kClear,mk5draw::kCpu,kUnknown,kUnknown},"hidden, a shadow's under, a stain over it");
+         need(f.count[kHidden]==3&&f.count[mk5draw::kGenerated]==1&&f.count[kFirst]==2&&f.row==std::vector<uint16_t>{7,8,0},"counted when named");
+         s.Begin(r,2,1);s.Row(r,0,7);s.Pixel(r,0,a2,1,true);r.Forget();r.logging=false;   // a load (mk5wide::Layer::LayerFields)
+         s.Complete(r,10,f);need(!f.serial&&!s.valid,"a book replaced while its frame is sampled leaves no record");}
         // A shadow: the book keeps the writer it covers; the frame shows that block's picture there, the shadow over it.
         mk5draw::Book book;book.Enable(16,16);
         mk5draw::Draw floor;floor.cls=mk5draw::Class::scenery;mk5draw::Draw dark;dark.cls=mk5draw::Class::shadow;

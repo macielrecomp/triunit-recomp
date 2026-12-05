@@ -136,7 +136,7 @@ The digests that the generated output must reproduce are in
 | Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
 | Floor blood that stays (Remastered) | ✅ | ✅ | ✅ |
 | Light behind the Dead Pool's air vents (Remastered) | — | ✅ | — |
-| Fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
+| Hi-Res Art: fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
 | Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
 | Video filters, CRT presets, TV frame, VRR, HDR10 | ✅ | ✅ | ✅ |
 | Save states, run-ahead, training mode | ✅ | ✅ | ✅ |
@@ -258,11 +258,11 @@ HUD) are the arcade's. The light follows the grates as the camera moves, in
 presentation layer: the game's state, rules and timing do not change, and the
 Arcade Original edition does not have it.
 
-### Fighters at 8x (Remastered, optional)
+### Hi-Res Art: fighters at 8x (Remastered, optional)
 
 In the Remastered edition the fighters can be drawn from pictures eight times
 the arcade's size, made on your machine from the poses the game shows
-(*Settings > Utilities > 8X Fighters*; off by default). Two image networks
+(*Settings > Utilities > Hi-Res Art*; off by default). Two image networks
 enlarge each pose and the result is then held to two rules against the
 arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
 value leaves the range of that pixel's neighbourhood. The networks only choose
@@ -275,7 +275,10 @@ not change.
   the app draws the pending poses in the background (about 1 second a pose
   on the GPU it was measured on, far longer without one); the game shows a
   pose at 8x from the next session on. The poses seen in the most frames of
-  your sessions are drawn first, so what you play most turns 8x soonest.
+  your sessions are drawn first, so what you play most turns 8x soonest, and
+  the queue starts with the game selected in the app. A pose the game showed
+  in fewer than 3 frames, over all your sessions, is not drawn until it is
+  seen more.
 - **The work is paused, never lost.** Starting a game or closing the app
   pauses it, and the app takes it up again when it opens. A panel on the
   **Play** page shows the share of what you played that is already 8x, the
@@ -287,11 +290,12 @@ not change.
 - **Disk and memory are bounded.** Each game's pictures take at most 2 GB
   (about 200 KB a pose); at that limit no more are drawn and nothing is
   deleted. A game keeps at most 512 MB of pictures in memory.
-- **It needs files that are not part of this project.** Run
-  `python tools/setup/setup.py --fighters-8x` with Python 3.12 or 3.13 (the
+- **It needs files that are not part of this project.** **PREPARE HI-RES ART**
+  on *Settings > Utilities* (or, in a terminal,
+  `python tools/setup/setup.py --fighters-8x`) needs Python 3.12 or 3.13 (the
   tool's packages are fixed versions; with a newer Python installed, use
-  `py -3.13`): it lists what it will fetch
-  and, only after you type `YES`, puts the Python packages of the tool (from
+  `py -3.13` in the terminal): it lists what it will fetch
+  and, only after you press **CONFIRM** (in the terminal, type `YES`), puts the Python packages of the tool (from
   PyPI) in an environment of its own, `fighters_8x/python`, and fetches the
   two Real-ESRGAN weight files from their author's release pages, kept only if
   their SHA-256 is the expected one. See

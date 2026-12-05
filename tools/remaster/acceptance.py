@@ -59,7 +59,7 @@ def mk1(scratch):
     source=(ROOT/'native/tests/mk5_widescreen_tests.cpp').read_text('utf-8')
     source=sub(source,'#include "mk5_widescreen.hpp"\n','#include "mk5_widescreen.hpp"\n'+SHOWN)
     source=sub(source,'if(!widescreen)continue;','{static Accept8x shown(16,9);shown.state=Fnv(shown.state,std::array<uint64_t,1>{state});shown.window->Pump();'
-               'shown.window->Present(screen.wide_presentation(),W,screen.height(),screen.wide_backdrop_pixels(),screen.wide_fighter_frame(),{},screen.draw_frame());}if(!widescreen)continue;')
+               'shown.window->Present(screen.wide_presentation(),W,screen.height(),screen.wide_backdrop_pixels(),screen.wide_fighter_frame(),{},screen.draw_record());}if(!widescreen)continue;')
     test=scratch/'mk5_widescreen_tests.cpp';test.write_text(source,encoding='utf-8')
     exe,_=routes.build(scratch,[test,ROOT/'native/src/mk5_window.cpp']+[ROOT/p for p in objects if Path(p).stem not in routes.EXCLUDE],
                        libs=('-ld3d12','-ldxgi','-ld3dcompiler','-ldxguid','-lgdi32','-lwindowscodecs','-lole32','-luuid'))
@@ -85,7 +85,7 @@ def mk2(scratch):
                'generated.OnVideoReady([&](mk2::BootVideo& v){v.EnableWide();v.EnableBlood(program);v.EnableBackdrop();v.EnableFighters();});')
     source=sub(source,'const auto before=scanout.frames();scanout.Line(edge,video);','const auto before=scanout.frames();scanout.Line(edge,video);'
                'if(scanout.frames()!=before){static Accept8x shown(mk5wide::kAcross,mk5wide::kDown);shown.window->Pump();'
-               'shown.window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),{},scanout.draw_frame());}')
+               'shown.window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),{},scanout.draw_record());}')
     (scratch/'accept8x.cpp').write_text(source);exe=scratch/'accept8x.exe'
     b=q.command([q.DEFAULT_CC,*package.FLAGS,scratch/'accept8x.cpp',*[ROOT/p for p in package.SOURCES if p!='native/mk2/mk2_native_check.cpp'],
                  *package.LIBRARIES,'-o',exe],scratch,cwd=ROOT,env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']},timeout=3600)

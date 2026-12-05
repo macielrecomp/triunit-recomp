@@ -178,6 +178,8 @@ struct Book {
     std::vector<uint32_t> layer_under, vram_under;
     uint32_t frame = 0;uint64_t order = 0;size_t live = 0;
     std::unordered_map<uint64_t, uint64_t> phases;   // a piece key minted for a cycle's phase: that phase (Add gives it to the draw)
+    // The sampler's, not the record's: while a frame is sampled (logging), the draw each reused slot held (Frame::Resolve).
+    mutable std::vector<std::pair<uint32_t, Draw>> replaced; mutable bool logging = false;
     bool On() const { return !vram.empty(); }
     void Enable(size_t layer_size, size_t vram_size) {
         *this = Book{}; layer.assign(layer_size, kUnknown); vram.assign(vram_size, kUnknown);
@@ -202,7 +204,7 @@ struct Book {
         if (free.empty() && slots.size() >= 2 * live + 4096) Sweep();
         const uint8_t shadow = d.cls == Class::shadow;
         if (free.empty()) { slots.push_back(d); orders.push_back(d.order); shadows.push_back(shadow); return uint32_t(kFirst + slots.size() - 1); }
-        const uint32_t id = free.back(); free.pop_back(); slots[id - kFirst] = d; orders[id - kFirst] = d.order; shadows[id - kFirst] = shadow; return id;
+        const uint32_t id = free.back(); free.pop_back(); if (logging) replaced.emplace_back(id, slots[id - kFirst]); slots[id - kFirst] = d; orders[id - kFirst] = d.order; shadows[id - kFirst] = shadow; return id;
     }
     // Records no pixel names are freed, but not the last kFresh added: a draw adds its records before its pixels name them.
     static constexpr uint64_t kFresh = 16;
@@ -339,52 +341,83 @@ struct Frame {
     std::vector<Stain> stains;
     uint64_t stain_order = 0;
     uint16_t stain_shade = 256;
+    // As the scanout leaves it (raw; plan 2026-12-04, F5): writer and under hold the book's ids, hidden pixels kHidden, and
+    // the draws are not named yet. book: the book's slots when the frame ended; replaced: the draws its reused slots held
+    // before, oldest first; line_order: the book's order when each line was sampled (a slot held then its newest draw not
+    // after it); sampled: the lines that were; generated: pixels that end as kGenerated (after their draws are named, as
+    // the scanout always did). Resolve makes it the frame described above, on the thread that reads it.
+    bool raw = false;
+    std::vector<Draw> book;
+    std::vector<std::pair<uint32_t, Draw>> replaced;
+    std::vector<uint64_t> line_order;
+    std::vector<uint8_t> sampled;
+    std::vector<uint32_t> generated;
+    void Resolve() {
+        if (!raw) return;
+        raw = false; draws.clear();
+        const size_t lines = row.size(), width = lines ? writer.size() / lines : 0;
+        std::vector<uint32_t> index(book.size(), 0u);        // per book slot: its copy among the draws + 1 (0: none yet)
+        std::vector<uint64_t> index_order(book.size(), 0);   // the order of the draw copied there (a slot reused in the frame)
+        for (size_t y = 0, i = 0; y < lines; ++y) {
+            if (!sampled[y]) {
+                std::fill_n(writer.begin() + i, width, uint32_t(kHidden)); std::fill_n(under.begin() + i, width, uint32_t(kUnknown)); std::fill_n(pen.begin() + i, width, uint16_t(0));
+                i += width; continue;
+            }
+            const uint64_t then = line_order[y];
+            uint32_t last_id = 0, last = 0;   // a line's pixels mostly share one writer
+            const auto copy = [&](uint32_t id) {
+                if (id < kFirst) return id;
+                if (id == last_id) return last;
+                const size_t slot = id - kFirst; const Draw* d = &book[slot];
+                if (d->order > then) for (auto r = replaced.rbegin(); r != replaced.rend(); ++r) if (r->first == id && r->second.order <= then) { d = &r->second; break; }   // the slot was reused after this line
+                uint32_t& at = index[slot];
+                if (at && index_order[slot] != d->order) at = 0;
+                if (!at) { draws.push_back(*d); at = uint32_t(draws.size()); index_order[slot] = d->order; }
+                last_id = id; last = kFirst + at - 1;
+                return last;
+            };
+            for (size_t x = 0; x < width; ++x, ++i) {
+                const uint32_t below = under[i]; under[i] = kUnknown;
+                if (writer[i] < kFirst) continue;
+                writer[i] = copy(writer[i]);
+                if (draws[writer[i] - kFirst].cls == Class::shadow) under[i] = copy(below);
+            }
+        }
+        for (const uint32_t i : generated) writer[i] = kGenerated;
+        Mark();
+        count = {};
+        for (const uint32_t w : writer) ++count[std::min<uint32_t>(w, kFirst)];
+        book.clear(); replaced.clear(); generated.clear();
+    }
 };
-// The scanout's side of a Frame being sampled: a line at a time, the records it names copied in (ids are reused after a
-// sweep, a frame's draws are not).
+// The scanout's side of a Frame being sampled: a line at a time, the book's ids as they are (Frame::raw). Naming the
+// draws, Mark and the counts wait for Frame::Resolve, on the thread that reads the frame, not the game's.
 struct Sampler {
     Frame work;
-    std::vector<uint32_t> index;   // per book slot (id - kFirst): its copy among the frame's draws + 1 (0: none yet)
-    std::vector<uint64_t> index_order;   // per book slot: the order of the draw copied there (index's, when not 0)
-    uint32_t last_id = 0, last = 0; decltype(Draw::order) last_order{};   // Copy's last answer (last_id 0: none)
     bool valid = false;
-    void Begin(size_t pixels, unsigned lines) {
-        work.draws.clear(); std::fill(index.begin(), index.end(), 0u); last_id = 0;
+    void Begin(const Book& b, size_t pixels, unsigned lines) {
+        b.logging = true; b.replaced.clear();
+        work.raw = true; work.draws.clear(); work.generated.clear();
         work.stain.clear(); work.stains.clear(); work.stain_order = 0; work.stain_shade = 256;
-        work.writer.assign(pixels, kHidden); work.under.assign(pixels, kUnknown); work.pen.assign(pixels, 0); work.row.assign(lines, 0);
+        work.writer.resize(pixels); work.under.resize(pixels); work.pen.resize(pixels);   // a sampled line writes all of its own; Resolve fills the others
+        work.row.assign(lines, 0); work.line_order.assign(lines, 0); work.sampled.assign(lines, 0);
         valid = true;
     }
-    // One pixel of the frame: its writer in the book (shown: not masked), and the writer under it when it is a shadow.
-    // Called for every wide pixel: inlined, the common case (the pixel before's writer) makes no call.
-    __attribute__((always_inline)) inline void Pixel(const Book& b, size_t dest, uint32_t id, uint16_t pen, bool shown, uint32_t under = kUnknown) {
-        work.pen[dest] = pen;
-        if (!shown) { work.writer[dest] = uint32_t(kHidden); return; }
-        work.writer[dest] = Copy(b, id);
-        if (id >= kFirst && b.shadows[id - kFirst]) work.under[dest] = Copy(b, under);
+    // A line begins: its layer row. Its pixels all follow (Pixel), before the game draws again.
+    void Row(const Book& b, size_t y, uint16_t row) { work.row[y] = row; work.line_order[y] = b.order; work.sampled[y] = 1; }
+    // One pixel of the frame: its writer in the book (shown: not masked) and the writer under it.
+    __attribute__((always_inline)) inline void Pixel(const Book&, size_t dest, uint32_t id, uint16_t pen, bool shown, uint32_t under = kUnknown) {
+        work.pen[dest] = pen; work.writer[dest] = shown ? id : uint32_t(kHidden); work.under[dest] = under;
     }
-    // The frame's name for a book's writer: kFirst + its copy among the frame's draws (ids are reused after a sweep).
-    // The pixel before's writer (a line's pixels mostly share one): its copy while the book's slot holds the same draw.
-    __attribute__((always_inline)) inline uint32_t Copy(const Book& b, uint32_t id) {
-        if (id < kFirst) return id;
-        if (id == last_id && b.orders[id - kFirst] == last_order) return last;
-        return Find(b, id);
-    }
-    __attribute__((noinline)) uint32_t Find(const Book& b, uint32_t id) {
-        const size_t slot = id - kFirst; const uint64_t order = b.orders[slot];
-        if (slot >= index.size()) { index.resize(slot + 1, 0u); index_order.resize(slot + 1, 0); }
-        uint32_t& at = index[slot];
-        if (at && index_order[slot] != order) at = 0;   // the id was reused
-        if (!at) { work.draws.push_back(b.At(id)); at = uint32_t(work.draws.size()); index_order[slot] = order; }
-        last_id = id; last_order = order; last = kFirst + at - 1;
-        return last;
-    }
+    // The pixel is the presenter's (a stain, a soft side), no draw's: kGenerated once its draw is named.
+    void Generated(size_t dest) { work.generated.push_back(uint32_t(dest)); }
     // The frame is complete: it becomes `to` (a frame begun before a load is no record).
-    void Complete(uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}, bool fight = false) {
-        if (!valid) { to.serial = 0; return; }
+    void Complete(const Book& b, uint64_t serial, Frame& to, std::vector<Context>&& contexts = {}, bool fight = false) {
+        // No record: begun before a load, or the book is not the one Begin saw (a load or Enable since: its ids name nothing).
+        if (!valid || !b.logging) { b.logging = false; valid = false; to.serial = 0; return; }
+        b.logging = false;
         work.contexts = std::move(contexts); work.fight = fight;
-        work.Mark();
-        work.count = {};
-        for (const uint32_t w : work.writer) ++work.count[std::min<uint32_t>(w, kFirst)];
+        work.book = b.slots; work.replaced.swap(b.replaced);
         work.serial = serial; std::swap(work, to); valid = false;
     }
 };

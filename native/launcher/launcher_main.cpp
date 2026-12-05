@@ -118,6 +118,8 @@ constexpr int launcherTab=3,controlsTab=6,tabCount=7;
 constexpr int fightersControl=295; // UTILITIES of MK1, native MK2 and MK3: fighters drawn at 8x in the Remastered edition (Backend::fightersNote)
 constexpr int finishControl=296,leaveControl=297; // closing while 8x poses are being drawn: finish them and then close, or close now (App::finishing)
 constexpr int fightersHoldControl=298; // PAUSE / RESUME on the Play page's 8x fighter panel (Backend::holdFighters)
+// PREPARE on UTILITIES (Backend::describeArt), then a page with what will be fetched: CONFIRM (Backend::prepareArt) or CANCEL.
+constexpr int artControl=299,artConfirmControl=393,artCancelControl=394;
 // CONTROLS tab cells: 300 + player*50 + column*25 + action (column 0 keyboard, 1 controller); 390 SOCD.
 constexpr int controlCell=300,socdControl=390,runAheadControl=391,trainingControl=392;
 constexpr Rect menuVolumeBox{969,700,166,54},menuMuteBox{1145,700,84,54};
@@ -132,6 +134,7 @@ struct App {
     mk5pad::Devices pads;ULONGLONG nextPadRepeat=0;WORD padDirections=0;
     Config draft{};GameAdjustments draftAdjustments{};
     LauncherPreferences launcher{},draftLauncher{};
+    bool artAsked=false; // the PREPARE page is open over Settings (its lines: backend.art())
     bool editingGame=false,resetScoresPending=false,videoRemastered=false,displayHdr=false;
     mk5controls::Config draftControls;int capture=-1;uint32_t captureHeld=0;
     RECT placement{};std::wstring notice,fightersNote;
@@ -228,6 +231,16 @@ struct App {
     // The games with the shared presenter. MK3's fighter layers also hold blood, fire and fade steps, drawn at 8x like the
     // fighters (the user saw them and asked for the option on 29/11/2026).
     bool fightersAvailable()const{return nativeVideo();}
+    // Hi-Res Art's files: one run at a time, not while a game or a setup runs; CONFIRM once the lines of the describe run are in.
+    bool artPreparable()const{return fightersAvailable()&&!backend.running()&&!backend.art().active&&!backend.art().queued;}
+    bool artConfirmable()const{const auto& a=backend.art();return !a.active&&a.state=="declined"&&!a.lines.empty();}
+    std::wstring artLine()const{   // UTILITIES, under PREPARE: ready, running (step and file count) or how the last run ended
+        const auto& a=backend.art();
+        if(a.active&&a.mode=="hi-res-art"&&(a.step=="packages"||a.step=="weights"))
+            return a.step=="packages"?L"Installing its Python packages (pip shows no progress; minutes)...":L"Fetching the network files: "+std::to_wstring(a.unitsDone)+L" of "+std::to_wstring(a.unitsTotal)+L"...";
+        if(a.state=="failed")return backend.failureText(Backend::artJob)+L" "+backend.failureHint(Backend::artJob);
+        return backend.artReady()?L"Ready: nothing left to prepare. Its files are in fighters_8x/; CHECK verifies them again.":L"Fetches its files after you confirm: shows what, from where and the size.";
+    }
     bool gameVolumeEnabled()const{return nativeVideo();}
     int menuMusicLevel()const{
         const auto& preferences=settings&&category==launcherTab?draftLauncher:launcher;
@@ -404,6 +417,8 @@ struct App {
         controls.clear();
         if(finishing){const float w=layoutWidth();controls.push_back({12,{w-92,0,44,34},true});controls.push_back({13,{w-46,0,44,34},true});
             if(finishing==1){controls.push_back({finishControl,finishBox(false),true});controls.push_back({leaveControl,finishBox(true),true});}return;}
+        if(artAsked){const float w=layoutWidth();controls.push_back({12,{w-92,0,44,34},true});controls.push_back({13,{w-46,0,44,34},true});
+            controls.push_back({artConfirmControl,finishBox(false),artConfirmable()});controls.push_back({artCancelControl,finishBox(true),true});return;}
         if(!settings&&!details&&page==pagePlay){for(int i=0;i<3;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,680},!backend.running()});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});if(fightersHoldable())controls.push_back({fightersHoldControl,fightersHoldBox(),true});}
         if(!settings&&page!=pagePlay)for(const auto& button:pageButtons())controls.push_back({button.id,button.box,button.enabled});
         if(settings){
@@ -413,7 +428,7 @@ struct App {
             if(category==1){controls.push_back({245,{969,350,260,54},selected==2||musicAvailable||draft.remastered});controls.push_back({205,{969,420,260,54},true});controls.push_back({243,{969,490,260,54},false});controls.push_back({244,{969,560,260,54},false});}
             if(category==2){float y=350;for(int id:displayControls()){controls.push_back({id,{969,y,260,54},videoControlEnabled(id)});y+=60;}}
             if(category==4){for(int i=0;i<5;++i)controls.push_back({260+i,{969,350+float(i)*70,260,54},i<3?backend.adjustmentsAvailable():backend.dipSwitchesAvailable()});}
-            if(category==5){controls.push_back({270,{969,350,260,54},gameVolumeEnabled()});controls.push_back({271,{969,420,260,54},backend.adjustmentsAvailable()});if(resetScoresPending){controls.push_back({272,{969,520,125,54},true});controls.push_back({273,{1104,520,125,54},true});}if(fightersAvailable())controls.push_back({fightersControl,{969,610,260,54},true});}
+            if(category==5){controls.push_back({270,{969,350,260,54},gameVolumeEnabled()});controls.push_back({271,{969,420,260,54},backend.adjustmentsAvailable()});if(resetScoresPending){controls.push_back({272,{969,520,125,54},true});controls.push_back({273,{1104,520,125,54},true});}if(fightersAvailable()){controls.push_back({fightersControl,{969,610,260,54},true});controls.push_back({artControl,{969,680,260,54},artPreparable()||backend.art().active});}}
             if(category==launcherTab){
                 std::array<int,5> ids{202,203,204,206,230};
                 for(int i=0;i<5;++i)controls.push_back({ids[size_t(i)],{969,350+float(i)*70,260,54},true});
@@ -544,6 +559,10 @@ struct App {
         if(id==250)video().sync=nativeVideo()?(video().sync+1)%3:(video().sync==0?2:0);
         if(id==251&&nativeVideo())video().highRefresh=!video().highRefresh;
         if(id==fightersControl&&fightersAvailable())draft.video(true).fighters8x=!draft.video(true).fighters8x;
+        if(id==artControl&&settings&&backend.art().active){backend.cancelSetup();notice=backend.status();return;}   // stops the whole run (Job Object)
+        if(id==artControl&&settings&&artPreparable()&&backend.describeArt()){artAsked=true;focus=1;}
+        if(id==artConfirmControl&&artAsked&&artConfirmable()){artAsked=false;focus=0;if(!backend.prepareArt())notice=backend.status();return;}
+        if(id==artCancelControl&&artAsked){artAsked=false;focus=0;if(backend.art().active)backend.cancelSetup();return;}
         if(id==videoFullscreen&&nativeVideo())video().fullscreen=!video().fullscreen;
         if(id==displayPage&&nativeVideo())displayHdr=!displayHdr;
         if(id==hdrMode&&nativeVideo())video().hdr=!video().hdr;
@@ -608,6 +627,7 @@ struct App {
         }
     }
     std::vector<int> actions()const{
+        if(artAsked){if(artConfirmable())return {artConfirmControl,artCancelControl};return {artCancelControl};}
         if(!settings){
             if(page==pagePlay){std::vector<int> a{1,2,3,20,11};if(fightersHoldable())a.push_back(fightersHoldControl);return a;}   // index 3 stays PLAY (focus=3)
             std::vector<int> a;for(const auto& button:pageButtons())if(button.enabled)a.push_back(button.id);
@@ -623,7 +643,7 @@ struct App {
             if(gameVolumeEnabled())a.push_back(270);
             if(backend.adjustmentsAvailable())a.push_back(271);
             if(resetScoresPending){a.push_back(272);a.push_back(273);}
-            if(fightersAvailable())a.push_back(fightersControl);
+            if(fightersAvailable()){a.push_back(fightersControl);if(artPreparable()||backend.art().active)a.push_back(artControl);}
         }else if(category==controlsTab){a=controlCells();a.push_back(socdControl);a.push_back(runAheadControl);a.push_back(trainingControl);}
         else a={202,203,204,206,230,menuVolume,menuMute};
         a.insert(a.end(),{210,211,212});return a;
@@ -631,6 +651,13 @@ struct App {
     void key(WPARAM key){
         invalidate();
         if(finishing){if(finishing==1&&(key==VK_RETURN||key==VK_SPACE))act(finishControl);else if(key==VK_ESCAPE)close();return;}
+        if(artAsked){   // CONFIRM only by its own control: Enter on the focused one, Esc cancels
+            const auto a=actions();focus=std::clamp(focus,0,int(a.size())-1);
+            if(key==VK_LEFT||key==VK_RIGHT||key==VK_TAB||key==VK_UP||key==VK_DOWN)focus=(focus+1)%int(a.size());
+            if(key==VK_RETURN||key==VK_SPACE)act(a[size_t(focus)]);
+            if(key==VK_ESCAPE)act(artCancelControl);
+            return;
+        }
         if(capture>=0){ // the next key binds the cell, Esc cancels; a controller cell takes only Esc here
             const auto [player,column,action]=cell(capture);
             if(key==VK_ESCAPE)notice=L"Unchanged.";
@@ -675,7 +702,7 @@ struct App {
         const WORD edge=buttons&~gamepadButtons;gamepadButtons=buttons;return edge;
     }
     void padActions(WORD edge){
-        if(edge&XINPUT_GAMEPAD_B){if(finishing)close();else if(settings)closeSettings();else if(details){details=false;notice.clear();}return;}
+        if(edge&XINPUT_GAMEPAD_B){if(finishing)close();else if(artAsked)act(artCancelControl);else if(settings)closeSettings();else if(details){details=false;notice.clear();}return;}
         for(auto pair:{std::pair<WORD,int>{XINPUT_GAMEPAD_DPAD_LEFT,VK_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,VK_RIGHT},{XINPUT_GAMEPAD_DPAD_UP,VK_UP},{XINPUT_GAMEPAD_DPAD_DOWN,VK_DOWN},{WORD(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START),VK_RETURN},{XINPUT_GAMEPAD_Y,'S'}})if(edge&pair.first)key(WPARAM(pair.second));
         if(edge&(XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER)){const bool right=(edge&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;if(settings)selectTab((category+(right?1:tabCount-1))%tabCount);else cyclePage(right?1:-1);}
     }
@@ -1061,16 +1088,15 @@ struct App {
         auto& g=*graphics;const Rect r=fightersRect();const float button=fightersHoldable()?fightersHoldBox().w+16:0;
         g.rounded(r,10,{.03f,.03f,.04f,.92f});g.rounded(r,10,p.state==P::drawing?red:p.state==P::failed?gold:panelEdge,1.2f);
         const auto time=p.minutes>=60?std::to_wstring(p.minutes/60)+L" h "+std::to_wstring(p.minutes%60)+L" min":std::to_wstring(p.minutes)+L" min";
-        const std::wstring title=p.state==P::drawing?L"DRAWING NEW FIGHTER POSES AT 8X  /  "+std::wstring(compatibleGames.at(size_t(p.game)).name)
-            :p.state==P::paused?L"8X FIGHTER POSES PAUSED WHILE A GAME RUNS":p.state==P::held?L"8X FIGHTER POSES PAUSED"
-            :p.state==P::ready?L"8X FIGHTER POSES READY":L"8X FIGHTER POSES STOPPED";
+        const std::wstring title=p.state==P::drawing?L"BUILDING "+artTitle()+L"  /  "+std::wstring(compatibleGames.at(size_t(p.game)).name):artTitle()+(
+            p.state==P::paused?L" PAUSED WHILE A GAME RUNS":p.state==P::held?L" PAUSED":p.state==P::ready?L" READY":L" STOPPED");
         // With the game's counts the bar is the share of the frames played that are already 8x: the most seen poses go first.
-        const std::wstring played=p.shown<0?std::wstring():std::to_wstring(p.shown)+L"% of what you played is 8x  /  ";
+        const std::wstring played=p.shown<0?std::wstring():std::to_wstring(p.shown)+L"% of what you played is in "+artName+L"  /  ";
         const std::wstring line=p.state==P::drawing?(p.shown<0?std::to_wstring(p.done)+L" of "+std::to_wstring(p.total)+L" poses":played+std::to_wstring(p.left)+L" poses left")
                 +L"  /  "+(p.minutes?L"about "+time+L" left":std::wstring(L"timing the first pose..."))+(p.shown<0?L"  /  PLAY pauses it until the game closes.":L"  /  PLAY pauses it.")
             :p.state==P::paused?played+std::to_wstring(p.left)+L" poses left: drawing resumes when the game closes."
             :p.state==P::held?played+std::to_wstring(p.left)+L" poses left, shown at 4x until drawn  /  RESUME draws them."
-            :p.state==P::ready?std::to_wstring(p.done)+L" new poses drawn at 8x."+(p.full?L" A game's 8x pictures reached 2 GB: its new poses stay at 4x.":L"")
+            :p.state==P::ready?std::to_wstring(p.done)+L" new poses in "+artName+L"."+(p.full?L" A game's "+std::wstring(artName)+L" reached 2 GB: its new poses stay at 4x.":L"")
             :fightersNote;
         const float split=r.w*.56f,fraction=p.shown>=0?float(p.shown)/100.f:p.total?float(p.done)/float(p.total):0;
         g.text(fit(title,13,split-30),r.x+18,r.y+9,13,gold,1);
@@ -1198,8 +1224,13 @@ struct App {
             g.rounded({969+shift,408,260,4},2,{.14f,.13f,.15f,1});g.rounded({969+shift,408,260.f*draft.gameVolume/100,4},2,red);
             row(271,420,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",L"RESET RANKING",backend.adjustmentsAvailable());
             if(resetScoresPending){g.text(L"Erase this game's saved ranking?",306+shift,535,16,gold,.2f);control(272,{969+shift,520,125,54},L"CONFIRM",true,false,12);control(273,{1104+shift,520,125,54},L"CANCEL",true,false,12);}
-            if(fightersAvailable())row(fightersControl,610,L"8X FIGHTERS",fightersNote.empty()?L"Remastered: a pose is drawn at 8x from the second session it appears in.":fightersNote,draft.video(true).fighters8x?L"ON":L"OFF");
-            g.text(L"Clearing the ranking is separate from SAVE and RESTORE DEFAULTS.",306+shift,723,13,muted,.2f);
+            if(fightersAvailable()){
+                row(fightersControl,610,artTitle(),fightersNote.empty()?L"Remastered: the fighters at 8x, drawn on this PC from a pose's second session. Not the scenery.":fightersNote,draft.video(true).fighters8x?L"FIGHTERS":L"OFF");
+                // With its files in place the row says so: a button still reading PREPARE looked like nothing had been done.
+                const bool prepared=backend.artReady()&&!backend.art().active;
+                row(artControl,680,prepared?artTitle()+L" FILES":L"PREPARE "+artTitle(),fit(artLine(),12,640),backend.art().active?L"CANCEL":prepared?L"CHECK":L"PREPARE",artPreparable()||backend.art().active);
+            }
+            g.text(L"Clearing the ranking is separate from SAVE and RESTORE DEFAULTS.",306+shift,fightersAvailable()?748:723,13,muted,.2f);
         }else if(category==controlsTab){
             // Every game: keyboard keys and controller buttons per player. Controller directions: D-pad, left stick or hat.
             g.text(L"ACTION",306+shift,346,12,muted,1);
@@ -1259,10 +1290,21 @@ struct App {
         if(finishing){   // over everything but the title bar's two buttons
             controls.clear();controls.push_back({12,{width-92,0,44,34},true});controls.push_back({13,{width-46,0,44,34},true});
             g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,.8f});
-            center(finishing==1?L"NEW FIGHTER POSES ARE STILL BEING DRAWN AT 8X":L"FINISHING THE 8X POSES, THEN CLOSING",width/2,440,22,white,1);
+            center(finishing==1?artTitle()+L" IS STILL BEING BUILT":L"FINISHING "+artTitle()+L", THEN CLOSING",width/2,440,22,white,1);
             center(fightersNote,width/2,490,15,muted,.2f);
             if(finishing==1){control(finishControl,finishBox(false),L"FINISH, THEN CLOSE",true,true,14);control(leaveControl,finishBox(true),L"CLOSE NOW",true,false,14);}
             else center(L"Close again to stop: the poses left are kept for the next time.",width/2,575,15,muted,.2f);
+        }
+        if(artAsked){   // what PREPARE fetches, in tools/remaster/provide.py's own words, before CONFIRM
+            controls.clear();controls.push_back({12,{width-92,0,44,34},true});controls.push_back({13,{width-46,0,44,34},true});
+            g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,.88f});
+            const auto& a=backend.art();center(L"PREPARE "+artTitle(),width/2,250,22,white,1);
+            float y=310;
+            if(a.state=="failed")center(fit(backend.failureText(Backend::artJob),15,width-160),width/2,y,15,gold,.2f),center(fit(backend.failureHint(Backend::artJob),13,width-160),width/2,y+30,13,muted,.2f);
+            else if(a.lines.empty())center(L"Reading what it needs...",width/2,y,15,muted,.2f);
+            for(const auto& line:a.lines){const float indent=line.rfind("  ",0)==0?24.f:0.f;   // whole, never cut
+                for(const auto& part:wrap(widen(line),13,width-160-indent)){g.text(part,80+indent,y,13,white,.1f);y+=22;}y+=6;}
+            control(artConfirmControl,finishBox(false),L"CONFIRM",artConfirmable(),true,14);control(artCancelControl,finishBox(true),L"CANCEL",true,false,14);
         }
         g.end(launcher.vsync);
     }

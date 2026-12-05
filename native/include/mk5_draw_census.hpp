@@ -180,4 +180,32 @@ struct ScreenRows {
                      (unsigned long long)(oldest == UINT64_MAX ? 0 : newest - oldest), (unsigned long long)steady);
     }
 };
+// The proof that a change of the record's making changes no record: one hash of a whole Frame, field by field (a Draw has
+// padding), and, with WIDE_RECORD_HASHES=<file>, a line "<frame> <hash>" there for every frame the acceptances see.
+inline uint64_t FrameHash(const Frame& f) {
+    uint64_t h = 14695981039346656037ull;
+    const auto add = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    const auto all = [&](const auto& c) { add(c.size()); for (const auto v : c) add(uint64_t(v)); };
+    for (const uint64_t v : {f.serial, uint64_t(f.fight), f.stain_order, uint64_t(f.stain_shade)}) add(v);
+    all(f.writer); all(f.under); all(f.pen); all(f.row); all(f.fade); all(f.exact); all(f.faded); all(f.shade); all(f.cycled); all(f.cycle); all(f.count); all(f.stain);
+    for (const auto& d : f.differs) all(d);
+    const auto art = [&](const Art& a) { for (const uint64_t v : {uint64_t(a.source), uint64_t(a.palette), uint64_t(a.width), uint64_t(a.height), uint64_t(a.command)}) add(v); };
+    add(f.draws.size());
+    for (const Draw& d : f.draws) {
+        art(d.art);
+        for (const uint64_t v : {uint64_t(d.command), uint64_t(d.x), uint64_t(d.y), uint64_t(d.left), uint64_t(d.right), uint64_t(d.top), uint64_t(d.bottom), uint64_t(d.lrskip), uint64_t(d.xstep),
+                                 uint64_t(d.ystep), uint64_t(d.pal), uint64_t(d.colour), uint64_t(d.booked), uint64_t(d.layer), uint64_t(uint16_t(d.dx)), uint64_t(d.cls), uint64_t(d.fixed), uint64_t(d.frame),
+                                 d.order, d.piece, uint64_t(d.floor.base), uint64_t(uint16_t(d.floor.row)), uint64_t(uint16_t(d.floor.column)), uint64_t(d.floor.width), uint64_t(d.floor.height),
+                                 uint64_t(d.floor.smooth), d.phase, uint64_t(d.cycled)}) add(v);
+    }
+    add(f.stains.size());
+    for (const Stain& s : f.stains) { add(s.key); add(s.width); add(s.height); all(s.argb); }
+    add(f.contexts.size());
+    for (const Context& c : f.contexts) { add(c.key); add(c.width); add(c.height); all(c.argb); add(uint64_t(uint32_t(c.list))); art(c.art); add(uint64_t(uint32_t(c.world))); add(uint64_t(uint32_t(c.row))); }
+    return h;
+}
+inline void HashLine(const Frame& f, uint64_t frame) {
+    static std::FILE* const file = [] { const char* to = std::getenv("WIDE_RECORD_HASHES"); return to ? std::fopen(to, "a") : nullptr; }();   // appended: a list of replays is a process each
+    if (file) { std::fprintf(file, "%llu %016llx\n", (unsigned long long)frame, (unsigned long long)FrameHash(f)); std::fflush(file); }
+}
 }

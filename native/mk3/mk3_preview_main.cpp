@@ -486,7 +486,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             if (widescreen && s.wide_presentation.size() == size_t(mk3::Scanout::kWideWidth) * mk3::Scanout::kFrameHeight) {
                 auto boxes = frame_boxes;   // the world's boxes move with the window
                 for (auto& box : boxes) box.x += mk5wide::kWideMargin - s.wide_shift;
-                window->Present(s.wide_presentation, mk3::Scanout::kWideWidth, mk3::Scanout::kFrameHeight, s.wide_backdrop, s.wide_fighters, boxes, s.draw_frame());
+                window->Present(s.wide_presentation, mk3::Scanout::kWideWidth, mk3::Scanout::kFrameHeight, s.wide_backdrop, s.wide_fighters, boxes, s.draw_record());
                 return;
             }
             window->Present(shown, mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight, backdrop_shown, fighters_shown, frame_boxes);   // paced to the 146234-clock raster
@@ -599,6 +599,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                             std::printf(",\"floor\":[%d,%d,%d,%d,%d,%d,%d]", v.slot, v.plane, v.world, v.world_line, v.first, v.at_world, int(v.unknown));
                         // The draw record (TRIUNIT_DRAW_RECORD): the frame rebuilt from it: draws, differ, unplaced, pixels per writer.
                         if (const auto& f = s.draw_frame(); f.serial) {
+                            mk5draw::HashLine(f, s.frames);   // WIDE_RECORD_HASHES
                             uint64_t unplaced = 0;
                             const uint64_t differ = Rebuild(f, b.o.blitter.gfx, unplaced);
                             std::printf(",\"record\":[%zu,%llu,%llu", f.draws.size(), (unsigned long long)differ, (unsigned long long)unplaced);

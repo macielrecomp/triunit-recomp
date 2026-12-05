@@ -246,21 +246,39 @@ constexpr const wchar_t* fighterGames[]={L"mk1",L"mk2",L"mk3"};   // by Backend'
 bool fighterNetworksPresent(const fs::path& root){
  try{for(const auto* name:fighterNetworks)if(!ordinary(fightersFolder(root)/name))return false;return true;}catch(...){return false;}
 }
+// The pending files the tool draws (sprites.py's queue): a scenery block waits until a frame showed it (a line in seen.txt)
+// and a fighter layer counted there waits for rareFrames frames; a layer without a line is drawn.
 size_t pendingPoses(const fs::path& folder){
- size_t poses=0;std::error_code failed;
- for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))++poses;
+ std::set<std::string> layers,blocks;std::error_code failed;
+ for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
+  (file->path().extension()==L".piece"?blocks:layers).insert(file->path().stem().string());
+ size_t poses=layers.size();
+ std::ifstream counts(folder/L"seen.txt");std::string key;uint64_t frames=0;
+ while(counts>>key>>frames){poses+=frames&&blocks.count(key);poses-=frames<mklauncher::rareFrames&&layers.count(key);}
  return poses;
 }
-// The share (percent) of the fighter frames played, in every game, whose pose already has its 8x picture: <game>/seen.txt
-// (the game's frames per pose) less the poses still pending. -1 before any game wrote it.
-// shortcut: a pose the game did not leave pending (its cap of 4096) counts as drawn.
+// The share (percent) of the frames played, in every game, that already have their 8x picture, of those that can have one:
+// <game>/seen.txt (the game's frames per key) over the keys with a picture or pending. A key with neither (a block whose
+// context the game never left) is in neither number. -1 before any game wrote it.
+// The frames of the keys with a picture or pending stay the same while the tool draws (a key goes from one to the other),
+// so a folder's pictures (about 10 thousand a game, 10 ms) are listed again only when its seen.txt changes. Every file
+// of the folder is taken by its name as a key's picture: the others (seen.txt, pending) are no key.
 int playedShare(const fs::path& root){
+ static std::map<fs::path,std::pair<fs::file_time_type,uint64_t>> drawable;
  uint64_t all=0,missing=0;
  for(const auto* name:fighterGames){
-  const auto folder=fightersFolder(root)/name;std::set<std::string> left;std::error_code failed;
+  const auto folder=fightersFolder(root)/name;std::error_code failed;
+  const auto written=fs::last_write_time(folder/L"seen.txt",failed);if(failed)continue;
+  std::set<std::string> left,drawn;
   for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))left.insert(file->path().stem().string());
-  std::ifstream counts(folder/L"seen.txt");std::string key;uint64_t frames=0;
-  while(counts>>key>>frames){all+=frames;if(left.count(key))missing+=frames;}
+  auto& kept=drawable[folder];const bool fresh=kept.first!=written;
+  if(fresh){
+   kept={written,0};
+   for(fs::directory_iterator file(folder,failed),end;!failed&&file!=end;file.increment(failed))drawn.insert(file->path().stem().string());
+  }
+  std::ifstream counts(folder/L"seen.txt");std::string key;uint64_t frames=0,waiting=0;
+  while(counts>>key>>frames){const bool waits=left.count(key)!=0;if(waits)waiting+=frames;if(fresh&&(waits||drawn.count(key)))kept.second+=frames;}
+  all+=kept.second;missing+=std::min(waiting,kept.second);
  }
  return all?int((all-missing)*100/all):-1;
 }
@@ -341,7 +359,9 @@ Mk3Spec mk3Spec(const fs::path& root,bool verifyPayload){
 namespace {
 const fs::path setupFoldersFile=L"build/native/launcher-profile/setup.cfg";
 std::string setupId(size_t game){const std::wstring id=mklauncher::compatibleGames.at(game).setupId;return {id.begin(),id.end()};}
-fs::path setupProgress(const fs::path& root,size_t game){return root/L"logs"/(L"setup-"+std::wstring(mklauncher::compatibleGames.at(game).setupId)+L".progress.json");}
+// The file names keep "fighters-8x" (internal, like the folder) whatever the name the user reads.
+std::wstring setupName(size_t game){return game==mklauncher::Backend::artJob?L"fighters-8x":mklauncher::compatibleGames.at(game).setupId;}
+fs::path setupProgress(const fs::path& root,size_t game){return root/L"logs"/(L"setup-"+setupName(game)+L".progress.json");}
 // PATH as Windows has it saved (system, then user): folders added after this process or the launcher that started it
 // began (Python or MSYS2 just installed) are appended to this process's PATH, so the lookups below and the setup see them.
 void refreshPath(){
@@ -433,15 +453,15 @@ Backend::~Backend(){if(process_)CloseHandle(process_);if(setupProcess_)CloseHand
 // Closing the job ends a run still going (kill on close); the poses it did not reach stay pending.
 void Backend::stopFighters(){for(HANDLE* handle:{&fightersProcess_,&fightersJob_})if(*handle){CloseHandle(*handle);*handle=nullptr;}}
 std::wstring Backend::fightersNote()const{
- if(!fighterNetworksPresent(root_))return L"Needs RealESRGAN_x4plus.pth and realesr-general-x4v3.pth in fighters_8x/.";
+ if(!fighterNetworksPresent(root_))return L"Needs its files: PREPARE "+artTitle()+L" below.";
  if(fightersPython(root_).empty())return L"Needs Python on PATH to draw new poses; until then they stay at 4x.";
  if(fightersProcess_){
   const auto p=fightersProgress();
-  return L"Drawing new poses at 8x: "+std::to_wstring(p.left)+L" left"+(p.minutes?L", about "+std::to_wstring(p.minutes)+L" min":L"")+L". A game or closing the launcher pauses it.";
+  return L"Building "+std::wstring(artName)+L": "+std::to_wstring(p.left)+L" left"+(p.minutes?L", about "+std::to_wstring(p.minutes)+L" min":L"")+L". A game or closing the launcher pauses it.";
  }
- if(fightersHeld_)return L"Paused: RESUME on the Play page draws the "+std::to_wstring(fightersProgress().left)+L" poses left at 8x.";
- if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (Python packages?).";
- return fightersEnd_[size_t(gameIndex_)]==2?L"This game's 8x pictures reached 2 GB: new poses stay at 4x.":L"";
+ if(fightersHeld_)return L"Paused: RESUME on the Play page builds the "+std::to_wstring(fightersProgress().left)+L" poses left in "+artName+L".";
+ if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (PREPARE "+artTitle()+L" below?).";
+ return fightersEnd_[size_t(gameIndex_)]==2?L"This game's "+std::wstring(artName)+L" reached 2 GB: new poses stay at 4x.":L"";
 }
 // shortcut: the queue's total restarts with each launcher and after each game, so done counts only since then.
 Backend::FightersProgress Backend::fightersProgress()const{
@@ -453,26 +473,28 @@ Backend::FightersProgress Backend::fightersProgress()const{
  p.total=std::max(fightersTotal_,p.left);p.done=p.total-p.left;p.game=fightersGame_;p.shown=playedShare(root_);
  if(fightersProcess_){
   p.state=p.drawing;
-  // The time left, from this run's own pace; nothing is said before its first pose is done.
-  const size_t done=fightersPoses_>here?fightersPoses_-here:0;
-  if(done)p.minutes=size_t(p.left*(GetTickCount64()-fightersStarted_)/done/60000+1);
+  // The time left at the pace of this queue's runs (one per game's folder), the one going included; nothing is said before
+  // its first pose is done.
+  p.minutes=minutesLeft(p.left,fightersDrawn_+(fightersPoses_>here?fightersPoses_-here:0),fightersSpent_+GetTickCount64()-fightersStarted_);
  }else if(fightersHeld_&&p.left)p.state=p.held;
  else if(fightersFailed_)p.state=p.failed;
  else if(fightersTotal_&&p.left)p.state=process_?p.paused:p.idle;
  else if(fightersTotal_&&fightersReady_&&GetTickCount64()-fightersReady_<p.readyMs)p.state=p.ready;   // then the panel leaves
  return p;
 }
-// The first game's folder with poses pending and no run ended since a game closed. A run that failed is tried again; without
-// the files or a Python none starts.
+// The selected game's folder first (the one just played), then the others: one with poses pending and no run ended since a
+// game closed. From MK1 on every time, a long MK1 queue kept the other two games without a new picture (seen 05/12/2026).
+// A run that failed is tried again; without the files or a Python none starts.
 // shortcut: a game whose option was turned off still has its leftover poses drawn, read each game's settings if that bothers.
 void Backend::drawFighters(){
  try{
-  if(fightersProcess_||process_||fightersHeld_)return;
+  if(fightersProcess_||process_||fightersHeld_||(setupProcess_&&activeSetup_.game==artJob&&!activeSetup_.verify))return;
   fightersFailed_=false;const auto python=fightersPython(root_);if(python.empty()||!fighterNetworksPresent(root_))return;
-  for(int game=0;game<3;++game){
+  for(int turn=0;turn<3;++turn){
+   const int game=(gameIndex_+turn)%3;
    const auto folder=fightersFolder(root_)/fighterGames[game];const size_t poses=fightersEnd_[size_t(game)]?0:pendingPoses(folder);
    if(!poses)continue;
-   if(fightersEnd_==std::array<int,3>{}){fightersTotal_=0;for(const auto* name:fighterGames)fightersTotal_+=pendingPoses(fightersFolder(root_)/name);}   // a new queue
+   if(fightersEnd_==std::array<int,3>{}){fightersTotal_=fightersDrawn_=fightersSpent_=0;for(const auto* name:fighterGames)fightersTotal_+=pendingPoses(fightersFolder(root_)/name);}   // a new queue
    const auto log=root_/L"logs/fighters-8x.log";
    fightersProcess_=spawnSetup(root_,python+L" -B -m tools.remaster.sprites "+quote(folder.wstring())+L" "+quote(fightersFolder(root_).wstring()),log,log,fightersJob_);
    fightersGame_=game;fightersPoses_=poses;fightersStarted_=GetTickCount64();return;
@@ -497,7 +519,7 @@ bool Backend::acknowledgeRoms(bool value){
  if(saveSetupFolders())return true;
  acknowledged_=before;status_=L"Could not save the confirmation.";return false;
 }
-fs::path Backend::setupLog(int index)const{return root_/L"logs"/(L"setup-"+std::wstring(compatibleGames.at(size_t(index)).setupId)+L".log");}
+fs::path Backend::setupLog(int index)const{return root_/L"logs"/(L"setup-"+setupName(size_t(index))+L".log");}
 namespace {
 // Text of setup.py shown as is only when it is one short plain sentence (never a JSON dump, traceback or path list).
 bool plain(const std::string& text){return !text.empty()&&text.size()<=200&&text.find_first_of("{}[]\r\n")==std::string::npos;}
@@ -571,14 +593,23 @@ bool Backend::setRomFolder(int index,const fs::path& folder){
  }catch(const std::exception& error){status_=L"Folder refused: "+nativeError(error.what());return false;}
 }
 bool Backend::queueSetup(int index,bool verifyOnly){
- if(index<0||index>2)return false;
+ if(index<0||index>artJob)return false;
  auto& game=setupGames_[size_t(index)];
- if(!acknowledged_){status_=L"Confirm on the Legal page that you own the original ROM files.";return false;}
+ if(index<artJob&&!acknowledged_){status_=L"Confirm on the Legal page that you own the original ROM files.";return false;}
  if(running()){status_=L"Close the game before preparing files.";return false;}
- if(game.folder.empty()){status_=L"Choose the ROM folder of this game.";return false;}
+ if(index<artJob&&game.folder.empty()){status_=L"Choose the ROM folder of this game.";return false;}
  if(game.queued||game.active){status_=L"This game is already in the setup; wait or cancel.";return false;}
- game.queued=true;game.mode=verifyOnly?"verify":"setup";game.state="queued";game.step.clear();game.message.clear();
+ game.queued=true;game.mode=index==artJob?"hi-res-art":verifyOnly?"verify":"setup";game.state="queued";game.step.clear();game.message.clear();
  setupQueue_.push_back({index,verifyOnly});pollSetup();return true;
+}
+bool Backend::describeArt(){setupGames_[artJob].lines.clear();return queueSetup(artJob,true);}
+// CONFIRM answers only the lines a describe run just showed: the consent covers what they say.
+bool Backend::prepareArt(){
+ if(art().state!="declined"||art().lines.empty()){status_=std::wstring(artName)+L": read what will be fetched first.";return false;}
+ return queueSetup(artJob,false);
+}
+bool Backend::artReady()const{
+ try{return fighterNetworksPresent(root_)&&ordinary(fightersFolder(root_)/L"python/Scripts/python.exe");}catch(...){return false;}
 }
 void Backend::checkRequirements(){
  if(activeSetup_.game==-1&&setupProcess_)return;
@@ -625,14 +656,21 @@ void Backend::startSetupJob(SetupJob job){
  }
  auto& game=setupGames_[size_t(job.game)];game.queued=false;
  if(interpreter_.empty())throw std::runtime_error("Python 3 was not found on PATH");
- unlinked(game.folder);if(!fs::is_directory(game.folder))throw std::runtime_error("ROM folder not found");
+ const bool art=job.game==artJob;
+ if(!art){unlinked(game.folder);if(!fs::is_directory(game.folder))throw std::runtime_error("ROM folder not found");}
  const auto progress=setupProgress(root_,size_t(job.game));unlinked(progress);DeleteFileW(progress.c_str());
- std::wstring command=interpreter_+L" -I "+script+L" --game "+compatibleGames[size_t(job.game)].setupId+L" --roms "+
+ // Hi-Res Art: the 8x drawing stops while its environment (fighters_8x/python) is made; drawFighters waits for the end.
+ // shortcut: it runs with the setup's Python (the first >= 3.12); with a newer one first on PATH and 3.13 only behind py.exe
+ // the run asks to install 3.13; try py -3.13 / -3.12 here if users meet it.
+ if(art&&!job.verify)stopFighters();
+ std::wstring command=art?interpreter_+L" -I "+script+L" --fighters-8x --progress "+quote(progress.wstring())+(job.verify?L"":L" --accept-download"):
+                      interpreter_+L" -I "+script+L" --game "+compatibleGames[size_t(job.game)].setupId+L" --roms "+
                       quote(game.folder.wstring())+L" --progress "+quote(progress.wstring())+(job.verify?L" --verify-only":L"");
  setupProcess_=spawnSetup(root_,command,setupLog(job.game),setupLog(job.game),setupJob_);
  activeSetup_=job;nextSetupRead_=0;
- game.active=true;game.state="running";game.step="verify";game.message.clear();game.code.clear();game.hint.clear();game.detail.clear();game.unitsDone=game.unitsTotal=0;game.elapsed=0;
- status_=job.verify?L"Checking the ROM files...":L"Setup running: checking the ROM files and generating the game on this machine...";
+ game.active=true;game.state="running";game.step=art?"python":"verify";game.message.clear();game.code.clear();game.hint.clear();game.detail.clear();game.unitsDone=game.unitsTotal=0;game.elapsed=0;
+ status_=art?std::wstring(artName)+(job.verify?L": reading what it needs...":L": fetching and installing its files..."):
+         job.verify?L"Checking the ROM files...":L"Setup running: checking the ROM files and generating the game on this machine...";
 }
 void Backend::finishSetup(DWORD code){
  const auto job=activeSetup_;activeSetup_={-1,false};
@@ -660,9 +698,16 @@ void Backend::finishSetup(DWORD code){
  auto& game=setupGames_[size_t(job.game)];game.active=false;
  if(setupCancelled_){game.state="cancelled";game.message="Cancelled";}
  else if(code==0){game.state="done";if(game.mode=="setup")game.verified=true;}
+ else if(job.game==artJob&&job.verify&&game.state=="declined"){}   // described, nothing fetched: CONFIRM or CANCEL next
  else if(game.state!="failed"||game.code.empty()){
   game.state="failed";game.code="internal";game.detail=(game.message.empty()?"":game.message+"; ")+"setup.py exit code "+std::to_string(code);
   game.message="The setup stopped unexpectedly.";game.hint.clear();}
+ if(job.game==artJob){
+  status_=std::wstring(artName)+(game.state=="declined"?L": CONFIRM fetches what is listed.":game.state=="done"?L": ready.":
+                                  game.state=="cancelled"?L": cancelled.":L": "+failureText(artJob));
+  if(!job.verify)drawFighters();   // the poses left, now with its environment
+  return;
+ }
  refreshSetupEstimate(job.game);
  const std::wstring name=compatibleGames[size_t(job.game)].title;
  status_=game.state=="done"?(game.mode=="verify"?name+L": ROM files verified.":name+L": ready to play."):
@@ -675,6 +720,8 @@ void Backend::readSetupProgress(int index){
  game.code=text(value,"code");game.hint=text(value,"hint");game.detail=text(value,"detail");
  game.elapsed=number(value,"elapsed");game.unitsDone=game.unitsTotal=0;
  if(const auto* units=member(value,"units",tinyjson::Value::Object)){game.unitsDone=int(number(*units,"done"));game.unitsTotal=int(number(*units,"total"));}
+ if(const auto* lines=member(value,"lines",tinyjson::Value::Array)){
+  game.lines.clear();for(const auto& line:lines->items)if(line.kind==tinyjson::Value::String)game.lines.push_back(line.text);}
  if(const auto* report=member(value,"report",tinyjson::Value::Object)){
   game.files.clear();game.checks.clear();game.program=text(*report,"program");
   if(const auto* files=member(*report,"files",tinyjson::Value::Array))
@@ -1044,6 +1091,8 @@ void Backend::inspectGame(){
 void Backend::poll(){
  if(fightersProcess_&&WaitForSingleObject(fightersProcess_,0)==WAIT_OBJECT_0){
   DWORD code=1;GetExitCodeProcess(fightersProcess_,&code);stopFighters();
+  const size_t left=pendingPoses(fightersFolder(root_)/fighterGames[fightersGame_]);
+  fightersDrawn_+=fightersPoses_>left?fightersPoses_-left:0;fightersSpent_+=GetTickCount64()-fightersStarted_;   // the queue's pace
   if(code==0||code==2){fightersEnd_[size_t(fightersGame_)]=code?2:1;drawFighters();if(!fightersProcess_&&!fightersFailed_)fightersReady_=GetTickCount64();}   // then the next game's folder
   else fightersFailed_=true;
  }
@@ -1052,7 +1101,7 @@ void Backend::poll(){
  if(wait==WAIT_OBJECT_0){DWORD code=ERROR_GEN_FAILURE;if(!GetExitCodeProcess(process_,&code))code=ERROR_GEN_FAILURE;CloseHandle(process_);process_=nullptr;processId_=0;gameWindow_=nullptr;gameExecutable_.clear();stopping_=false;exitCode_=code;
   status_=mk3Native_?(code==0?L"MK3 closed.":L"MK3 closed with an error; the Logs button opens its log."):nativePlayable_?(code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log."):nativeExperiment_?(code==0?(nativeLiveExperiment_?L"Native live test closed.":L"Native test closed."):L"Native test closed with an error; see logs/native-experiment-latest.log."):code==0?L"Game closed.":gameIndex_?L"The game closed with an error; details in "+std::wstring(coreLogs(gameIndex_))+L"/launcher-latest.log.":std::wstring(L"The game closed with an error; the Logs button opens its log.");
   fightersEnd_={};drawFighters();   // the session may have left new poses
-  if(fightersProcess_)status_+=L" Drawing "+std::to_wstring(fightersPoses_)+L" new fighter poses at 8x in the background.";
+  if(fightersProcess_)status_+=L" Building "+std::wstring(artName)+L" for "+std::to_wstring(fightersPoses_)+L" new poses in the background.";
   return;}
  inspectGame();if(stopping_)status_=L"Closing the game and saving its records and CMOS...";else if(gameWindow_)status_=mk3Native_?(mk3Engine_==2?L"MK3 (Remastered) running.":L"MK3 (Original) running."):nativePlayable_?std::wstring(compatibleGames[1].name)+L" running.":nativeExperiment_?(nativeLiveExperiment_?L"Native live test running.":L"Native test running."):std::wstring(compatibleGames[size_t(gameIndex_)].name)+L" running.";
 }

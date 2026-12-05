@@ -13,6 +13,8 @@ layer it has no 8x version of in <folder>/pending and draws it from <folder>/<ke
 `strength` (0 to 1, default STRENGTH) mixes the networks' picture with the sprite enlarged by bicubic alone, the picture the
 game draws without a version, and brings the mix under the two rules again: 1 is the networks' picture.
 A folder holds LIMIT bytes of pictures at most: at it no more are drawn (the layers stay pending) and the command exits 2.
+The command draws a scenery block only once a frame showed it and a fighter layer only once RARE frames did (queue's
+`shown`); the others stay pending.
 """
 import os, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +36,9 @@ BORDER = 8               # mk5draw::kBorder
 PIECE_STRENGTH = .70     # everything but the fighters: the user's choice on 30/11/2026 (fighters stay at STRENGTH)
 LIMIT = 2 << 30  # bytes of pictures a game's folder holds (the user's choice, 29/11/2026): nothing is deleted to make room,
                  # because only the game knows which pictures it draws and the oldest are the commonest poses
+RARE = 3   # frames (launcher_backend.hpp's rareFrames): the command draws no fighter layer seen in fewer. On 05/12/2026
+           # 2,122 of the 3,781 layers pending in the user's three games had 1 or 2 frames: 0.02% of the frames counted
+           # in seen.txt, and over half an hour of drawing (0.9 s a layer)
 
 
 WORKERS = max(1, min(4, (os.cpu_count() or 2) - 1))   # 4: 1.10 s a pose, 7: 1.03 s and 1.2 GB of memory (30/11/2026, RTX 4070 Ti SUPER)
@@ -50,11 +55,19 @@ def seen(folder):
     return {row[0]: int(row[1]) for row in rows if len(row) == 2 and row[1].isdigit()}
 
 
-def queue(folder):
-    """The pending layers, the ones seen in the most frames first: a few minutes of drawing cover most of the screen."""
+def queue(folder, shown=False):
+    """The pending layers, the ones seen in the most frames first: a few minutes of drawing cover most of the screen.
+    `shown`: without the scenery blocks no frame showed yet (no line in seen.txt). A game from before LargeStore::Hold left
+    a block's context when the block entered its list, on screen or not, and from a third to two thirds of them are never
+    shown in a session (plan 2026-12-04, P0). They stay pending: one shown later is drawn after that session, so it is at
+    4x during it. So does a block shown in a session that ended without writing seen.txt, until one that writes it shows it.
+    Nor the fighter layers seen in fewer than RARE frames over every session: they stay pending, at 4x, until seen more.
+    A layer without a line (a session that did not write seen.txt) is drawn."""
     frames = seen(folder)
     pending = Path(folder) / 'pending'
-    return sorted([*pending.glob('*.layer'), *pending.glob('*.piece')], key=lambda p: (-frames.get(p.stem, 0), p.name))
+    blocks = (p for p in pending.glob('*.piece') if not shown or frames.get(p.stem))
+    layers = (p for p in pending.glob('*.layer') if not shown or frames.get(p.stem, RARE) >= RARE)
+    return sorted([*layers, *blocks], key=lambda p: (-frames.get(p.stem, 0), p.name))
 
 
 def plain(rgb, alpha):
@@ -111,13 +124,14 @@ def piece(argb, large=None, light=None, strength=PIECE_STRENGTH):
     return np.rint(np.dstack([part, cover]) * mine[:, :, None] * 255).astype(np.uint8)
 
 
-def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT, workers=WORKERS):
+def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT, workers=WORKERS, shown=False):
     """Each layer in <folder>/pending (little-endian 32-bit words: MAGIC, width, height, then ARGB pixels) becomes
     <folder>/<same name>.png, colour times coverage and coverage at 8x with KEEP pixels of border, and leaves pending.
     PNG: the game's window already reads it (WIC), and a sprite's empty border and flat areas pack to a fraction of raw.
     `strength`: see matte. Without networks the picture is plain bicubic: the stand-in of tools/remaster/acceptance.py,
     which needs no weight file. It stops, leaving the rest pending, once the folder's pictures reach `limit` bytes.
-    `workers` layers are drawn at once (threads: the rules run on the processor's cores while the GPU runs a network)."""
+    `workers` layers are drawn at once (threads: the rules run on the processor's cores while the GPU runs a network).
+    `shown`: see queue (the command's rule; without it every pending file is drawn, as the acceptance harness needs)."""
     if not 0 <= strength <= 1: raise ValueError('strength must be from 0 to 1')
     held = [used(folder)]; lock = threading.Lock()
 
@@ -142,12 +156,12 @@ def convert(folder, large=None, light=None, strength=1.0, limit=LIMIT, workers=W
             partial.replace(target); path.unlink(); held[0] += target.stat().st_size
         return 1
 
-    with ThreadPoolExecutor(workers) as pool: return sum(pool.map(draw, queue(folder)))
+    with ThreadPoolExecutor(workers) as pool: return sum(pool.map(draw, queue(folder, shown)))
 
 
 if __name__ == '__main__':
     import sys
     from .networks import nets
-    if used(sys.argv[1]) < LIMIT:   # a full folder is told before the networks are loaded
-        print(convert(sys.argv[1], *nets(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH), 'layers')
+    if used(sys.argv[1]) < LIMIT and queue(sys.argv[1], True):   # a full folder, or nothing to draw, is told before the networks are loaded
+        print(convert(sys.argv[1], *nets(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else STRENGTH, shown=True), 'layers')
     sys.exit(2 if used(sys.argv[1]) >= LIMIT else 0)   # 2: the folder is full (the launcher's note says so)

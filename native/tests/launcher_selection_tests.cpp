@@ -203,15 +203,22 @@ int wmain(int argc,wchar_t** argv){
    verify(std::find(utilities.begin(),utilities.end(),fightersControl)!=utilities.end(),"8x fighters are offered for MK1 and native MK2");
    verify(!app.draft.video(true).fighters8x,"8x fighters are off by default");
    app.act(fightersControl);verify(app.draft.video(true).fighters8x,"the control turns them on");
+   // PREPARE opens the page of what will be fetched; without its lines (here no setup.py) only CANCEL is offered.
+   verify(std::find(utilities.begin(),utilities.end(),artControl)!=utilities.end(),"PREPARE is on UTILITIES");
+   app.act(artControl);verify(app.artAsked&&app.actions()==std::vector<int>{artCancelControl},"no CONFIRM before the lines are shown");
+   app.act(artConfirmControl);verify(app.artAsked,"a CONFIRM not offered does nothing");
+   app.key(VK_ESCAPE);verify(!app.artAsked&&app.settings,"Esc cancels the page and stays in Settings");
    app.act(212);
   }
+  verify(minutesLeft(10,0,600000)==0&&minutesLeft(0,5,600000)==0,"no pace seen, or nothing left: no time is said");
+  verify(minutesLeft(120,60,60000)==3,"the time left follows the pace seen (2 min, rounded up)");
   {const int chosen=app.selected;app.selected=2;verify(app.fightersAvailable(),"MK3 offers the 8x fighters");app.selected=chosen;}
   app.openSettings();app.act(fightersControl);app.draft.video(false).fighters8x=true;app.backend.config=app.draft;
   verify(app.backend.save()&&app.backend.load()&&app.backend.config.video(true).fighters8x&&!app.backend.config.video(false).fighters8x,
          "8x fighters are saved in the Remastered profile and refused in the Original one");
-  verify(app.backend.fightersNote().find(L"RealESRGAN_x4plus.pth")!=std::wstring::npos,"without the network files the note names them");
+  verify(app.backend.fightersNote().find(L"PREPARE "+artTitle())!=std::wstring::npos,"without the network files the note points to PREPARE");
   fs::create_directories(root/L"fighters_8x");for(const auto* name:{L"RealESRGAN_x4plus.pth",L"realesr-general-x4v3.pth"})std::ofstream(root/L"fighters_8x"/name)<<"fixture";
-  verify(app.backend.fightersNote().find(L"RealESRGAN")==std::wstring::npos,"with both network files the note stops asking for them");
+  verify(app.backend.fightersNote().find(L"PREPARE")==std::wstring::npos,"with both network files the note stops asking for them");
   app.act(212);
   // The poses two games left pending are drawn one folder after the other (the tool is a stand-in that empties the folder
   // and, for MK2, ends as a full folder does); closing meanwhile asks first, and a full folder is said in that game's note.
@@ -220,8 +227,11 @@ int wmain(int argc,wchar_t** argv){
    for(const auto* game:{L"mk1",L"mk2"}){fs::create_directories(root/L"fighters_8x"/game/L"pending");std::ofstream(root/L"fighters_8x"/game/L"pending/a.layer")<<"x";}
    using P=Backend::FightersProgress;verify(app.backend.fightersProgress().state==P::idle,"no queue ran: the Play page shows nothing");
    verify(app.backend.fightersProgress().shown==-1,"no game counted its frames: no share of them");
-   std::ofstream(root/L"fighters_8x/mk1/seen.txt")<<"a 30\nb 10\n";
-   verify(app.backend.fightersProgress().shown==25,"a pending pose's frames are not 8x yet, a drawn one's are");
+   // b has its picture; c has neither picture nor context (it can have none); z is a block no frame showed yet.
+   std::ofstream(root/L"fighters_8x/mk1/seen.txt")<<"a 30\nb 10\nc 60\n";std::ofstream(root/L"fighters_8x/mk1/b.png")<<"x";std::ofstream(root/L"fighters_8x/mk1/pending/z.piece")<<"x";
+   verify(app.backend.fightersProgress().shown==25,"a pending pose's frames are not 8x yet, a drawn one's are, and a key that can have no picture is in neither");
+   {std::ofstream(root/L"fighters_8x/mk1/pending/r.layer")<<"x";std::ofstream(root/L"fighters_8x/mk1/seen.txt",std::ios::app)<<"r "<<rareFrames-1<<"\n";
+    verify(app.backend.fightersProgress().left==2,"a pose seen in a frame or two is not in the queue: the tool leaves it pending");}
    app.backend.holdFighters(true);app.backend.drawFighters();
    {const auto p=app.backend.fightersProgress();verify(!app.backend.drawingFighters()&&p.state==P::held&&p.left==2,"PAUSE holds the queue: nothing is drawn and the panel stays to offer RESUME");}
    verify(Backend(root).fightersProgress().state==P::held,"the pause outlives the launcher");
@@ -238,6 +248,10 @@ int wmain(int argc,wchar_t** argv){
     verify(app.backend.fightersNote().empty(),"MK1's note has nothing to say");
     {const auto p=app.backend.fightersProgress();verify(p.state==P::ready&&p.done==2&&p.total==2&&p.full&&p.shown==100,"the Play page says the poses are ready and a folder is full");}
     app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(L"2 GB")!=std::wstring::npos,"MK2's note says its folder is full");app.backend.selectGame(0,false);
+    {for(const auto* game:{L"mk1",L"mk3"}){fs::create_directories(root/L"fighters_8x"/game/L"pending");std::ofstream(root/L"fighters_8x"/game/L"pending/a.layer")<<"x";}
+     Backend other(root);other.selectGame(2,false);other.drawFighters();
+     verify(other.drawingFighters()&&other.fightersProgress().game==2,"the queue starts with the selected game's folder, not always MK1's");}
+    for(const auto* game:{L"mk1",L"mk3"})fs::remove_all(root/L"fighters_8x"/game/L"pending");
    }}
   std::cout<<"PASS: cabinet selection and rollback; 8x fighters option; 608 individual video values and 404 combined INI round trips across both games and editions; controls tab\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

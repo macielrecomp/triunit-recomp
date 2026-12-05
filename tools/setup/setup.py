@@ -63,7 +63,8 @@ class SetupError(Exception):
 
 DOING=dict(verify='checking the ROM files',stage='copying the ROM files',decoder='building the decoder',
            generate='generating the C++',accept='checking the generated C++',compile='compiling the game',
-           seed='creating the factory settings',install='installing the game')
+           seed='creating the factory settings',install='installing the game',
+           confirm='asking',packages='installing the Python packages',weights='fetching the network files')   # the last three: --fighters-8x
 REPORT_HINT='Open the log for details, or use Copy report and send it to the project.'
 DISK_HINT='Free some space on the drive of this folder and build again.'
 
@@ -73,6 +74,7 @@ def classify(error,step):
     if isinstance(error,SetupError):return error
     if not isinstance(error,Exception) and not (isinstance(error,SystemExit) and isinstance(error.code,str)):return error
     text=str(error).strip()
+    if step=='python':return SetupError('python_version',text,'Then prepare again; in a terminal: py -3.13 tools/setup/setup.py --fighters-8x')   # provide.PYTHONS
     if isinstance(error,OSError) and (error.errno==28 or getattr(error,'winerror',None) in (39,112)):
         return SetupError('disk_full','The disk is full.',DISK_HINT,text)
     if step=='verify':
@@ -452,11 +454,22 @@ def main(argv=None):
     ap.add_argument('--verify-only',action='store_true',help='check every ROM file and report; nothing is written')
     ap.add_argument('--requirements',action='store_true',help='report the Windows, Python and compiler found')
     ap.add_argument('--progress',type=Path,help='JSON file kept at the current step (read by the launcher)')
-    ap.add_argument('--fighters-8x',action='store_true',help='optional: fetch, after asking, the Python packages and network files of the 8x fighters (tools/remaster/provide.py)')
+    ap.add_argument('--fighters-8x',action='store_true',help='optional: fetch, after asking, the Python packages and network files the 8x pictures need (tools/remaster/provide.py)')
+    ap.add_argument('--accept-download',action='store_true',help='with --fighters-8x: the consent given in the launcher (its CONFIRM), instead of typing YES')
     a=ap.parse_args(argv)
     if a.fighters_8x:
         from tools.remaster import provide
-        return provide.provide(ROOT/'fighters_8x')
+        PROGRESS.update(file=a.progress.absolute() if a.progress else None,started=time.perf_counter(),state=dict(mode='hi-res-art',state='running'))
+        try:
+            code=provide.provide(ROOT/'fighters_8x',(lambda _:'YES') if a.accept_download else input,report=progress)
+            if code==0:progress(state='done')
+            return code
+        except BaseException as error:
+            failure=classify(error,PROGRESS['state'].get('step'))
+            if not isinstance(failure,SetupError):progress(state='failed',code='cancelled',message='Cancelled.');raise
+            if failure is not error:traceback.print_exc()
+            print(f'\nFailed [{failure.code}]: {failure.message}'+(f'\n{failure.detail}' if failure.detail else ''),file=sys.stderr)
+            progress(state='failed',code=failure.code,message=failure.message,hint=failure.hint,detail=failure.detail);return 1
     if a.requirements:
         found=requirements();print(json.dumps(found,indent=1));return 0 if found['ok'] else 1
     if not a.game or not a.roms:ap.error('--game and --roms are required')

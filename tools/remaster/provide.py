@@ -3,7 +3,8 @@
     python tools/setup/setup.py --fighters-8x
 
 None of it is in this repository or its releases. The command says what it will fetch and from where, and fetches only
-after the user types YES:
+after the user types YES, or with --accept-download: the launcher's prepare button shows the same lines (the --progress
+file) and runs it so after its CONFIRM:
   fighters_8x/python/   a virtual environment of this Python with PACKAGES, from PyPI; the launcher runs the tool with it
   fighters_8x/<file>    the two Real-ESRGAN weight files, from their author's release pages (ORIGIN); a file is kept only
                         when its SHA-256 is the one in WEIGHTS, and one already there with it is not fetched again
@@ -20,6 +21,8 @@ RELEASE = {'large': 'v0.1.0', 'light': 'v0.2.5.0'}
 # The versions the pictures were approved with (29/11/2026, Python 3.13); onnxruntime-directml runs the networks on the GPU.
 PACKAGES = ('numpy==2.2.3', 'scipy==1.18.1', 'pillow==11.1.0', 'onnx==1.23.2', 'onnxruntime-directml==1.24.4')
 PYTHONS = ((3, 12), (3, 13))   # the Pythons PyPI has every one of those versions for (3.14 has no numpy 2.2.3)
+# The name the user reads (launcher_backend.hpp artName, the same); fighters_8x/, the fighters8x key and MK1_FIGHTERS_8X keep theirs.
+NAME = 'Hi-Res Art'
 
 
 def sha256(path):
@@ -29,28 +32,35 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def provide(folder, accept=input, run=subprocess.run, fetch=urllib.request.urlopen):
+def provide(folder, accept=input, run=subprocess.run, fetch=urllib.request.urlopen, report=lambda step=None, **fields: None):
     """Make <folder>/python and fetch the weight files <folder> lacks, after `accept` (the prompt) answers YES.
-    Returns 0 when everything is there, 1 when the user did not accept; a failed step raises and keeps no partial file."""
+    Returns 0 when everything is there, 1 when the user did not accept; a failed step raises and keeps no partial file.
+    `report` (tools/setup/setup.py progress): the step, the lines shown before the question, and how it ended."""
     folder = Path(folder); python = folder / 'python'
+    report('python')
     if sys.version_info[:2] not in PYTHONS:
-        raise SystemExit('The 8x fighter packages are fixed versions published for Python ' + ' and '.join('%d.%d' % v for v in PYTHONS)
-                         + f'; this is Python {sys.version_info[0]}.{sys.version_info[1]}. Run this command with one of those, for example: py -3.13 tools/setup/setup.py --fighters-8x')
+        raise SystemExit(f'{NAME} needs Python ' + ' or '.join('%d.%d' % v for v in PYTHONS) + ' (its packages are fixed versions); this is Python %d.%d.' % sys.version_info[:2]
+                         + ' Install Python %d.%d from python.org.' % PYTHONS[-1])
+    report('confirm')   # what follows is no version error
     for path in (folder, python):
-        if path.is_symlink() or path.is_junction(): raise SystemExit(f'{path} is a link; the 8x fighter files are not written through one.')
+        if path.is_symlink() or path.is_junction(): raise SystemExit(f'{path} is a link; the {NAME} files are not written through one.')
     missing = [(name, sha, ORIGIN + RELEASE[kind] + '/' + name) for kind, (name, sha) in WEIGHTS.items()
                if not ((folder / name).is_file() and sha256(folder / name) == sha)]
-    print('The 8x fighters (Remastered) need files that are not part of TriUnit Recomp. This will fetch, into', folder, ':')
-    print('  from PyPI (pypi.org), into a Python environment of its own (about 400 MB on disk):', ', '.join(PACKAGES))
-    for name, _, url in missing: print('  from the Real-ESRGAN releases, a network weight file:', url)
-    if missing: print('  The weight files (72 MB) come from their author, who states no licence for them (the code is BSD 3-Clause).')
+    lines = [f'{NAME} needs files that are not part of TriUnit Recomp. This will fetch, into {folder}:',
+             '  from PyPI (pypi.org), into a Python environment of its own (about 400 MB on disk): ' + ', '.join(PACKAGES)]
+    lines += ['  from the Real-ESRGAN releases, a network weight file: ' + url for _, _, url in missing]
+    if missing: lines.append('  The weight files (72 MB) come from their author, who states no licence for them (the code is BSD 3-Clause).')
+    print('\n'.join(lines)); report('confirm', lines=lines)
     try: answer = accept('Type YES to fetch them: ')
     except EOFError: answer = ''
-    if answer.strip() != 'YES': print('Nothing was fetched.'); return 1
+    if answer.strip() != 'YES': print('Nothing was fetched.'); report(state='declined'); return 1
     folder.mkdir(parents=True, exist_ok=True)
+    report('packages')
     run([sys.executable, '-m', 'venv', str(python)], check=True)
     run([str(python / 'Scripts' / 'python.exe'), '-m', 'pip', 'install', '--disable-pip-version-check', *PACKAGES], check=True)
-    for name, sha, url in missing:
+    report('weights')
+    for done, (name, sha, url) in enumerate(missing):
+        report(units=dict(done=done, total=len(missing)))
         partial = folder / (name + '.tmp'); digest = hashlib.sha256()
         try:
             with fetch(url) as source, open(partial, 'wb') as out:
@@ -58,5 +68,5 @@ def provide(folder, accept=input, run=subprocess.run, fetch=urllib.request.urlop
             if digest.hexdigest() != sha: raise SystemExit(f'{name}: the file fetched is not the expected one (SHA-256 differs); it was not kept.')
             partial.replace(folder / name)
         finally: partial.unlink(missing_ok=True)
-    print('Ready. In the app: SETTINGS > UTILITIES > 8X FIGHTERS, Remastered edition.')
+    print(f'Ready. In the app: SETTINGS > UTILITIES > {NAME.upper()}, Remastered edition.')
     return 0

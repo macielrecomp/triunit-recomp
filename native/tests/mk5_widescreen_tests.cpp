@@ -148,6 +148,7 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
         run.wide_hash=Fnv(run.wide_hash,screen.wide_presentation());
         if(const auto& f=screen.draw_frame();f.serial){
             ++run.record_frames;for(size_t k=0;k<f.count.size();++k)run.record_pixels[k]+=f.count[k];
+            mk5draw::HashLine(f,before);   // WIDE_RECORD_HASHES
             if(std::getenv("WIDE_HUD_CENSUS")){const unsigned mode=word(mk5widescreen::kMode);   // F3: the HUD's draws in a fight (mk5draw::HudCensus), told at exit
                 if(mode==2||mode==3||mode==5||mode==6){static struct Told{mk5draw::HudCensus c;~Told(){std::cerr<<"HUD "<<c.Json()<<char(10);}}hud;hud.c.Frame(f,W,before);}}
             if(std::getenv("WIDE_REST_CENSUS")){const unsigned mode=word(mk5widescreen::kMode);   // F4: what no phase takes yet in a fight (mk5draw::RestCensus)

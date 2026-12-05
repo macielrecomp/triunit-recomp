@@ -45,7 +45,7 @@ class Scanout {
     std::vector<uint32_t> wide_blood_work_,wide_blood_;   // the floor stain on a kRaw pixel (0: none), dimmed as the frame's
     std::vector<uint32_t> wide_presentation_,wide_backdrop_;mk5presentation::FighterFrame wide_fighters_;
     // The draw record of the wide frame (mk5_draw_record.hpp), sampled with it; not state (a load drops the frame begun).
-    mk5draw::Sampler draw_sampler_;mk5draw::Frame draw_frame_;
+    mk5draw::Sampler draw_sampler_;mutable mk5draw::Frame draw_frame_;
     void ComposeWide(){
         const size_t n=size_t(kWideWidth)*height_;const int move=int(kWideWidth-width_)/2-wide_shift_;
         const bool backdrop=!backdrop_.empty(),fighters=fighters_.serial!=0,fighter_backdrop=fighters&&!fighters_.backdrop.empty();
@@ -141,7 +141,8 @@ public:
     const std::vector<uint32_t>& wide_presentation() const { return wide_presentation_; }
     const std::vector<uint32_t>& wide_backdrop_pixels() const { return wide_backdrop_; }
     const mk5presentation::FighterFrame& wide_fighter_frame() const { return wide_fighters_; }
-    const mk5draw::Frame& draw_frame() const { return draw_frame_; }   // the last complete wide frame's draw record (serial 0: none)
+    const mk5draw::Frame& draw_frame() const { draw_frame_.Resolve(); return draw_frame_; }   // the last complete wide frame's draw record (serial 0: none)
+    const mk5draw::Frame& draw_record() const { return draw_frame_; }   // the same as sampled (mk5draw::Frame::raw): the window resolves its copy on its own thread
     // Sample live memory before DPYADR advances; never rebuild past rows from final VRAM.
     void Line(const BoardBootControls& board, const BootVideo& video) {
         const auto& io=board.io;
@@ -166,7 +167,7 @@ public:
                     // ends (mk5wide::StraightEnd): no black bar between the two.
                     mk5wide::SoftMargins(wide_work_.data(),height_,mk5wide::StraightEnd(wide_work_.data(),height_,mk5wide::kSoftSkip),
                                          [&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}
-                                             if(draw_sampler_.valid)draw_sampler_.work.writer[i]=mk5draw::kGenerated;});
+                                             if(draw_sampler_.valid)draw_sampler_.Generated(i);});
                 }
                 if(wide_on_){wide_=wide_work_;wide_audit_=wide_audit_work_;wide_added_=wide_added_work_;wide_centre_=wide_centre_work_;
                     wide_shift_=wide_shift_work_;wide_whole_=wide_whole_work_;wide_soft_=wide_soft_work_;}
@@ -181,7 +182,7 @@ public:
                 if(draw_sampler_.valid){video.WideFades(draw_sampler_.work.fade);video.WideExact(draw_sampler_.work);}
                 if(draw_sampler_.valid&&!draw_sampler_.work.stain.empty()){   // F4: the stains' pictures, their place among the draws, a fade
                     draw_sampler_.work.stains=video.StainPictures();draw_sampler_.work.stain_order=video.BloodOrder();draw_sampler_.work.stain_shade=shade_.Factor();}
-                draw_sampler_.Complete(frames_,draw_frame_,video.WideContexts(),video.wide.fight);   // serial 0 when the frame has no record (begun before a load)
+                draw_sampler_.Complete(video.wide.book,frames_,draw_frame_,video.WideContexts(),video.wide.fight);   // serial 0 when the frame has no record (begun before a load)
                 if(fighter_capture_started_){
                     fighter_work_.Complete(frames_,fighters_);
                     if(fighters_.serial)for(const auto pixel:fighter_blood_)
@@ -267,8 +268,8 @@ public:
             const bool layer=video.WideEnabled();
             if(!rows_){wide_audit_work_={};wide_shift_work_=layer?video.wide.page_shift[(row>>17)&1]:0;wide_whole_work_=layer&&video.wide.page_whole[(row>>17)&1];
                 wide_soft_work_=layer&&video.wide.page_soft[(row>>17)&1];
-                if(layer&&video.wide.book.On())draw_sampler_.Begin(size_t(kWideWidth)*height_,height_);else draw_sampler_.valid=false;}
-            if(draw_sampler_.valid)draw_sampler_.work.row[rows_]=uint16_t(row>>9);
+                if(layer&&video.wide.book.On())draw_sampler_.Begin(video.wide.book,size_t(kWideWidth)*height_,height_);else draw_sampler_.valid=false;}
+            if(draw_sampler_.valid)draw_sampler_.Row(video.wide.book,rows_,uint16_t(row>>9));
             const int shift=wide_shift_work_;
             // The wide layer when the shadow pass composes it (BootVideo::EnableWide), else VRAM itself.
             const size_t base=size_t(row>>9)*mk5wide::kLayerWidth;   // the layer's line (mk5_wide.hpp)
@@ -308,7 +309,7 @@ public:
                 if(draw_sampler_.valid)draw_sampler_.Pixel(video.wide.book,line+dest_x,video.wide.book.layer[base+dest_x],pen,enabled&&shown,video.wide.book.layer_under[base+dest_x]);
                 // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
                 if(draw_sampler_.valid&&enabled&&shown&&(same?video.BloodPixel(row+((column+unsigned(at))&511))!=0:stains&&stains[dest_x])){
-                    draw_sampler_.work.writer[line+dest_x]=mk5draw::kGenerated;
+                    draw_sampler_.Generated(line+dest_x);
                     // F4: where the stain's picture stands (mk5presentation::PlaceStains)
                     if(const uint32_t tag=same?video.BloodTag(row+((column+unsigned(at))&511)):video.WideBloodTag(base+dest_x)){
                         auto& s=draw_sampler_.work.stain;if(s.empty())s.assign(draw_sampler_.work.writer.size(),0u);s[line+dest_x]=tag;}

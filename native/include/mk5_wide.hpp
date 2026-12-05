@@ -972,7 +972,7 @@ struct Layer {
         // shortcut: the moment is told by the serials alone; a file from another session at the same serials would take the copy.
         if(!book.On())return;
         const auto moment=std::make_tuple(serial,page_start,page_cleared_at);
-        if constexpr(A::reading){if(kept.On()&&kept_moment==moment)book=kept;else book.Forget();}
+        if constexpr(A::reading){if(kept.On()&&kept_moment==moment)book=kept;else book.Forget();book.logging=false;}   // the frame being sampled is no record (Sampler::Complete)
         else{kept=book;kept_moment=moment;}
     }
     mk5draw::Book kept;std::tuple<uint32_t,std::array<uint32_t,2>,std::array<uint32_t,2>> kept_moment{};

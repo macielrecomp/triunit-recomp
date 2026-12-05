@@ -62,6 +62,25 @@ class Exchange(unittest.TestCase):
             (Path(folder) / 'seen.txt').write_text('b 5\nc 40\nx 9\nbad line\nd -3\n')
             self.assertEqual([p.stem for p in sprites.queue(folder)], ['c', 'b', 'a', 'd'])   # unknown or unreadable: by name
 
+    def test_the_command_leaves_a_block_no_frame_showed_pending(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pending = Path(folder) / 'pending'; pending.mkdir()
+            for name in ('a.layer', 'b.piece', 'c.piece'): (pending / name).write_bytes(b'')
+            self.assertEqual([p.name for p in sprites.queue(folder, True)], ['a.layer'])            # no seen.txt: only the layers
+            (Path(folder) / 'seen.txt').write_text('c 7\n')
+            self.assertEqual([p.name for p in sprites.queue(folder, True)], ['c.piece', 'a.layer'])
+            self.assertEqual(len(sprites.queue(folder)), 3)                                          # the harness draws them all
+            self.assertEqual(sprites.convert(folder, shown=True), 0)                                 # (empty files: nothing drawn)
+            self.assertTrue((pending / 'b.piece').exists())                                          # and nothing is deleted
+
+    def test_the_command_leaves_a_layer_seen_in_a_frame_or_two_pending(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pending = Path(folder) / 'pending'; pending.mkdir()
+            for name in ('a', 'b', 'c', 'd'): (pending / f'{name}.layer').write_bytes(b'')
+            (Path(folder) / 'seen.txt').write_text(f'b {sprites.RARE - 1}\nc {sprites.RARE}\nd 1\n')
+            self.assertEqual([p.stem for p in sprites.queue(folder, True)], ['c', 'a'])   # a: no line, drawn as before
+            self.assertEqual(len(sprites.queue(folder)), 4)                               # the harness draws them all
+
     def test_strength_mixes_in_the_bicubic_picture_and_keeps_the_rules(self):
         rng = np.random.default_rng(3); w, h = 20, 16
         alpha = np.zeros((h, w), bool); alpha[2:14, 3:17] = True; alpha[2:5, 3:8] = False
