@@ -127,7 +127,23 @@ void vents_light_the_holes_of_a_grate() {
 }
 }
 
+// mk5wide::SeamBackdrop, shared by the three games' ComposeWide: one row, the left seam (margin 0..66, arcade from 67).
+void seam_backdrop_offers_the_shown_colour() {
+    constexpr unsigned W=mk5wide::kLayerWidth;constexpr int L=mk5wide::kWideMargin,R=L+mk5wide::kVisible;
+    std::vector<int16_t> sources(W*2,int16_t(-1));std::vector<uint32_t> shown(W*2,0x123456),backdrop(W*2,0x40000001u);
+    for(int x=L;x<R;++x){sources[size_t(x)]=sources[W+size_t(x)]=int16_t(x-L);}
+    backdrop[size_t(L+1)]=0x80000002u;                    // scenery: stays
+    sources[W+size_t(L-1)]=sources[W+size_t(L-2)]=5;     // row 1: the margin beside the seam is a copy, not the layer's own
+    mk5wide::SeamBackdrop(sources.data(),shown.data(),backdrop.data(),W,2);
+    require(backdrop[size_t(L)]==0x40123456u && backdrop[size_t(R-1)]==0x40123456u && backdrop[size_t(R-2)]==0x40123456u,
+            "a non-scenery arcade pixel beside a margin offers its shown colour, flags kept");
+    require(backdrop[size_t(L+1)]==0x80000002u && backdrop[size_t(L+2)]==0x40000001u && backdrop[size_t(L-1)]==0x40000001u,
+            "scenery, the third arcade column and the margin itself stay");
+    require(backdrop[W+size_t(L)]==0x40000001u && backdrop[W+size_t(L+1)]==0x40000001u,"beside a copied margin nothing changes");
+}
+
 int main() { try {
+    seam_backdrop_offers_the_shown_colour();
     first_fighter_dma(true);
     first_fighter_dma(false);
     blood_in_front_of_retained_fighter();

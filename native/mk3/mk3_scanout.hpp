@@ -247,6 +247,8 @@ struct Scanout {
                     if (actor_backdrop) f.backdrop[i] = back;
                 }
             }
+        if (scenery) mk5wide::SeamBackdrop(wide_source.data(), wide_presentation.data(), wide_backdrop.data(), kWideWidth, kFrameHeight);
+        if (actor_backdrop) mk5wide::SeamBackdrop(wide_source.data(), f.underlay.data(), f.backdrop.data(), kWideWidth, kFrameHeight);
         if (actors) for (auto layer : fighters.layers) { layer.x += move; f.layers.push_back(std::move(layer)); }   // the fighters are world
     }
     void ResetPartial() { last_partial_scan = 0; }   // scanline-0 timer: reset_partial_updates

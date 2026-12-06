@@ -170,6 +170,8 @@ void Mk5Scanout::ComposeWide()const{
         if(fighters){f.underlay[i]=shown&0xffffff;f.opaque_order[i]=UINT64_MAX;f.covered[i]=0;if(fighter_backdrop)f.backdrop[i]=scenery;}
         ++x;
     }
+    if(backdrop)mk5wide::SeamBackdrop(sources,wide_presentation_.data(),wide_backdrop_.data(),kWideWidth,height_);
+    if(fighter_backdrop)mk5wide::SeamBackdrop(sources,f.underlay.data(),f.backdrop.data(),kWideWidth,height_);
     if(fighters)for(auto layer:fighter_complete.layers){layer.x+=move;f.layers.push_back(std::move(layer));}
 }
 void Mk5Scanout::SavePpm(const std::filesystem::path& path)const{

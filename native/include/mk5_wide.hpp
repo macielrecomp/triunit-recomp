@@ -198,6 +198,22 @@ template<class Soft> void SoftBackdropSides(uint32_t* frame,unsigned height,Soft
         }
     }
 }
+// The seams under the 4x filter (mk5stage::Bicubic4x): a margin pixel's taps reach the arcade's first 2 columns, where a
+// pixel that is not scenery offers the scenery last drawn under it, or its page's clear where the game draws a floor outside
+// its scenery draws (MK2's Wasteland: a dark column at the seam). There, beside a margin pixel of the layer's own (source
+// < 0), it offers the colour it shows instead. sources: the scanout's wide sources (>=0: an arcade column's pen);
+// shown and backdrop: one of its wide frames, width kWideMargin*2+kVisible.
+inline void SeamBackdrop(const int16_t* sources,const uint32_t* shown,uint32_t* backdrop,unsigned width,unsigned height){
+    constexpr uint32_t scenery=0x80000000u;   // mk5stage::scenery
+    constexpr int seam[]={kWideMargin,kWideMargin+1,kWideMargin+kVisible-2,kWideMargin+kVisible-1};
+    for(size_t row=0;row<size_t(width)*height;row+=width)
+        for(const int x:seam){
+            const size_t i=row+size_t(x);
+            if(sources[i]<0||(backdrop[i]&scenery))continue;
+            for(int at=x-2;at<=x+2;++at)if(!ArcadeColumn(at)&&sources[row+size_t(at)]<0){
+                backdrop[i]=(backdrop[i]&~0xffffffu)|(shown[i]&0xffffff);break;}
+        }
+}
 // A picture that stops up to short_most columns short of the arcade's edge on a straight edge, on either side: kStraight
 // lines or more end short, 9 in 10 of them at one column (a picture narrower than the screen: the power-on advisory's
 // bars in MK3, a story picture in MK2). Its soft side starts where it ends (SoftMargins, join). Dark ragged ends (doors
