@@ -13,7 +13,8 @@ games and what it does its own way is in *MK3* below.
 
 ## Turning it on
 
-In the app, with the Remastered edition selected, **Settings > Display > Screen: Widescreen**. The launcher starts the game with
+In the app, with the Remastered edition selected, the **WIDE** shortcut under the cabinet on the Play page, or
+**GAME > Display & HDR > Screen: Wide**. The launcher starts the game with
 `MK1_WIDESCREEN=1`, `MK2_WIDESCREEN=1` or `MK3_WIDESCREEN=1`. Without it, or in the Original edition, the game shows the arcade's 4:3 frame,
 which is also the safe fallback. Widescreen leaves out the TV frame. The CRT and Phosphor filters work at the new width
 and keep whole scanlines.

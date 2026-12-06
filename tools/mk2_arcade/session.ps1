@@ -3,7 +3,6 @@ param(
  [ValidateRange(0,500000)][int]$WindowFrames=0,
  [ValidateSet('original')][string]$GameMode='original',
  [ValidateSet('original','presentation')][string]$VisualMode='original',
- [ValidateRange(0,0.75)][double]$Scanlines=0,
  [ValidateSet('nearest','linear')][string]$Filter='nearest',
  [ValidateSet('off')][string]$CrtPreset='off',
  [ValidateSet('vsync','immediate')][string]$SyncMode='immediate',
@@ -67,9 +66,8 @@ $coreArgs=@('mk2','-noreadconfig','-nowriteconfig','-skip_gameinfo','-noplugins'
  '-brightness',(($Brightness/100.0).ToString('F2',[Globalization.CultureInfo]::InvariantCulture)),
  $(if($Filter -eq 'linear'){'-filter'}else{'-nofilter'}),$(if($SyncMode -eq 'vsync'){'-waitvsync'}else{'-nowaitvsync'}),
  '-nolowlatency')
-$alpha=$Scanlines
-if($alpha -gt 0 -or $ColorMode -ne 'original'){
- $coreArgs+=@('-hlsl_enable','-hlslpath',(Join-Path ([IO.Path]::GetDirectoryName($core)) 'hlsl'),'-scanline_alpha',$alpha.ToString([Globalization.CultureInfo]::InvariantCulture))
+if($ColorMode -ne 'original'){
+ $coreArgs+=@('-hlsl_enable','-hlslpath',(Join-Path ([IO.Path]::GetDirectoryName($core)) 'hlsl'),'-scanline_alpha','0')
  if($ColorMode -eq 'vivid'){$coreArgs+=@('-saturation','1.12','-contrast','1.05')}
  if($ColorMode -eq 'warm'){$coreArgs+=@('-scale','1.04,1.0,0.92')}
 }else{$coreArgs+='-nohlsl_enable'}

@@ -39,7 +39,7 @@ que uma comparação integral foi feita.
 
 Integração também verifica os cinco passes ScaleFX na GPU: bordas, diagonais,
 paleta original a 100%, mistura a 25% e saída original a 0%. A janela compartilhada
-é verificada a 0/37/100%, com scanlines e CRT Energia, cor, brilho e moldura.
+é verificada a 0/37/100%, com CRT Energia, cor, brilho e moldura.
 Readbacks ficam em memória. O oráculo de apresentação usa a saída intermediária
 ScaleFX para conferir a composição; não constitui uma comparação integral do
 algoritmo com outro emulador nem certificação de partidas completas.

@@ -86,7 +86,7 @@ int main(int argc,char** argv){try{
   // area despite integer scaling (MK1_SCALE_MODE 5), the stage and a fighter layer past the 400th column composed and
   // read back equal to the CPU reference.
   using namespace mk5presentation;
-  SetEnvironmentVariableA("MK1_SCANLINES","0");SetEnvironmentVariableA("MK1_COLOR","original");SetEnvironmentVariableA("MK1_BRIGHTNESS","100");
+  SetEnvironmentVariableA("MK1_COLOR","original");SetEnvironmentVariableA("MK1_BRIGHTNESS","100");
   SetEnvironmentVariableA("MK1_CRT_PRESET","off");SetEnvironmentVariableA("MK1_SCALEFX","0");SetEnvironmentVariableA("MK1_CAS","0");
   SetEnvironmentVariableA("MK1_BILATERAL","0");SetEnvironmentVariableA("MK1_SMAA","0");SetEnvironmentVariableA("MK1_SCALE_MODE","5");
   std::vector<uint32_t> wide(534*254);
@@ -177,7 +177,7 @@ int main(int argc,char** argv){try{
    return true;
   };
   mk5crt::phosphor_reference_row(phosphor,0,1,16,8,4,2,fetch,beam,nullptr,sample_phase);
-  SetEnvironmentVariableA("MK1_BEZEL","0");SetEnvironmentVariableA("MK1_SCANLINES","0");
+  SetEnvironmentVariableA("MK1_BEZEL","0");
   SetEnvironmentVariableA("MK1_COLOR","original");SetEnvironmentVariableA("MK1_BRIGHTNESS","100");
   SetEnvironmentVariableA("MK1_CRT_PRESET","off");SetEnvironmentVariableA("MK1_SCALEFX","0");
   SetEnvironmentVariableA("MK1_CAS","0");SetEnvironmentVariableA("MK1_BILATERAL","0");
@@ -334,7 +334,7 @@ int main(int argc,char** argv){try{
   return 0;
  }
  if(group=="stage"){
-  SetEnvironmentVariableA("MK1_BEZEL","0");SetEnvironmentVariableA("MK1_SCANLINES","0");
+  SetEnvironmentVariableA("MK1_BEZEL","0");
   SetEnvironmentVariableA("MK1_COLOR","original");SetEnvironmentVariableA("MK1_BRIGHTNESS","100");
   SetEnvironmentVariableA("MK1_CRT_PRESET","off");SetEnvironmentVariableA("MK1_SCALEFX","37");
   std::vector<uint32_t> backdrop=image;
@@ -418,7 +418,6 @@ int main(int argc,char** argv){try{
   // reference of the overlay pass, with and without the television frame.
   mk5controls::Config controls;controls.training=1;SetEnvironmentVariableA("MK1_CONTROLS",mk5controls::format(controls).c_str());
   mk5training::held[0]=1u<<mk5controls::Right|1u<<mk5controls::HighPunch;mk5training::held[1]=1u<<mk5controls::Down;
-  SetEnvironmentVariableA("MK1_SCANLINES","0");
   for(const bool bezel:{false,true}){
    SetEnvironmentVariableA("MK1_BEZEL",bezel?"1":"0");SetEnvironmentVariableA("MK1_CRT_PRESET","off");SetEnvironmentVariableA("MK1_SCALEFX","0");
    Mk5Window window;window.Present(image,400,254,{},{},{{100,60,80,120,mk5training::Body},{170,90,40,20,mk5training::Strike}});
@@ -451,13 +450,13 @@ int main(int argc,char** argv){try{
    else if(x<250)pixel=image[y*400+x];
    else pixel=((x+y/3)%31<5)?0x00f0e0d0:0x00182620;
   }
-  SetEnvironmentVariableA("MK1_SCANLINES","0");SetEnvironmentVariableA("MK1_COLOR","original");SetEnvironmentVariableA("MK1_BRIGHTNESS","100");
+  SetEnvironmentVariableA("MK1_COLOR","original");SetEnvironmentVariableA("MK1_BRIGHTNESS","100");
   verify("phosphor","0",false,true,"nearest","0","50","50","1",&rounding_raster);
   SetEnvironmentVariableA("MK1_BRIGHTNESS","90");
   const auto color_report=verify("off","0",false,true,"nearest","0","0","0","0",&rounding_raster);
   if(color_report.find("\"gpu_validation_tolerance\":1,")==std::string::npos)
    throw std::runtime_error("Readback metrics must report the rounded error ceiling for color conversion");
-  SetEnvironmentVariableA("MK1_SCANLINES","0.5");SetEnvironmentVariableA("MK1_COLOR","warm");SetEnvironmentVariableA("MK1_BRIGHTNESS","110");
+  SetEnvironmentVariableA("MK1_COLOR","warm");SetEnvironmentVariableA("MK1_BRIGHTNESS","110");
   const auto nearest=hash(verify_scale("0",960,720));
   const auto linear=hash(verify("off","0",false,true,"linear"));
   const auto sharp=hash(verify("off","0",false,true,"sharp-bilinear"));
@@ -473,7 +472,6 @@ int main(int argc,char** argv){try{
   verify("phosphor","37",true,true,"sharp-bilinear","1","40","35","1");
   return 0;
  }
- SetEnvironmentVariableA("MK1_SCANLINES","0.5");
  for(const char* preset:{"off","bvm-1080","bvm-4k","bvm-soft","energy","pvm"})for(const char* amount:{"0","37","100"})verify(preset,amount,true);
  verify("off","0",false);
  verify("off","0",true,true);

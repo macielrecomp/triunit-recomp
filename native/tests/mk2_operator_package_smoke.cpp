@@ -56,25 +56,25 @@ int wmain(int argc,wchar_t** argv){try{
  fields["executable"]=executable.u8string();fields["rom_directory"]=roms.u8string();fields["factory_seed"]=factorySeed.u8string();fields["profile_directory"]="profiles/player";
  {std::ofstream manifest(product/L"native-package.ini",std::ios::binary);for(const auto& field:fields)manifest<<field.first<<'='<<field.second<<'\n';need(bool(manifest),"isolated manifest write");}
  if(phosphor){
-  App app(root);app.selectMachine(1);app.openSettings();
-  need(app.settings,"native MK2 video Settings must open");
+  App app(root);app.selectMachine(1);app.openGame();
+  need(app.settings&&app.editingGame,"native MK2 PICTURE must open");
   app.video().scalefx=true;
   for(size_t n=0;n<mk5video::presets.size()&&app.video().scanlines!=mk5video::phosphor_index;++n)app.act(200);
   need(app.video().scanlines==mk5video::phosphor_index&&app.scaleFxActive(),"CRT / Fosforo is compatible with ScaleFX");
-  app.act(videoPage);app.act(255);
+  app.act(255);
   need(!app.scaleFxActive(),"ScaleFX remains editable in the CRT profile");
  }
  if(remastered){
   App app(root);app.selectMachine(1);
   need(app.chosen==1&&app.musicAvailable&&!app.backend.config.remastered,"first MK2 cabinet activation preserves original");
-  app.selectMachine(1);need(app.backend.config.remastered&&app.mk2Remastered,"second MK2 activation selects remastered and updates badge");
-  app.openSettings();need(app.settings&&app.draft.remastered,"Audio Settings loads selected MK2 version");
-  app.draft.remastered=false;app.act(210);
-  need(!app.backend.config.remastered&&!app.mk2Remastered,"Audio Settings saves Original and updates badge");
-  app.settings=false;app.selectMachine(1);
-  need(app.backend.config.remastered&&app.mk2Remastered,"cabinet can select Remastered after Settings save");
+  app.act(App::quickId(1,1));need(app.backend.config.remastered&&app.cabinets[1].remastered,"the MK2 switch selects remastered and updates its row");
+  app.openGame();need(app.settings&&app.videoRemastered,"GAME opens on the profile of the edition the switch shows");
+  app.act(212);app.act(App::quickId(1,0));
+  need(!app.backend.config.remastered&&!app.cabinets[1].remastered,"the switch saves the Original and updates its row");
+  app.act(App::quickId(1,1));
+  need(app.backend.config.remastered&&app.cabinets[1].remastered,"and the Remastered again");
   App reopened(root);reopened.selectMachine(1);
-  need(reopened.backend.config.remastered&&reopened.mk2Remastered,"reopened launcher restores selected MK2 version and badge");
+  need(reopened.backend.config.remastered&&reopened.cabinets[1].remastered,"reopened launcher restores selected MK2 version and its row");
  }
  Session session(root);auto& backend=session.backend;
  need(backend.selectGame(1)&&backend.adjustmentsAvailable(),"published native package must expose cloned operator profile");

@@ -68,10 +68,6 @@ constexpr Color ink{.028f,.027f,.032f,1},panelFill{.058f,.056f,.064f,.97f},panel
 const std::array<std::wstring,3> games={compatibleGames[0].name,compatibleGames[1].name,compatibleGames[2].name};
 constexpr std::array<Rect,3> positions={Rect{250,155,330,680},Rect{705,155,330,680},Rect{1160,155,330,680}};
 constexpr std::array<float,3> wideCabinetShift{48,142,236};
-// English labels of mk5video::presets (same order; the presets themselves are shared with the game renderer).
-constexpr std::array<const wchar_t*,10> crtLabels{L"OFF",L"LIGHT / 25%",L"MEDIUM / 50%",L"STRONG / 75%",L"BVM / 1080p",L"BVM / 4K",
-                                                 L"BVM / SOFT",L"CRT / ENERGY",L"PVM / SOFT",L"CRT / PHOSPHOR"};
-static_assert(crtLabels.size()==mk5video::presets.size(),"one English label per CRT preset");
 // Pages of the left navigation; Settings is the existing settings panel (App::settings).
 enum Page {pageOverview,pageRoms,pageBuild,pagePlay,pageLegal};
 constexpr std::array<int,6> navIds{40,41,42,10,11,43};
@@ -111,10 +107,11 @@ struct Control{int id;Rect box;bool enabled;};
 // A clickable element of the setup pages: geometry, label and state from one place, for drawing, hit-testing and focus.
 enum ButtonStyle {styleNormal,stylePrimary,styleField,styleHidden,styleCheck};
 struct Button{int id;Rect box;std::wstring label;bool enabled;ButtonStyle style;};
-enum VideoControl {videoProfile=274,videoPage,videoScale,videoCas,videoSmaa,videoBilateral,videoFullscreen};
+enum VideoControl {videoProfile=274,videoScale=276,videoCas,videoSmaa,videoBilateral,videoFullscreen};
 enum MenuAudioControl {menuVolume=281,menuMute};
-enum DisplayControl {displayPage=290,hdrMode,hdrPaper,hdrPeak,hdrHighlights};
-constexpr int launcherTab=3,controlsTab=6,tabCount=7;
+enum DisplayControl {hdrMode=291,hdrPaper,hdrPeak,hdrHighlights};
+// Settings sections (tab id 220+n): a game's five (GAME under its cabinet) and the launcher's three (Settings in the navigation).
+constexpr int gameTabs=5,launcherTab=5,controlsTab=6,supportTab=7,tabCount=8;
 constexpr int fightersControl=295; // UTILITIES of MK1, native MK2 and MK3: fighters drawn at 8x in the Remastered edition (Backend::fightersNote)
 constexpr int finishControl=296,leaveControl=297; // closing while 8x poses are being drawn: finish them and then close, or close now (App::finishing)
 constexpr int fightersHoldControl=298; // PAUSE / RESUME on the Play page's 8x fighter panel (Backend::holdFighters)
@@ -122,7 +119,6 @@ constexpr int fightersHoldControl=298; // PAUSE / RESUME on the Play page's 8x f
 constexpr int artControl=299,artConfirmControl=393,artCancelControl=394;
 // CONTROLS tab cells: 300 + player*50 + column*25 + action (column 0 keyboard, 1 controller); 390 SOCD.
 constexpr int controlCell=300,socdControl=390,runAheadControl=391,trainingControl=392;
-constexpr Rect menuVolumeBox{969,700,166,54},menuMuteBox{1145,700,84,54};
 struct App {
     HWND window=nullptr;Backend backend;std::unique_ptr<Renderer> graphics;
     std::unique_ptr<MenuMusic> menuMusic;
@@ -135,7 +131,8 @@ struct App {
     Config draft{};GameAdjustments draftAdjustments{};
     LauncherPreferences launcher{},draftLauncher{};
     bool artAsked=false; // the PREPARE page is open over Settings (its lines: backend.art())
-    bool editingGame=false,resetScoresPending=false,videoRemastered=false,displayHdr=false;
+    bool editingGame=false,videoRemastered=false;   // the open page is a game's; the profile its PICTURE and DISPLAY edit
+    int pending=0,listOpen=-1,listFocus=0;   // pending: 211 RESTORE or 271 RESET RANKING waiting for CONFIRM / CANCEL; listOpen: the row whose list is open
     mk5controls::Config draftControls;int capture=-1;uint32_t captureHeld=0;
     RECT placement{};std::wstring notice,fightersNote;
     // Closing while the 8x fighter tool runs asks once (1) whether to finish its poses first; with yes (2) the launcher waits
@@ -143,11 +140,12 @@ struct App {
     int finishing=0;ULONGLONG fightersDue=0;Backend::FightersProgress fighters;
     std::array<float,3> glows{};float mx=-1,my=-1;const uint64_t started=frameTicks();bool receivedInput=false;
     WORD gamepadButtons=0;ULONGLONG nextPad=0,nextPoll=0,availabilityDue=0;
-    bool mk1Available=false,mk2Available=false,mk3Available=false,musicAvailable=false,mk1Remastered=false,mk2Remastered=false;
+    bool mk1Available=false,mk2Available=false,mk3Available=false,musicAvailable=false;
+    std::array<Config,3> cabinets{}; // each game's saved profile (Backend::peekProfile), drawn by its quick row on Play
     std::future<std::array<bool,3>> availability;
     int drawnFocus=-1;
     explicit App(fs::path root):backend(root){
-        backend.load(false);draft=backend.config;launcher=draftLauncher=backend.loadLauncherPreferences(backend.config);notice=backend.status();mk1Available=backend.setupFinished(0);mk2Available=backend.setupFinished(1);mk3Available=backend.setupFinished(2);musicAvailable=backend.remasteredAvailable();mk1Remastered=backend.config.remastered;Backend mk2(root);mk2.selectGame(1,false);mk2Remastered=mk2.config.remastered;Backend mk3(root);mk3.selectGame(2,false);backend.setMk3Engine(mk3.mk3Engine());availabilityDue=0;   // the hashed check runs right after the first frame (poll)
+        backend.load(false);draft=backend.config;launcher=draftLauncher=backend.loadLauncherPreferences(backend.config);notice=backend.status();mk1Available=backend.setupFinished(0);mk2Available=backend.setupFinished(1);mk3Available=backend.setupFinished(2);musicAvailable=backend.remasteredAvailable();refreshCabinets();backend.setMk3Engine(cabinets[2].mk3Engine);availabilityDue=0;   // the hashed check runs right after the first frame (poll)
         refreshRecords();readManifests();seenStatus=backend.status();
         page=std::any_of(records.begin(),records.end(),[](const SetupRecord& r){return r.finished;})?pagePlay:
              std::any_of(records.begin(),records.end(),[](const SetupRecord& r){return r.outdated;})?pageBuild:pageOverview;
@@ -219,8 +217,72 @@ struct App {
     // MK3 card: the two editions of the native package (Original / Remastered video layer); UMK3 is not integrated.
     const wchar_t* mk3Edition()const{return backend.mk3Engine()==2?L"REMASTERED":L"ORIGINAL ARCADE";}
     bool gameSelected()const{return settingsEnabled()&&chosen==selected&&ready(selected);}
-    void rememberEdition(int game){if(game==0)mk1Remastered=backend.config.remastered;else if(game==1)mk2Remastered=backend.config.remastered;}
-    bool tabEnabled(int tab)const{return tab==launcherTab||tab==controlsTab||editingGame;}
+    // ---- Play page quick row under each cabinet (D1, D2): id quickBase+game*10+k; k 0 ORIGINAL ARCADE, 1 REMASTERED, 2 HDR,
+    // 3 VRR, 4 WIDE, 5 HI-RES, 6 GAME (its settings). A click selects the cabinet first, then saves at once into the edition
+    // shown by its switch (the one PLAY starts), through Backend::save / chooseMk3Engine like the old Settings SAVE.
+    static constexpr int quickBase=140,quickCount=7;
+    static int quickId(int game,int k){return quickBase+game*10+k;}
+    static bool isQuick(int id){return id>=quickBase&&id<quickBase+30&&(id-quickBase)%10<quickCount;}
+    void refreshCabinets(){for(int i=0;i<3;++i)cabinets[size_t(i)]=backend.peekProfile(i);}
+    bool cabinetRemastered(int game)const{const auto& c=cabinets[size_t(game)];return game==2?c.mk3Engine==2:c.remastered;}
+    bool cabinetNative(int game)const{return game!=1||backend.nativeMk2Installed();}   // nativeVideo() of a cabinet
+    bool quickEnabled(int game,int k)const{
+        if(!settingsEnabled()||!ready(game))return false;
+        if(k==2||k==3)return cabinetNative(game);
+        if(k==4||k==5)return cabinetNative(game)&&cabinetRemastered(game);
+        return true;
+    }
+    bool quickOn(int game,int k)const{
+        const auto& c=cabinets[size_t(game)];const auto& v=c.video(cabinetRemastered(game));
+        return k<2?cabinetRemastered(game)==(k==1):k==2?v.hdr!=0:k==3?v.sync==1:k==4?v.widescreen:k==5&&c.video(true).fighters8x;
+    }
+    std::wstring quickName(int game,int k)const{
+        constexpr std::array<const wchar_t*,7> names{L"ORIGINAL ARCADE",L"REMASTERED",L"HDR",L"VRR",L"WIDESCREEN",L"",L"GAME SETTINGS"};
+        std::wstring s=std::wstring(compatibleGames[size_t(game)].name)+L"  /  "+(k==5?artTitle():names[size_t(k)]);
+        return k>=2&&k<6?s+(quickOn(game,k)?L" ON":L" OFF"):s;
+    }
+    // The bottom bar for a hovered or focused quick control: name, state and what it does, or why it is unavailable.
+    std::wstring quickText(int id)const{
+        const int game=(id-quickBase)/10,k=(id-quickBase)%10;
+        constexpr std::array<const wchar_t*,7> help{L"The board's image and sound as the arcade makes them. PLAY starts this edition.",
+            L"Filters, widescreen and Hi-Res Art. PLAY starts this edition.",L"HDR10 when Windows HDR is on for this monitor; brightness in GAME > DISPLAY & HDR.",
+            L"Variable refresh: needs G-Sync / FreeSync on. Off: V-Sync.",L"The arena beyond the arcade's 4:3, without the TV frame.",
+            L"The fighters drawn from 8x pictures made on this PC.",L"Picture, display & HDR, audio, arcade and Hi-Res Art of this game."};
+        const auto name=quickName(game,k);
+        if(!ready(game))return name+L"  /  "+missing(game);
+        if(!settingsEnabled())return name+L"  /  CLOSE THE GAME FIRST";
+        if((k==4||k==5)&&!cabinetRemastered(game))return name+L"  /  REMASTERED ONLY";
+        if((k==2||k==3)&&!cabinetNative(game))return name+L"  /  NEEDS THE NATIVE ENGINE";
+        return name+L"  /  "+help[size_t(k)];
+    }
+    void quick(int game,int k){
+        if(!quickEnabled(game,k))return;
+        if(chosen!=game||selected!=game){selectMachine(game);if(selected!=game||chosen!=game)return;}
+        if(k==6){openGame();return;}
+        const auto before=backend.config;const bool remastered=game==2?before.mk3Engine==2:before.remastered;
+        if(k<2){
+            if(remastered==(k==1))return;
+            if(game==2){if(!backend.chooseMk3Engine(k?2:1)){notice=backend.status();return;}}
+            else{
+                musicAvailable=backend.remasteredAvailable();
+                if(k==1&&!musicAvailable){notice=L"Original Arcade: the remastered version is unavailable.";return;}
+                backend.config.remastered=k==1;
+                if(!backend.save()){notice=backend.status();backend.config=before;return;}
+            }
+            eventLog(backend.root(),game==2?"mk3-engine "+std::to_string(k+1):k?"mode-remastered":"mode-original");
+        }else{
+            auto& v=backend.config.video(remastered);
+            if(k==2)v.hdr=!v.hdr;
+            if(k==3)v.sync=v.sync==1?0:1;   // VRR off is V-SYNC; IMMEDIATE stays a choice of DISPLAY & HDR
+            if(k==4){v.widescreen=!v.widescreen;v.fill=false;}
+            if(k==5)backend.config.video(true).fighters8x=!backend.config.video(true).fighters8x;
+            if(!backend.save()){notice=backend.status();backend.config=before;return;}
+            eventLog(backend.root(),"quick "+std::to_string(game)+" "+std::to_string(k));
+        }
+        draft=backend.config;refreshCabinets();
+        notice=quickName(game,k)+(k==5&&quickOn(game,5)&&!backend.artReady()?L"  /  Files not prepared: GAME > "+artTitle()+L" > PREPARE":L"  /  SAVED");
+    }
+    bool tabEnabled(int tab)const{return tab>=0&&tab<tabCount&&(tab<gameTabs)==editingGame;}
     // MK1 package, native MK2 and the MK3 native package share the presenter options (filters, CRT, effects, sync, volume).
     bool nativeVideo()const{return selected==0||(selected==1&&backend.nativeMk2Installed())||selected==2;}
     VideoConfig& video(){return draft.video(videoRemastered);}
@@ -246,24 +308,6 @@ struct App {
         const auto& preferences=settings&&category==launcherTab?draftLauncher:launcher;
         return preferences.musicMuted?0:preferences.musicVolume;
     }
-    std::array<int,7> videoControls()const{
-        return draft.videoEffects?std::array<int,7>{videoProfile,videoPage,255,256,videoCas,videoSmaa,videoBilateral}
-                           :std::array<int,7>{videoProfile,videoPage,videoScale,201,200,207,208};
-    }
-    // HDR on/off is on both pages, so it is visible without paging; its brightness controls are on the HDR page.
-    std::vector<int> displayControls()const{
-        return displayHdr?std::vector<int>{videoProfile,displayPage,hdrMode,hdrPaper,hdrPeak,hdrHighlights}
-                         :std::vector<int>{videoProfile,displayPage,250,251,209,videoFullscreen,hdrMode};
-    }
-    bool videoControlEnabled(int id)const{
-        if(id==256)return scaleFxActive();
-        if(id==hdrHighlights)return nativeVideo()&&video().hdr&&videoRemastered;
-        if(id==hdrPaper||id==hdrPeak)return nativeVideo()&&video().hdr;
-        if(id==displayPage||id==hdrMode)return nativeVideo();
-        if(id==videoProfile||id==videoPage||id==videoScale||id==255||id==videoCas||
-           id==videoSmaa||id==videoBilateral||id==251||id==videoFullscreen)return nativeVideo();
-        return true;
-    }
     GameAdjustments effectiveAdjustments()const{
         auto value=draftAdjustments;
         // The legacy MK1 electrical DIP word selects USA 1; only blood/violence bits vary.
@@ -272,26 +316,11 @@ struct App {
     }
     void selectMachine(int index){
         if(backend.running()||settings||index<0||index>=int(games.size()))return;
-        if(chosen==index&&selected==index&&index==2&&mk3Available){
-            const int engine=3-backend.mk3Engine();
-            if(!backend.chooseMk3Engine(engine)){notice=backend.status();return;}
-            draft=backend.config;notice=std::wstring(mk3Edition())+L" selected. Use PLAY to start.";
-            eventLog(backend.root(),"mk3-engine "+std::to_string(engine));return;
-        }
-        if(chosen==index&&selected==index&&index<3){
-            if(!gameSelected()){notice=L"Game unavailable: build it on the Build page first.";return;}
-            musicAvailable=backend.remasteredAvailable();
-            if(!musicAvailable&&!backend.config.remastered){notice=L"Original Arcade: the remastered version is unavailable.";return;}
-            const auto before=backend.config;backend.config.remastered=!before.remastered;
-            if(!backend.save()){notice=backend.status();backend.config=before;return;}
-            draft=backend.config;rememberEdition(index);
-            notice=backend.config.remastered?L"Remastered selected. Use PLAY to start.":L"Original Arcade selected. Use PLAY to start.";
-            eventLog(backend.root(),backend.config.remastered?"mode-remastered":"mode-original");return;
-        }
+        if(chosen==index&&selected==index)return;   // D6: the edition is the switch under the cabinet
         if(index<3){
             const auto before=backend.config;const int previous=chosen>=0?chosen:0;
             if(!backend.selectGame(index,false)){notice=backend.status();backend.selectGame(previous,false);backend.config=before;return;}
-            draft=backend.config;musicAvailable=backend.remasteredAvailable();rememberEdition(index);
+            draft=backend.config;musicAvailable=backend.remasteredAvailable();refreshCabinets();
         }
         selected=chosen=index;details=false;focus=index;page=pagePlay;
         if(gameSelected()){
@@ -321,7 +350,7 @@ struct App {
     }
     // CONTROLS tab cells (ids, boxes and their player / column / action).
     static std::tuple<int,int,unsigned> cell(int id){const int n=id-controlCell;return {n/50,n%50/25,unsigned(n%25)};}
-    static Rect cellBox(int id){const auto [player,column,action]=cell(id);return {560+float(player*2+column)*170,368+float(action)*27,160,26};}
+    static Rect cellBox(int id){const auto [player,column,action]=cell(id);return {700+float(player*2+column)*196,292+float(action)*27,190,25};}
     static std::vector<int> controlCells(){
         std::vector<int> ids;for(int player:{0,1})for(int column:{0,1})for(unsigned a=0;a<mk5controls::Count;++a)
             if(!column||a>=mk5controls::HighPunch)ids.push_back(controlCell+player*50+column*25+int(a));
@@ -419,50 +448,39 @@ struct App {
             if(finishing==1){controls.push_back({finishControl,finishBox(false),true});controls.push_back({leaveControl,finishBox(true),true});}return;}
         if(artAsked){const float w=layoutWidth();controls.push_back({12,{w-92,0,44,34},true});controls.push_back({13,{w-46,0,44,34},true});
             controls.push_back({artConfirmControl,finishBox(false),artConfirmable()});controls.push_back({artCancelControl,finishBox(true),true});return;}
-        if(!settings&&!details&&page==pagePlay){for(int i=0;i<3;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,680},!backend.running()});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});if(fightersHoldable())controls.push_back({fightersHoldControl,fightersHoldBox(),true});}
+        if(!settings&&!details&&page==pagePlay){for(int i=0;i<3;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,625},!backend.running()});
+                for(int k=0;k<quickCount;++k)controls.push_back({quickId(i,k),quickBox(i,k),quickEnabled(i,k)});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});if(fightersHoldable())controls.push_back({fightersHoldControl,fightersHoldBox(),true});}
         if(!settings&&page!=pagePlay)for(const auto& button:pageButtons())controls.push_back({button.id,button.box,button.enabled});
-        if(settings){
-            for(int i=0;i<tabCount;++i)controls.push_back({220+i,{300+float(i)*134,294,134,40},tabEnabled(i)});
-            if(category==controlsTab){for(int id:controlCells())controls.push_back({id,cellBox(id),true});controls.push_back({socdControl,{969,698,260,28},true});controls.push_back({runAheadControl,{969,730,260,28},true});controls.push_back({trainingControl,{969,762,260,28},true});}
-            if(category==0){float y=350;for(int id:videoControls()){controls.push_back({id,{969,y,260,54},videoControlEnabled(id)});y+=60;}}
-            if(category==1){controls.push_back({245,{969,350,260,54},selected==2||musicAvailable||draft.remastered});controls.push_back({205,{969,420,260,54},true});controls.push_back({243,{969,490,260,54},false});controls.push_back({244,{969,560,260,54},false});}
-            if(category==2){float y=350;for(int id:displayControls()){controls.push_back({id,{969,y,260,54},videoControlEnabled(id)});y+=60;}}
-            if(category==4){for(int i=0;i<5;++i)controls.push_back({260+i,{969,350+float(i)*70,260,54},i<3?backend.adjustmentsAvailable():backend.dipSwitchesAvailable()});}
-            if(category==5){controls.push_back({270,{969,350,260,54},gameVolumeEnabled()});controls.push_back({271,{969,420,260,54},backend.adjustmentsAvailable()});if(resetScoresPending){controls.push_back({272,{969,520,125,54},true});controls.push_back({273,{1104,520,125,54},true});}if(fightersAvailable()){controls.push_back({fightersControl,{969,610,260,54},true});controls.push_back({artControl,{969,680,260,54},artPreparable()||backend.art().active});}}
-            if(category==launcherTab){
-                std::array<int,5> ids{202,203,204,206,230};
-                for(int i=0;i<5;++i)controls.push_back({ids[size_t(i)],{969,350+float(i)*70,260,54},true});
-                controls.push_back({menuVolume,menuVolumeBox,true});controls.push_back({menuMute,menuMuteBox,true});
-            }
-            controls.push_back({212,{300,810,190,50},true});controls.push_back({211,{510,810,240,50},true});controls.push_back({210,{1000,810,235,50},true});
-            const float shift=extraWidth()/2;
-            for(auto& control:controls)control.box.x+=shift;
-        }
+        if(settings)settingsControls();
         shellControls();
     }
+    // Settings in the navigation: the launcher's own options (D4); a game's are under its cabinet (openGame).
     void openSettings(){
         if(!settingsEnabled())return;
-        editingGame=gameSelected()&&backend.selectGame(selected);
-        if(editingGame){
-            backend.load();musicAvailable=backend.remasteredAvailable();fightersNote=backend.fightersNote();
-            draft=backend.config;draftAdjustments=backend.adjustments;videoRemastered=selected==2?draft.mk3Engine==2:draft.remastered;
-        }else category=launcherTab;
-        draftLauncher=launcher;draftControls=backend.loadControls();capture=-1;
-        resetScoresPending=false;settings=true;details=false;focus=0;notice.clear();
+        editingGame=false;category=launcherTab;draftLauncher=launcher;draftControls=backend.loadControls();
+        capture=-1;pending=0;listOpen=-1;settings=true;details=false;focus=0;notice.clear();
         eventLog(backend.root(),"settings-open");
+    }
+    // GAME under the chosen cabinet: its settings in five sections, on the profile of the edition its switch shows (D5).
+    void openGame(){
+        if(!settingsEnabled()||!gameSelected()||!backend.selectGame(selected))return;
+        backend.load();musicAvailable=backend.remasteredAvailable();fightersNote=backend.fightersNote();
+        draft=backend.config;draftAdjustments=backend.adjustments;videoRemastered=selected==2?draft.mk3Engine==2:draft.remastered;
+        editingGame=settings=true;category=0;capture=-1;pending=0;listOpen=-1;details=false;focus=0;notice.clear();
+        eventLog(backend.root(),"game-settings-open "+std::to_string(selected));
     }
     void selectTab(int tab){
         if(!settings||!tabEnabled(tab))return;
-        category=tab;resetScoresPending=false;focus=0;
+        category=tab;pending=0;listOpen=-1;capture=-1;focus=0;
     }
-    void closeSettings(){settings=false;capture=-1;draft=backend.config;focus=page==pagePlay&&chosen>=0?chosen:0;notice.clear();}
+    void closeSettings(){settings=editingGame=false;capture=-1;pending=0;listOpen=-1;draft=backend.config;focus=page==pagePlay&&chosen>=0?chosen:0;notice.clear();}
     void showPage(int next){
         if(settings)closeSettings();
         details=false;page=next;notice.clear();focus=page==pagePlay&&chosen>=0?chosen:0;
     }
     // PgUp / PgDn and the shoulder buttons walk the left navigation (Settings included).
     void cyclePage(int step){
-        int k=settings?4:page==pageOverview?0:page==pageRoms?1:page==pageBuild?2:page==pagePlay?3:5;
+        int k=settings&&!editingGame?4:page==pageOverview?0:page==pageRoms?1:page==pageBuild?2:page==pagePlay?3:5;
         for(int n=0;n<6;++n){k=(k+step+6)%6;if(navIds[size_t(k)]!=11||settingsEnabled())break;}
         act(navIds[size_t(k)]);
     }
@@ -481,15 +499,12 @@ struct App {
     void stretched(){if(graphics)graphics->stretch(fullscreen&&launcher.stretch);}   // a window keeps the layout's proportions
     int hit(float x,float y)const{for(auto i=controls.rbegin();i!=controls.rend();++i)if(i->box.contains(x,y))return i->id;return -1;}
     void move(POINT point){if(!graphics)return;hitTargets();graphics->mouse(point,mx,my);int next=hit(mx,my);dragSlider();if(next!=hover){hover=next;auto c=std::find_if(controls.begin(),controls.end(),[&](const Control& v){return v.id==next;});SetCursor(LoadCursorW(nullptr,c!=controls.end()&&c->enabled?IDC_HAND:IDC_ARROW));}invalidate();}
-    int sliderValue(float x,float width=260)const{return std::clamp(int(std::lround((x-969-extraWidth()/2)*100/width)),0,100);}
-    void setScaleAmount(float x){video().scalefxAmount=sliderValue(x);}
-    void setGameVolume(float x){if(gameVolumeEnabled())draft.gameVolume=sliderValue(x);}
-    void dragSlider(){
-        if(!settings)return;
-        if(pressed==256&&category==0&&draft.videoEffects&&scaleFxActive())setScaleAmount(mx);
-        if(pressed==270&&category==5)setGameVolume(mx);
-        if(pressed==menuVolume&&category==launcherTab)draftLauncher.musicVolume=sliderValue(mx,menuVolumeBox.w);
+    void dragSlider(){   // a pressed bar follows the pointer; it saves when let go (release)
+        Row r{};if(!settings||!rowOf(pressed,r)||r.kind!=rowSlider||!r.enabled)return;
+        const int grain=r.id==208?r.step:1;   // the pointer sets any percent; brightness is saved in tens (validVideoNumber)
+        const Rect b=valueBox(r);set(r.id,std::clamp(r.low+int(std::lround((mx-b.x)/b.w*float(r.high-r.low)/float(grain)))*grain,r.low,r.high));
     }
+    void release(int down){Row r{};if(settings&&rowOf(down,r)&&r.kind==rowSlider&&r.enabled)commit(down);}
     void changeAdjustment(int id,int step){
         if(!(id==263||id==264?backend.dipSwitchesAvailable():backend.adjustmentsAvailable()))return;
         if(id==261||id==262){draftAdjustments=effectiveAdjustments();draft.cmosCoinage=true;}
@@ -503,6 +518,7 @@ struct App {
         hitTargets();
         auto it=std::find_if(controls.begin(),controls.end(),[&](const Control& c){return c.id==id;});if(it!=controls.end()&&!it->enabled)return;
         invalidate();
+        if(isQuick(id)){quick((id-quickBase)/10,(id-quickBase)%10);return;}
         if(id>=1&&id<=3){selectMachine(id-1);return;}
         if(id==40||id==41||id==42||id==43){showPage(id==40?pageOverview:id==41?pageRoms:id==42?pageBuild:pageLegal);return;}
         if(id==30){chooseFolder(-1);return;}
@@ -534,119 +550,54 @@ struct App {
         }
         if(id==21||id==230){auto logs=backend.root()/(id==230?L"logs":selected==2?L"logs/mk3-native":selected==1?L"logs/mk2-v1":L"logs/temporaria-8");rejectLinks(logs);fs::create_directories(logs);auto result=ShellExecuteW(window,L"open",logs.c_str(),nullptr,nullptr,SW_SHOWNORMAL);if(INT_PTR(result)<=32)notice=L"Could not open the logs folder.";}
         if(id==103){details=false;notice.clear();}
-        if(nativeVideo()&&(id==videoProfile||id==videoPage)){
-            if(pressed==256){pressed=-1;if(window&&GetCapture()==window)ReleaseCapture();}
-            // The profile shown is the edition the game starts in (DEFAULT GAME VERSION), one choice for the three tabs, so
-            // the profile edited is the one saved as the game's and shown again when Settings reopen (issue #5). MK3 too
-            // (issue #8): its edition is the card's choice, [MK3] Engine.
-            if(id==videoProfile){videoRemastered=!videoRemastered;if(selected==2)draft.mk3Engine=videoRemastered?2:1;else if(musicAvailable||!videoRemastered)draft.remastered=videoRemastered;}
-            else draft.videoEffects=!draft.videoEffects;
+        if(!settings)return;
+        if(pending&&id!=272&&id!=273)pending=0;   // anything else answers the question with no
+        if(id>=partBase){
+            const int row=(id-partBase)/32,k=(id-partBase)%32;Row r{};
+            if(k==29){if(rowOf(row,r)&&r.enabled){listOpen=listOpen==row?-1:row;listFocus=std::max(r.value,0);}}
+            else if(k>=30)step(row,k==30?-1:1);else choose(row,k);
+            return;
         }
-        if(id==videoScale&&nativeVideo())video().scaleMode=(video().scaleMode+1)%6;
-        if(id==200)video().scanlines=(video().scanlines+1)%(nativeVideo()?int(mk5video::presets.size()):4);
-        if(id==201)video().filter=(video().filter+1)%(nativeVideo()?4:2);
-        if(id==202)draftLauncher.fps=draftLauncher.fps==30?60:(draftLauncher.fps==60?120:(draftLauncher.fps==120?240:30));
-        if(id==245){if(selected==2){draft.mk3Engine=3-draft.mk3Engine;videoRemastered=draft.mk3Engine==2;}else{draft.remastered=!draft.remastered;videoRemastered=draft.remastered;}}
-        if(id==205)draft.audioLatency=draft.audioLatency==1?2:1;
-        if(id==207)video().color=(video().color+1)%3;
-        if(id==208)video().brightness=video().brightness==120?80:video().brightness+10;
-        if(id==209&&widescreenAvailable()){auto& v=video();if(v.widescreen&&v.fill){v.widescreen=v.fill=false;v.bezel=true;}else if(v.widescreen)v.fill=true;else if(v.bezel)v.bezel=false;else{v.widescreen=true;v.fill=false;}}
-        else if(id==209)video().bezel=!video().bezel;
-        if(id==255&&nativeVideo())video().scalefx=!video().scalefx;
-        if(id==videoCas&&nativeVideo())video().cas=video().cas>=100?0:std::min(video().cas+25,100);
-        if(id==videoSmaa&&nativeVideo())video().smaa=!video().smaa;
-        if(id==videoBilateral&&nativeVideo())video().bilateral=video().bilateral>=100?0:std::min(video().bilateral+25,100);
-        if(id==250)video().sync=nativeVideo()?(video().sync+1)%3:(video().sync==0?2:0);
-        if(id==251&&nativeVideo())video().highRefresh=!video().highRefresh;
-        if(id==fightersControl&&fightersAvailable())draft.video(true).fighters8x=!draft.video(true).fighters8x;
-        if(id==artControl&&settings&&backend.art().active){backend.cancelSetup();notice=backend.status();return;}   // stops the whole run (Job Object)
-        if(id==artControl&&settings&&artPreparable()&&backend.describeArt()){artAsked=true;focus=1;}
+        listOpen=-1;
+        if(id==artControl&&backend.art().active){backend.cancelSetup();notice=backend.status();return;}   // stops the whole run (Job Object)
+        if(id==artControl&&artPreparable()&&backend.describeArt()){artAsked=true;focus=1;return;}
         if(id==artConfirmControl&&artAsked&&artConfirmable()){artAsked=false;focus=0;if(!backend.prepareArt())notice=backend.status();return;}
         if(id==artCancelControl&&artAsked){artAsked=false;focus=0;if(backend.art().active)backend.cancelSetup();return;}
-        if(id==videoFullscreen&&nativeVideo())video().fullscreen=!video().fullscreen;
-        if(id==displayPage&&nativeVideo())displayHdr=!displayHdr;
-        if(id==hdrMode&&nativeVideo())video().hdr=!video().hdr;
-        if(id==hdrPaper&&videoControlEnabled(hdrPaper)){auto& n=video().hdrPaper;n=n==0?80:n>=480?0:n<320?n+40:n+80;}
-        if(id==hdrPeak&&videoControlEnabled(hdrPeak)){auto& n=video().hdrPeak;n=n==0?400:n<1000?n+200:n<2000?n+500:n<4000?4000:0;}
-        if(id==hdrHighlights&&videoControlEnabled(hdrHighlights))video().hdrHighlights=video().hdrHighlights>=100?0:video().hdrHighlights+25;
-        if(id==203)draftLauncher.vsync=!draftLauncher.vsync;
-        if(id==204)draftLauncher.reducedMotion=!draftLauncher.reducedMotion;
-        if(id==206){auto& l=draftLauncher;if(l.stretch)l.stretch=false;else if(l.fullscreen)l.fullscreen=false;else l.fullscreen=l.stretch=true;}   // ON, WINDOW, STRETCHED
-        if(id==menuMute&&settings&&category==launcherTab)draftLauncher.musicMuted=!draftLauncher.musicMuted;
-        if(id>=260&&id<=264&&settings&&category==4)changeAdjustment(id,1);
-        if(id==271&&settings&&category==5&&backend.adjustmentsAvailable()){resetScoresPending=true;notice=L"Reset the saved ranking? This is immediate and cannot be undone.";}
-        if(id==272&&settings&&category==5&&resetScoresPending){backend.resetHighScores();resetScoresPending=false;notice=backend.status();}
-        if(id==273){resetScoresPending=false;notice.clear();}
-        if(id==210&&settings){
-            if(category==launcherTab){
-                if(backend.saveLauncherPreferences(draftLauncher)){
-                    launcher=draftLauncher;borderless(launcher.fullscreen);stretched();
-                    notice=L"Launcher preferences saved.";
-                    eventLog(backend.root(),"launcher-settings-saved");
-                }else notice=L"Could not save the launcher preferences.";
-            }else if(editingGame){
-                if(backend.saveAll(draft,draftAdjustments)){
-                    draft=backend.config;draftAdjustments=backend.adjustments;
-                    rememberEdition(selected);
-                    eventLog(backend.root(),"settings-saved");
-                }
-                notice=backend.status();
-            }
-        }
-        if(id==211&&settings&&category==controlsTab){draftControls={};capture=-1;notice=L"Original controls restored on screen. Use SAVE to apply.";}
-        if(id==210&&settings&&category==controlsTab){
-            notice=backend.saveControls(draftControls)?L"Controls saved for every game.":L"Could not save the controls.";capture=-1;
-        }
-        if(id==211&&settings){
-            if(category==launcherTab){
-                draftLauncher={};
-                notice=L"Launcher defaults restored on screen. Use SAVE to apply.";
-            }else if(category==0||category==2){
-                video()=selected==2&&videoRemastered?mklauncher::mk3RemasteredDefaults():VideoConfig{};if(!nativeVideo())video().sync=2;
-                notice=L"Video profile restored on screen. Use SAVE to apply.";
-            }else{
-                const auto videos=draft.videos;
-                const bool videoEffects=draft.videoEffects;
-                const int mk3Engine=draft.mk3Engine;
-                draft=Config{};draft.videos=videos;draft.videoEffects=videoEffects;draft.mk3Engine=mk3Engine;
-                draftAdjustments=backend.adjustmentsAvailable()?GameAdjustments{}:backend.adjustments;
-                resetScoresPending=false;
-                notice=L"Defaults restored on screen. Use SAVE to apply.";
-            }
-        }
-        if(id==212)closeSettings();
-        if(id>=220&&id<220+tabCount)selectTab(id-220);
-        if(settings&&category==controlsTab){
+        if(id==212){closeSettings();return;}
+        if(id>=220&&id<220+tabCount){selectTab(id-220);return;}
+        // RESTORE DEFAULTS (the open section, in the open profile) and RESET RANKING are no longer undone by leaving: both ask (D3).
+        if(id==211&&category!=supportTab){pending=211;focus=1;notice=L"Restore the "+sectionName()+L" defaults"+(category<2?L" of the "+std::wstring(videoRemastered?L"REMASTERED":L"ORIGINAL ARCADE")+L" profile":L"")+L"?";return;}
+        if(id==271&&editingGame&&backend.adjustmentsAvailable()){pending=271;focus=1;notice=L"Erase this game's saved ranking? This cannot be undone.";return;}
+        if(id==272&&pending){confirm();return;}
+        if(id==273){pending=0;focus=0;notice.clear();return;}
+        if(category==controlsTab){
             const auto cells=controlCells();if(std::find(cells.begin(),cells.end(),id)!=cells.end()){
                 capture=id;captureHeld=controllerHeld();const auto [player,column,action]=cell(id);
                 notice=std::wstring(L"Press ")+(column?L"a controller button":L"a key")+L" for P"+std::to_wstring(player+1)+L" "+mk5controls::names[action]+L". Esc cancels.";
+                return;
             }
-            if(id==socdControl)draftControls.socd=!draftControls.socd;
-            if(id==runAheadControl)draftControls.runAhead=!draftControls.runAhead;
-            if(id==trainingControl)draftControls.training=!draftControls.training;
         }
+        Row r{};if(rowOf(id,r)){if(r.kind==rowSlider)commit(id);else step(id,1);}   // a bar was set while pressed (dragSlider)
     }
     std::vector<int> actions()const{
         if(artAsked){if(artConfirmable())return {artConfirmControl,artCancelControl};return {artCancelControl};}
         if(!settings){
-            if(page==pagePlay){std::vector<int> a{1,2,3,20,11};if(fightersHoldable())a.push_back(fightersHoldControl);return a;}   // index 3 stays PLAY (focus=3)
+            if(page==pagePlay){   // index 3 stays PLAY (focus=3); the quick rows follow
+                std::vector<int> a{1,2,3,20,11};if(fightersHoldable())a.push_back(fightersHoldControl);
+                for(int i=0;i<3;++i)for(int k=0;k<quickCount;++k)a.push_back(quickId(i,k));
+                return a;}
             std::vector<int> a;for(const auto& button:pageButtons())if(button.enabled)a.push_back(button.id);
             if(a.empty())a.push_back(navIds[size_t(page==pageOverview?0:page==pageRoms?1:page==pageBuild?2:5)]);
             return a;
         }
+        if(pending)return {272,273};
         std::vector<int> a;
-        if(category==0)for(int id:videoControls()){if(videoControlEnabled(id))a.push_back(id);}
-        else if(category==2)for(int id:displayControls()){if(videoControlEnabled(id))a.push_back(id);}
-        else if(category==1){if(selected==2||musicAvailable||draft.remastered)a.push_back(245);a.push_back(205);}
-        else if(category==4){if(backend.adjustmentsAvailable())a={260,261,262};if(backend.dipSwitchesAvailable())a.insert(a.end(),{263,264});}
-        else if(category==5){
-            if(gameVolumeEnabled())a.push_back(270);
-            if(backend.adjustmentsAvailable())a.push_back(271);
-            if(resetScoresPending){a.push_back(272);a.push_back(273);}
-            if(fightersAvailable()){a.push_back(fightersControl);if(artPreparable()||backend.art().active)a.push_back(artControl);}
-        }else if(category==controlsTab){a=controlCells();a.push_back(socdControl);a.push_back(runAheadControl);a.push_back(trainingControl);}
-        else a={202,203,204,206,230,menuVolume,menuMute};
-        a.insert(a.end(),{210,211,212});return a;
+        if(category==controlsTab)a=controlCells();
+        if(editingGame&&category<2&&nativeVideo())a.push_back(videoProfile);
+        for(const auto& r:rows())if(r.kind!=rowHeader&&r.enabled)a.push_back(r.id);
+        if(category!=supportTab)a.push_back(211);
+        if(editingGame)a.push_back(212);
+        return a;
     }
     void key(WPARAM key){
         invalidate();
@@ -663,36 +614,52 @@ struct App {
             if(key==VK_ESCAPE)notice=L"Unchanged.";
             else if(column)return;
             else if(key==VK_F5||key==VK_F7){notice=L"F5/F7 save and load the game state.";return;}
-            else{draftControls.keys[size_t(player)][action]=uint8_t(key);notice=L"Key set. Use SAVE to apply.";}
+            else{draftControls.keys[size_t(player)][action]=uint8_t(key);capture=-1;commit(-1,L"P"+std::to_wstring(player+1)+L" "+mk5controls::names[action]+L"  "+keyName(uint8_t(key)));return;}
             capture=-1;return;
         }
         if(key==VK_F11){borderless(!fullscreen);return;}
-        if(key==VK_ESCAPE){if(fullscreen){borderless(false);eventLog(backend.root(),"fullscreen-exit-escape");return;}if(details){details=false;notice.clear();}else if(settings)closeSettings();else close();return;}
+        if(key==VK_ESCAPE){if(listOpen>=0){listOpen=-1;return;}if(pending){act(273);return;}if(fullscreen){borderless(false);eventLog(backend.root(),"fullscreen-exit-escape");return;}if(details){details=false;notice.clear();}else if(settings)closeSettings();else close();return;}
         if(key==VK_PRIOR||key==VK_NEXT){cyclePage(key==VK_NEXT?1:-1);return;}
         if(key==VK_TAB){auto a=actions();focus=(focus+1)%int(a.size());return;}
         if(!settings&&!details&&page==pagePlay){
-            if(key==VK_LEFT||key==VK_RIGHT){focus=focus<3?(focus+(key==VK_LEFT?2:1))%3:(focus==3?4:3);}
-            if(key==VK_DOWN)focus=focus<3?3:(focus==3?4:3);
-            if(key==VK_UP)focus=focus>=3?(chosen>=0?chosen:0):4;
-            if(key==VK_RETURN||key==VK_SPACE){auto a=actions();act(a[size_t(std::clamp(focus,0,int(a.size())-1))]);}
+            const auto a=actions();focus=std::clamp(focus,0,int(a.size())-1);const int id=a[size_t(focus)];
+            const auto at=[&](int target){focus=int(std::find(a.begin(),a.end(),target)-a.begin());};
+            const auto edition=[&](int game){return quickId(game,cabinetRemastered(game)?1:0);};
+            if(isQuick(id)){
+                const int game=(id-quickBase)/10,k=(id-quickBase)%10;
+                if(key==VK_LEFT||key==VK_RIGHT)at(quickId(game,k<2?1-k:2+(k-2+(key==VK_LEFT?4:1))%5));
+                if(key==VK_DOWN)k<2?at(quickId(game,2)):at(20);
+                if(key==VK_UP)k<2?at(game+1):at(edition(game));
+            }else{
+                if(key==VK_LEFT||key==VK_RIGHT){focus=focus<3?(focus+(key==VK_LEFT?2:1))%3:(focus==3?4:3);}
+                if(key==VK_DOWN){if(focus<3&&ready(focus))at(edition(focus));else focus=focus<3?3:focus==3?4:3;}
+                if(key==VK_UP){if(focus>=3&&chosen>=0)at(quickId(chosen,2));else focus=focus>=3?0:4;}
+            }
+            if(key==VK_RETURN||key==VK_SPACE)act(id);
             if(key=='S'){openSettings();}
+            if(key=='G'){const int game=isQuick(id)?(id-quickBase)/10:focus<3?focus:chosen;if(game>=0)act(quickId(game,6));}
             if(key=='L'){act(21);}
         }else if(!settings&&!details){
             auto a=actions();const int n=int(a.size());focus=std::clamp(focus,0,n-1);
             if(key==VK_UP||key==VK_LEFT)focus=(focus+n-1)%n;
             if(key==VK_DOWN||key==VK_RIGHT)focus=(focus+1)%n;
             if(key==VK_RETURN||key==VK_SPACE)act(a[size_t(focus)]);
-            if(key=='S')openSettings();
+            if(key=='S'||key=='G')openSettings();
         }else{
-            auto a=actions();if(key==VK_UP)focus=(focus+int(a.size())-1)%int(a.size());if(key==VK_DOWN)focus=(focus+1)%int(a.size());focus=std::min(focus,int(a.size())-1);
-            if(settings&&a[size_t(focus)]==256&&(key==VK_LEFT||key==VK_RIGHT)){video().scalefxAmount=std::clamp(video().scalefxAmount+(key==VK_LEFT?-5:5),0,100);return;}
-            if(settings&&a[size_t(focus)]==270&&(key==VK_LEFT||key==VK_RIGHT)){draft.gameVolume=std::clamp(draft.gameVolume+(key==VK_LEFT?-5:5),0,100);return;}
-            if(settings&&a[size_t(focus)]==menuVolume&&(key==VK_LEFT||key==VK_RIGHT)){draftLauncher.musicVolume=std::clamp(draftLauncher.musicVolume+(key==VK_LEFT?-5:5),0,100);return;}
-            if(settings&&category==4&&(key==VK_LEFT||key==VK_RIGHT)&&a[size_t(focus)]>=260&&a[size_t(focus)]<=264){changeAdjustment(a[size_t(focus)],key==VK_LEFT?-1:1);return;}
-            if(details&&(key==VK_LEFT||key==VK_RIGHT)){focus=(focus+1)%int(a.size());}
-            const int id=a[size_t(focus)];const bool editable=(id>=200&&id<=209)||id==245||id==250||id==251||id==255||(id>=videoProfile&&id<=videoFullscreen)||(id>=displayPage&&id<=hdrHighlights)||id==fightersControl;
-            if(key==VK_RETURN||key==VK_SPACE||((key==VK_LEFT||key==VK_RIGHT)&&editable))act(id);
-            if(key>='1'&&key<'1'+tabCount)selectTab(int(key-'1'));
+            const auto a=actions();const int n=int(a.size());focus=std::clamp(focus,0,n-1);const int id=a[size_t(focus)];Row r{};
+            if(listOpen>=0&&rowOf(listOpen,r)){   // the open list: Up / Down walk it, Enter chooses, Esc closes
+                const int m=int(r.options.size());
+                if(key==VK_UP||key==VK_LEFT)listFocus=(listFocus+m-1)%m;
+                if(key==VK_DOWN||key==VK_RIGHT)listFocus=(listFocus+1)%m;
+                if(key==VK_RETURN||key==VK_SPACE)act(part(listOpen,listFocus));
+                return;
+            }
+            if(key==VK_UP)focus=(focus+n-1)%n;
+            if(key==VK_DOWN)focus=(focus+1)%n;
+            if((key==VK_LEFT||key==VK_RIGHT)&&rowOf(id,r))step(id,key==VK_LEFT?-1:1);
+            if(key==VK_RETURN||key==VK_SPACE){if(rowOf(id,r)&&r.kind==rowList&&r.enabled){listOpen=id;listFocus=std::max(r.value,0);}else act(id);}
+            const int first=editingGame?0:launcherTab,count=editingGame?gameTabs:tabCount-launcherTab;
+            if(key>='1'&&key<WPARAM('1'+count))selectTab(first+int(key-'1'));
         }
     }
     WORD padEdges(WORD buttons){
@@ -702,9 +669,9 @@ struct App {
         const WORD edge=buttons&~gamepadButtons;gamepadButtons=buttons;return edge;
     }
     void padActions(WORD edge){
-        if(edge&XINPUT_GAMEPAD_B){if(finishing)close();else if(artAsked)act(artCancelControl);else if(settings)closeSettings();else if(details){details=false;notice.clear();}return;}
-        for(auto pair:{std::pair<WORD,int>{XINPUT_GAMEPAD_DPAD_LEFT,VK_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,VK_RIGHT},{XINPUT_GAMEPAD_DPAD_UP,VK_UP},{XINPUT_GAMEPAD_DPAD_DOWN,VK_DOWN},{WORD(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START),VK_RETURN},{XINPUT_GAMEPAD_Y,'S'}})if(edge&pair.first)key(WPARAM(pair.second));
-        if(edge&(XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER)){const bool right=(edge&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;if(settings)selectTab((category+(right?1:tabCount-1))%tabCount);else cyclePage(right?1:-1);}
+        if(edge&XINPUT_GAMEPAD_B){if(finishing)close();else if(artAsked)act(artCancelControl);else if(listOpen>=0)listOpen=-1;else if(pending)act(273);else if(settings)closeSettings();else if(details){details=false;notice.clear();}return;}
+        for(auto pair:{std::pair<WORD,int>{XINPUT_GAMEPAD_DPAD_LEFT,VK_LEFT},{XINPUT_GAMEPAD_DPAD_RIGHT,VK_RIGHT},{XINPUT_GAMEPAD_DPAD_UP,VK_UP},{XINPUT_GAMEPAD_DPAD_DOWN,VK_DOWN},{WORD(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_START),VK_RETURN},{XINPUT_GAMEPAD_Y,'G'}})if(edge&pair.first)key(WPARAM(pair.second));
+        if(edge&(XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER)){const bool right=(edge&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;if(settings){const int first=editingGame?0:launcherTab,n=editingGame?gameTabs:tabCount-launcherTab;selectTab(first+(category-first+(right?1:n-1))%n);}else cyclePage(right?1:-1);}
     }
     void pad(){
         if(!active){padReady=false;gamepadButtons=0;return;}
@@ -712,7 +679,7 @@ struct App {
         if(capture>=0&&std::get<1>(cell(capture))){ // binding a controller button: the first newly pressed one
             const uint32_t held=controllerHeld(),fresh=held&~captureHeld;captureHeld=held;
             if(fresh){const auto [player,column,action]=cell(capture);draftControls.pad[size_t(player)][action]=fresh&(~fresh+1);
-                capture=-1;notice=L"Button set. Use SAVE to apply.";gamepadButtons=0xffff;}
+                capture=-1;gamepadButtons=0xffff;commit(-1,L"P"+std::to_wstring(player+1)+L" "+mk5controls::names[action]+L"  "+padName(draftControls.pad[size_t(player)][action]));}
             return;
         }
         for(unsigned i=0;i<4;++i)if(pads.connected[i]){state=pads.states[i];found=true;break;}
@@ -769,8 +736,9 @@ struct App {
     }
     float paragraph(const std::wstring& text,float x,float y,float size,float width,Color color){for(const auto& line:wrap(text,size,width)){graphics->text(line,x,y,size,color,.1f);y+=size*1.5f;}return y;}
     void panel(Rect r,float radius=10){graphics->rounded(r,radius,panelFill);graphics->rounded(r,radius,panelEdge,1.2f);}
-    void control(int id,Rect box,const std::wstring& label,bool enabled=true,bool chosen=false,float size=18){
-        controls.push_back({id,box,enabled});bool over=hover==id,down=pressed==id,focused=drawnFocus==id;
+    void control(int id,Rect box,const std::wstring& label,bool enabled=true,bool chosen=false,float size=18){controls.push_back({id,box,enabled});face(id,box,label,enabled,chosen,size);}
+    void face(int id,Rect box,const std::wstring& label,bool enabled,bool chosen,float size){   // a button's look, without its hit target
+        const bool over=hover==id,down=pressed==id,focused=drawnFocus==id;
         auto& g=*graphics;
         Color fill=chosen?Color{.62f,.05f,.06f,1}:Color{.085f,.082f,.092f,1};
         if(enabled&&(over||focused))fill=chosen?Color{.78f,.09f,.09f,1}:Color{.16f,.07f,.08f,1};
@@ -832,7 +800,7 @@ struct App {
         g.fill({0,headerBottom,210,footerTop-headerBottom},{.036f,.034f,.039f,1});g.line(210,headerBottom,210,footerTop,1,{.12f,.11f,.13f,1});
         for(int k=0;k<6;++k){
             const Rect box=navBox(k);const int id=navIds[size_t(k)];
-            const bool current=k==4?settings:!settings&&page==(k==0?pageOverview:k==1?pageRoms:k==2?pageBuild:k==3?pagePlay:pageLegal);
+            const bool current=k==4?settings&&!editingGame:(!settings||(editingGame&&k==3))&&page==(k==0?pageOverview:k==1?pageRoms:k==2?pageBuild:k==3?pagePlay:pageLegal);
             const bool enabled=id!=11||settingsEnabled(),focused=drawnFocus==id;
             controls.push_back({id,box,enabled});
             if(current){g.rounded(box,8,{.22f,.03f,.04f,1});g.rounded(box,8,red,1.6f);}
@@ -841,8 +809,11 @@ struct App {
             icon(navIcons[size_t(k)],box.x+14,box.y+12,current?white:enabled?Color{.80f,.80f,.84f,1}:muted);
             g.text(navLabels[size_t(k)],box.x+52,box.y+14,18,enabled?white:muted,.3f);
         }
-        float y=footerTop-118;
-        for(const wchar_t* hint:{L"Arrows / D-pad: move",L"Enter / A: select",L"PgUp PgDn / LB RB: pages",L"Esc / B: back"}){g.text(hint,22,y,11,muted,.2f);y+=22;}
+        float y=footerTop-140;
+        using Hints=std::array<const wchar_t*,5>;
+        const Hints hints=settings?Hints{L"Up / Down: option",L"Left / Right: change value",L"LB RB / 1-5: section",L"Enter / A: select or open list",editingGame?L"Esc / B: back to Play":L"Esc / B: back"}
+                                  :Hints{L"Arrows / D-pad: move",L"Enter / A: select",L"G / Y: game settings",L"PgUp PgDn / LB RB: pages",L"Esc / B: back"};
+        for(const wchar_t* hint:hints){g.text(hint,22,y,11,muted,.2f);y+=22;}
     }
     void footer(){
         auto& g=*graphics;const float w=layoutWidth();const Rect f{16,footerTop,w-32,44};
@@ -1053,6 +1024,20 @@ struct App {
     }
     const wchar_t* missing(int game)const{return backend.setupFinished(game)?L"INSTALL PENDING":L"SETUP PENDING";}
     static Rect cabinetScreen(Rect r){return {r.x+r.w*.14f,r.y+168,r.w*.72f,152};}
+    Rect quickBox(int game,int k)const{   // the switch, then HDR VRR WIDE HI-RES GAME, across the cabinet's width
+        const Rect r=positions[size_t(game)];const float x=r.x+cabinetShift(game);
+        if(k<2)return {x+float(k)*(r.w/2+3),796,r.w/2-3,32};
+        constexpr std::array<float,5> left{0,61,122,187,258},width{56,56,60,66,72};
+        return {x+left[size_t(k-2)],836,width[size_t(k-2)],32};
+    }
+    void quickRow(int game){
+        auto& g=*graphics;
+        for(int k=0;k<quickCount;++k){
+            const int id=quickId(game,k);const Rect box=quickBox(game,k);const bool on=ready(game)&&quickOn(game,k),enabled=quickEnabled(game,k);
+            control(id,box,k==0?L"ORIGINAL ARCADE":k==1?L"REMASTERED":k==6?L"":std::array<const wchar_t*,4>{L"HDR",L"VRR",L"WIDE",L"HI-RES"}[size_t(k-2)],enabled,on,12);
+            if(k==6){const Color c=enabled?white:muted;icon(1,box.x+6,box.y+4,c);g.text(L"GAME",box.x+33,box.y+9,12,c,.2f);}
+        }
+    }
     // Arcade cabinet drawn in code: body, side trims, marquee with the board and revision, screen bezel, panel and base.
     void cabinet(int i,Rect r,Color hue,float shade){
         auto& g=*graphics;auto tone=[&](float v){return Color{v*shade,v*shade*1.03f,v*shade*1.15f,1};};
@@ -1124,149 +1109,347 @@ struct App {
             float shade=i==0?1.f:.71f;shade+=glow*.17f;cabinet(i,r,hue,shade);
             const Rect screen=cabinetScreen(r);g.fill(screen,{.012f,.018f,.03f,1});g.quad(0,screen,{0,0,1,1},{.5f,.7f,1,1},4,t);
             center(ready(i)?L"READY TO PLAY":backend.setupFinished(i)?L"INSTALL PENDING":L"SETUP PENDING",screen.x+screen.w/2,screen.y+screen.h/2-8,9,ready(i)?gold:muted,1.4f);
-            if(glow>.01f){g.line(r.x+20,831-lift,r.x+r.w-15,831-lift,2,{hue.r,hue.g,hue.b,glow*.8f});}
-            if(!settings&&!details){controls.push_back({i+1,{r.x,r.y+15,r.w,680},!backend.running()});if(chosen==i)g.line(r.x+20,831-lift,r.x+r.w-15,831-lift,3,gold);}
-            Rect badgeRect{r.x+30,848,r.w-60,28};g.fill(badgeRect,{.006f,.009f,.022f,.85f});center(i==0?(mk1Available?(mk1Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(0)):i==1?(mk2Available?(mk2Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(1)):ready(2)?(backend.mk3Engine()==2?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(2),badgeRect.x+badgeRect.w/2,badgeRect.y+6,10,gold,1.3f);
+            if(glow>.01f){g.line(r.x+20,r.y+636,r.x+r.w-15,r.y+636,2,{hue.r,hue.g,hue.b,glow*.8f});}
+            if(!settings&&!details){controls.push_back({i+1,{r.x,r.y+15,r.w,625},!backend.running()});if(chosen==i)g.line(r.x+20,r.y+636,r.x+r.w-15,r.y+636,3,gold);quickRow(i);}
         }
         fightersPanel();
         if(!deterministic&&!launcher.reducedMotion){float fade=1-t/.65f;if(fade>0&&!receivedInput)g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,std::clamp(fade,0.f,1.f)});}
         // Selected game, its edition and Play.
         const Rect bar{contentLeft,884,contentRight()-contentLeft,62};g.rounded(bar,10,{.03f,.03f,.04f,.92f});g.rounded(bar,10,panelEdge,1);
-        if(chosen<0&&notice.empty())g.text(L"Select a cabinet, then press PLAY. Enter / A on a selected cabinet switches Original Arcade and Remastered.",bar.x+20,bar.y+22,15,muted,.1f);
+        const int about=isQuick(hover)?hover:isQuick(drawnFocus)?drawnFocus:-1;
+        const std::wstring line=about>=0?quickText(about):notice;
+        if(chosen<0&&line.empty())g.text(L"Select a cabinet, then press PLAY. Its switch picks the edition; GAME opens its settings.",bar.x+20,bar.y+22,15,muted,.1f);
         else if(chosen>=0){
             g.text(std::wstring(compatibleGames[size_t(chosen)].title)+L"  /  ",bar.x+20,bar.y+10,18,white,.3f);
             g.text(chosen==2?mk3Edition():backend.config.remastered?L"REMASTERED":L"ORIGINAL ARCADE",bar.x+28+g.textWidth(std::wstring(compatibleGames[size_t(chosen)].title)+L"  /  ",18,.3f),bar.y+12,15,gold,.8f);
             control(20,rightAligned({1256,888,244,52}),backend.running()?L"RUNNING":gameSelected()?L"PLAY":L"UNAVAILABLE",gameSelected(),true,20);
         }
-        if(!notice.empty())g.text(fit(notice,13,bar.w-320),bar.x+20,chosen<0?bar.y+22:bar.y+38,13,gold,.1f);
+        if(!line.empty())g.text(fit(line,13,bar.w-320),bar.x+20,chosen<0?bar.y+22:bar.y+38,13,gold,.1f);
     }
-    void row(int id,float y,const std::wstring& title,const std::wstring& description,const std::wstring& value,bool enabled=true){
-        auto& g=*graphics;const float shift=extraWidth()/2;
-        g.line(300+shift,y+65,1235+shift,y+65,1,{.13f,.12f,.14f,1});g.text(title,306+shift,y+5,18,enabled?white:muted,.6f);g.text(description,306+shift,y+32,12,muted,.3f);control(id,{969+shift,y,260,54},value,enabled,false,15);
+    // ---- Settings pages (F5..F7): a game's five sections and the launcher's three ----
+    enum RowKind {rowHeader,rowCycle,rowList,rowSegments,rowToggle,rowSlider,rowButton};
+    // One row of a section and its control: ‹ value › (cycle; a list opens on Enter or a click), segments, an on/off switch,
+    // a bar (low..high by step) or a button. rows() builds a section once for drawing, hit-testing, focus and keys.
+    struct Row{
+        int id;std::wstring title,text;RowKind kind;std::vector<std::wstring> options;int value;bool enabled;int low,high,step;float y=0;
+        Row(int i=0,std::wstring t={},std::wstring d={},RowKind k=rowHeader,std::vector<std::wstring> o={},int v=0,bool e=true,int lo=0,int hi=100,int st=5)
+            :id(i),title(std::move(t)),text(std::move(d)),kind(k),options(std::move(o)),value(v),enabled(e),low(lo),high(hi),step(st){}
+    };
+    static constexpr int partBase=10000;
+    static int part(int id,int k){return partBase+id*32+k;}   // of a row's control: k<29 an option, 29 opens the list, 30 previous, 31 next
+    static std::vector<std::wstring> onOff(const wchar_t* on=L"ON",const wchar_t* off=L"OFF"){return {off,on};}
+    static std::vector<int> withValue(std::vector<int> steps,int value){if(std::find(steps.begin(),steps.end(),value)==steps.end()){steps.push_back(value);std::sort(steps.begin(),steps.end());}return steps;}
+    static int indexOf(const std::vector<int>& list,int value){return int(std::find(list.begin(),list.end(),value)-list.begin());}
+    static std::vector<std::wstring> nits(const std::vector<int>& list){std::vector<std::wstring> s;for(int n:list)s.push_back(n?std::to_wstring(n)+L" NITS":std::wstring(L"AUTO"));return s;}
+    static std::vector<int> crtIds(){std::vector<int> ids;for(int i=0;i<int(mk5video::presets.size());++i)if(mk5video::offered(i))ids.push_back(i);return ids;}
+    std::vector<int> paperSteps()const{return withValue({0,80,120,160,200,240,280,320,400,480},video().hdrPaper);}
+    std::vector<int> peakSteps()const{return withValue({0,400,600,800,1000,1500,2000,4000},video().hdrPeak);}
+    std::vector<int> fpsSteps()const{return withValue({30,60,120,240},draftLauncher.fps);}
+    static std::wstring shown(const Row& r){
+        if(r.kind==rowSlider)return std::to_wstring(r.value)+L"%";
+        if(r.kind==rowCycle||r.kind==rowButton)return r.options.empty()?std::wstring():r.options[0];
+        return r.value>=0&&r.value<int(r.options.size())?r.options[size_t(r.value)]:std::wstring(L"-");
+    }
+    std::wstring sectionName(int tab=-1)const{return std::array<std::wstring,tabCount>{L"PICTURE",L"DISPLAY & HDR",L"AUDIO",L"ARCADE",artTitle(),L"GENERAL",L"CONTROLS",L"SUPPORT"}[size_t(tab<0?category:tab)];}
+    Row profileRow()const{Row r{videoProfile,L"PROFILE",L"",rowSegments,{L"ORIGINAL ARCADE",L"REMASTERED"},videoRemastered,nativeVideo()};r.y=154;return r;}
+    std::vector<Row> rows()const{
+        std::vector<Row> r;const auto& v=video();const bool native=nativeVideo();
+        if(category==0){
+            r.push_back({videoScale,L"IMAGE SCALE",L"Integer uses the largest factor that fits.",rowList,{L"FIT 4:3",L"INTEGER / AUTO",L"INTEGER / 2X",L"INTEGER / 3X",L"INTEGER / 4X",L"INTEGER LINES 4:3"},v.scaleMode,native});
+            std::vector<std::wstring> filters{L"SHARP PIXELS",L"BILINEAR",L"SHARP BILINEAR",L"BICUBIC"};if(!native)filters.resize(2);
+            r.push_back({201,L"UPSCALING FILTER",L"How the image is sampled to the output resolution.",rowList,filters,v.filter,true});
+            const auto crt=crtIds();std::vector<std::wstring> crtText;for(int id:crt)crtText.push_back(mk5video::presets[size_t(id)].label);
+            r.push_back({200,L"CRT AND SCANLINES",L"Beam, mask and lines of an arcade monitor.",rowList,crtText,indexOf(crt,v.scanlines),native});
+            r.push_back({207,L"COLORS",L"Optional output adjustment.",rowSegments,{L"ORIGINAL",L"VIVID",L"WARM"},v.color,true});
+            r.push_back({208,L"BRIGHTNESS",L"100% is the original output gain.",rowSlider,{},v.brightness,true,80,120,10});
+            r.push_back({0,L"ADVANCED FILTERS"});
+            r.push_back({255,L"SCALEFX",L"Edge reconstruction at 3x.",rowToggle,onOff(),v.scalefx,native});
+            r.push_back({256,L"SCALEFX STRENGTH",L"How much of the reconstructed edges is shown.",rowSlider,{},v.scalefxAmount,scaleFxActive()});
+            r.push_back({videoCas,L"CAS SHARPENING",L"Brings out detail in the game image.",rowSlider,{},v.cas,native});
+            r.push_back({videoSmaa,L"SMAA 1X",L"Smooths diagonals and high-contrast edges.",rowToggle,onOff(),v.smaa,native});
+            r.push_back({videoBilateral,L"BILATERAL FILTER",L"Smooths nearby colors, sprites included.",rowSlider,{},v.bilateral,native});
+        }else if(category==1){
+            std::vector<std::wstring> sync{L"V-SYNC",L"VRR",L"IMMEDIATE"};if(!native)sync={L"V-SYNC",L"IMMEDIATE"};   // no VRR without the native engine
+            r.push_back({250,L"GAME SYNC",L"VRR needs G-Sync / FreeSync on in the monitor and driver.",rowSegments,sync,native?v.sync:v.sync/2,true});
+            r.push_back({251,L"HIGH REFRESH",L"Shows the original frames again at the desktop rate.",rowToggle,onOff(),v.highRefresh,native});
+            if(widescreenAvailable())r.push_back({209,L"SCREEN",L"Widescreen: the arena beyond 4:3, no TV frame. STRETCH fills any screen.",rowSegments,{L"TV FRAME",L"4:3",L"WIDE",L"STRETCH"},v.widescreen?(v.fill?3:2):v.bezel?0:1,true});
+            else r.push_back({209,L"TV FRAME",L"CRT television around the game. Your own: custom_bezel/<game>/bezel.png.",rowToggle,onOff(),v.bezel,true});
+            r.push_back({videoFullscreen,L"GAME FULLSCREEN",L"Window mode when this edition starts.",rowToggle,onOff(L"ON",L"WINDOW"),v.fullscreen,native});
+            r.push_back({0,L"HDR"});
+            r.push_back({hdrMode,L"HDR",L"HDR10 when Windows HDR is on for this monitor; SDR otherwise.",rowToggle,onOff(L"AUTO"),v.hdr,native});
+            const auto paper=paperSteps(),peak=peakSteps();
+            r.push_back({hdrPaper,L"PAPER WHITE",L"Brightness of the game's white. Auto follows Windows.",rowList,nits(paper),indexOf(paper,v.hdrPaper),native&&v.hdr});
+            r.push_back({hdrPeak,L"PEAK BRIGHTNESS",L"Brightest level of the highlights. Auto reads the monitor.",rowList,nits(peak),indexOf(peak,v.hdrPeak),native&&v.hdr});
+            r.push_back({hdrHighlights,L"HDR HIGHLIGHTS",videoRemastered?L"Expands bright colors toward the peak; dark and mid tones stay.":L"Remastered profile only. The Original keeps the SDR image.",
+                         rowSlider,{},v.hdrHighlights,native&&v.hdr&&videoRemastered});
+        }else if(category==2){
+            r.push_back({270,L"GAME VOLUME",gameVolumeEnabled()?L"Software volume of this game's music, voices and effects.":L"Per-game control available on the native engine.",rowSlider,{},draft.gameVolume,gameVolumeEnabled()});
+            r.push_back({205,L"AUDIO QUEUE",L"Balanced: 60 ms, longer after an audio dropout. Safe: 140 ms.",rowSegments,{L"BALANCED",L"SAFE / 140 ms"},draft.audioLatency-1,true});
+        }else if(category==3){
+            const bool ready=backend.adjustmentsAvailable(),dips=backend.dipSwitchesAvailable();const auto effective=effectiveAdjustments();auto priced=effective;priced.freePlay=false;
+            r.push_back({260,L"COMPUTER DIFFICULTY",L"The arcade's native AI level.",rowCycle,{std::array<const wchar_t*,5>{L"VERY EASY",L"EASY",L"MEDIUM",L"HARD",L"VERY HARD"}[size_t(std::clamp(draftAdjustments.difficulty,1,5)-1)]},0,ready});
+            r.push_back({261,L"COINAGE",L"Preset / credits to start / continue. Original bonuses and minimums.",rowCycle,{backend.coinageLabel(priced)},0,ready});
+            r.push_back({262,L"FREE PLAY",L"Start without coins through the game's own setting.",rowToggle,onOff(),effective.freePlay,ready});
+            r.push_back({263,L"BLOOD",L"The cabinet's original blood DIP switch.",rowToggle,onOff(),draft.blood,dips});
+            r.push_back({264,L"VIOLENCE",L"The cabinet's original violence DIP switch.",rowToggle,onOff(),draft.violence,dips});
+            r.push_back({271,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",rowButton,{L"RESET RANKING"},0,ready});
+        }else if(category==4){
+            r.push_back({fightersControl,L"FIGHTERS AT 8X",fightersNote.empty()?L"Remastered: the fighters at 8x, drawn on this PC from a pose's second session. Not the scenery.":fightersNote,
+                         rowToggle,onOff(L"ON"),draft.video(true).fighters8x,fightersAvailable()});
+            const bool prepared=backend.artReady()&&!backend.art().active;   // with its files in place the row says so, not PREPARE again
+            r.push_back({artControl,prepared?artTitle()+L" FILES":L"PREPARE "+artTitle(),artLine(),rowButton,{backend.art().active?L"CANCEL":prepared?L"CHECK":L"PREPARE"},0,artPreparable()||backend.art().active});
+        }else if(category==launcherTab){
+            const auto& l=draftLauncher;const auto fps=fpsSteps();std::vector<std::wstring> fpsText;for(int n:fps)fpsText.push_back(std::to_wstring(n)+L" FPS");
+            r.push_back({206,L"LAUNCHER WINDOW",L"How the launcher opens. Esc: window  /  F11: fullscreen.",rowSegments,{L"WINDOW",L"FULLSCREEN",L"STRETCHED"},!l.fullscreen?0:l.stretch?2:1,true});
+            r.push_back({202,L"FRAME RATE LIMIT",L"Unfocused: 2 FPS (10 while building). Minimized: paused.",rowList,fpsText,indexOf(fps,l.fps),true});
+            r.push_back({203,L"V-SYNC",L"Syncs the launcher with the monitor.",rowToggle,onOff(),l.vsync,true});
+            r.push_back({204,L"REDUCE MOTION",L"Turns off fire, fog, particles and the opening fade.",rowToggle,onOff(),l.reducedMotion,true});
+            r.push_back({0,L"MENU MUSIC"});
+            r.push_back({menuVolume,L"MUSIC VOLUME",L"Only the launcher track (custom_audio/launcher/menu.wav).",rowSlider,{},l.musicVolume,true});
+            r.push_back({menuMute,L"MUTE MUSIC",L"Keeps the volume for when you turn it back on.",rowToggle,onOff(),l.musicMuted,true});
+        }else if(category==controlsTab){
+            r.push_back({socdControl,L"OPPOSITE DIRECTIONS (SOCD)",L"An arcade lever cannot hold both: neutral is the original.",rowSegments,{L"NEUTRAL",L"LAST INPUT WINS"},draftControls.socd,true});
+            r.push_back({runAheadControl,L"RUN-AHEAD",L"Shows the next frame: one frame less input lag. Off is the arcade.",rowToggle,onOff(L"1 FRAME"),draftControls.runAhead,true});
+            r.push_back({trainingControl,L"TRAINING MODE",L"Shows each player's inputs and the game's hit boxes over the image.",rowToggle,onOff(),draftControls.training,true});
+        }else r.push_back({230,L"LOGS",L"Opens the collection's logs folder: the launcher, the setup and every game.",rowButton,{L"OPEN LOGS"},0,true});
+        float y=category==controlsTab?630.f:264.f;for(auto& row:r){row.y=y;y+=row.kind==rowHeader?40.f:58.f;}
+        return r;
+    }
+    bool rowOf(int id,Row& out)const{
+        if(id==videoProfile&&editingGame&&category<2){out=profileRow();return true;}
+        for(auto& r:rows())if(r.id==id&&r.kind!=rowHeader){out=r;return true;}
+        return false;
+    }
+    // Writes one value into the draft (game, launcher or controls); commit() saves it.
+    void set(int id,int n){
+        auto& v=video();auto& l=draftLauncher;
+        switch(id){
+        case videoProfile:videoRemastered=n!=0;pressed=-1;return;   // only which profile the page edits (PLAY starts the cabinet switch's edition); ends a drag
+        case videoScale:v.scaleMode=n;break;
+        case 201:v.filter=n;break;
+        case 200:v.scanlines=crtIds()[size_t(n)];break;
+        case 207:v.color=n;break;
+        case 208:v.brightness=n;break;
+        case 255:v.scalefx=n!=0;break;
+        case 256:v.scalefxAmount=n;break;
+        case videoCas:v.cas=n;break;
+        case videoSmaa:v.smaa=n!=0;break;
+        case videoBilateral:v.bilateral=n;break;
+        case 250:v.sync=nativeVideo()?n:n*2;break;
+        case 251:v.highRefresh=n!=0;break;
+        case 209:if(widescreenAvailable()){v.bezel=n==0;v.widescreen=n>=2;v.fill=n==3;}else v.bezel=n!=0;break;
+        case videoFullscreen:v.fullscreen=n!=0;break;
+        case hdrMode:v.hdr=n;break;
+        case hdrPaper:v.hdrPaper=paperSteps()[size_t(n)];break;
+        case hdrPeak:v.hdrPeak=peakSteps()[size_t(n)];break;
+        case hdrHighlights:v.hdrHighlights=n;break;
+        case 270:draft.gameVolume=n;break;
+        case 205:draft.audioLatency=n+1;break;
+        case fightersControl:draft.video(true).fighters8x=n!=0;break;
+        case 206:l.fullscreen=n>0;l.stretch=n==2;break;
+        case 202:l.fps=fpsSteps()[size_t(n)];break;
+        case 203:l.vsync=n!=0;break;
+        case 204:l.reducedMotion=n!=0;break;
+        case menuVolume:l.musicVolume=n;break;
+        case menuMute:l.musicMuted=n!=0;break;
+        case socdControl:draftControls.socd=n;break;
+        case runAheadControl:draftControls.runAhead=n;break;
+        case trainingControl:draftControls.training=n;break;
+        default:break;
+        }
+    }
+    // Left / right, ‹ › and a click: the next value; ARCADE goes through changeAdjustment (coinage source, free play).
+    void step(int id,int by){
+        Row r{};if(!rowOf(id,r)||!r.enabled||r.kind==rowButton)return;
+        if(id>=260&&id<=264)changeAdjustment(id,by);
+        else if(r.kind==rowSlider)set(id,std::clamp(r.value+by*r.step,r.low,r.high));
+        else if(!r.options.empty()&&r.kind!=rowCycle){const int n=int(r.options.size());set(id,((r.value+by)%n+n)%n);}
+        else return;
+        if(id!=videoProfile)commit(id);
+    }
+    void choose(int id,int k){   // a segment or a list item
+        Row r{};if(!rowOf(id,r)||!r.enabled||k>=int(r.options.size())||(r.kind!=rowSegments&&r.kind!=rowList))return;
+        listOpen=-1;set(id,k);if(id!=videoProfile)commit(id);
+    }
+    // Every change is saved at once (D3): the game's profile (ARCADE also writes the operator's CMOS), the launcher's
+    // preferences or the controls of every game. A failed save puts back what is saved, so the page shows the truth.
+    void commit(int id,std::wstring what={}){
+        bool saved=true;
+        if(category==controlsTab){saved=backend.saveControls(draftControls);if(!saved)draftControls=backend.loadControls();}
+        else if(category>=launcherTab){saved=backend.saveLauncherPreferences(draftLauncher);if(saved){launcher=draftLauncher;borderless(launcher.fullscreen);stretched();}else draftLauncher=launcher;}
+        else if(editingGame){
+            const auto before=backend.config;
+            if(category==3)saved=backend.saveAll(draft,draftAdjustments);else{backend.config=draft;saved=backend.save();}
+            if(!saved)backend.config=before;
+            draft=backend.config;draftAdjustments=backend.adjustments;refreshCabinets();
+        }else return;
+        Row r{};if(what.empty()&&rowOf(id,r))what=r.title+L"  "+shown(r);
+        notice=saved?L"Saved  /  "+what:category==controlsTab?std::wstring(L"Could not save the controls."):category>=launcherTab?std::wstring(L"Could not save the launcher preferences."):backend.status();
+        eventLog(backend.root(),saved?"settings-saved "+std::to_string(category)+" "+std::to_string(id):std::string("settings-save-error"));
+    }
+    void confirm(){   // CONFIRM: RESET RANKING, or RESTORE DEFAULTS of the open section (in the open profile)
+        const int what=pending;pending=0;focus=0;
+        if(what==271){backend.resetHighScores();notice=backend.status();return;}
+        auto& v=video();const VideoConfig d=selected==2&&videoRemastered?mklauncher::mk3RemasteredDefaults():VideoConfig{};const Config c{};
+        if(category==0){v.scaleMode=d.scaleMode;v.filter=d.filter;v.scanlines=d.scanlines;v.color=d.color;v.brightness=d.brightness;v.scalefx=d.scalefx;v.scalefxAmount=d.scalefxAmount;v.cas=d.cas;v.smaa=d.smaa;v.bilateral=d.bilateral;}
+        if(category==1){v.sync=nativeVideo()?d.sync:2;v.highRefresh=d.highRefresh;v.bezel=d.bezel;v.widescreen=d.widescreen;v.fill=d.fill;v.fullscreen=d.fullscreen;v.hdr=d.hdr;v.hdrPaper=d.hdrPaper;v.hdrPeak=d.hdrPeak;v.hdrHighlights=d.hdrHighlights;}
+        if(category==2){draft.gameVolume=c.gameVolume;draft.audioLatency=c.audioLatency;}
+        if(category==3){if(backend.adjustmentsAvailable())draftAdjustments={};draft.blood=c.blood;draft.violence=c.violence;draft.cmosCoinage=c.cmosCoinage;}
+        if(category==4)draft.video(true).fighters8x=false;
+        if(category==launcherTab)draftLauncher={};
+        if(category==controlsTab){draftControls={};capture=-1;}
+        commit(0,sectionName()+L" defaults restored");
+    }
+    // Geometry of the settings pages (base layout 1536 wide; the value column follows the right edge).
+    float valueRight()const{return contentRight()-26;}
+    static Rect tabBox(int k){return {252,264+float(k)*58,236,50};}
+    Rect restoreBox()const{return {valueRight()-248,894,248,42};}
+    Rect confirmBox(bool cancel)const{return {valueRight()-248-(cancel?130.f:260.f),894,120,42};}
+    Rect valueBox(const Row& r)const{
+        const float right=valueRight();
+        if(r.kind==rowToggle)return {right-150,r.y+7,150,42};
+        if(r.kind==rowSlider)return {right-330,r.y+7,266,42};
+        return {right-330,r.y+7,330,42};
+    }
+    Rect partBox(const Row& r,int k)const{
+        const Rect b=valueBox(r);
+        if(r.kind==rowSegments){const float w=b.w/float(r.options.size());return {b.x+w*float(k),b.y,w,b.h};}
+        if(k==30)return {b.x,b.y,48,b.h};
+        if(k==31)return {b.x+b.w-48,b.y,48,b.h};
+        if(k==29)return {b.x+48,b.y,b.w-96,b.h};
+        const float n=float(r.options.size()),top=b.y+b.h+2+n*38>950?b.y-2-n*38:b.y+b.h+2;   // the open list: below, or above near the bottom
+        return {b.x,top+float(k)*38,b.w,38};
+    }
+    void settingsControls(){
+        const int first=editingGame?0:launcherTab,count=editingGame?gameTabs:tabCount-launcherTab;
+        for(int k=0;k<count;++k)controls.push_back({220+first+k,tabBox(k),true});
+        if(editingGame){controls.push_back({212,{256,166,44,44},true});if(category<2)for(int k=0;k<2;++k)controls.push_back({part(videoProfile,k),partBox(profileRow(),k),nativeVideo()});}
+        if(category==controlsTab)for(int id:controlCells())controls.push_back({id,cellBox(id),true});
+        Row open{};
+        for(const auto& r:rows()){
+            if(r.kind==rowHeader)continue;
+            if(r.kind==rowSegments)for(int k=0;k<int(r.options.size());++k)controls.push_back({part(r.id,k),partBox(r,k),r.enabled});
+            else if(r.kind==rowCycle||r.kind==rowList){controls.push_back({part(r.id,30),partBox(r,30),r.enabled});controls.push_back({part(r.id,31),partBox(r,31),r.enabled});
+                controls.push_back({r.kind==rowList?part(r.id,29):r.id,partBox(r,29),r.enabled});}
+            else controls.push_back({r.id,valueBox(r),r.enabled});
+            if(r.id==listOpen)open=r;
+        }
+        if(category!=supportTab)controls.push_back({211,restoreBox(),true});
+        if(pending){controls.push_back({272,confirmBox(false),true});controls.push_back({273,confirmBox(true),true});}
+        if(open.id)for(int k=0;k<int(open.options.size());++k)controls.push_back({part(open.id,k),partBox(open,k),true});   // last: over the rows under it
+    }
+    void chevron(float x,float y,bool right,Color c){const float d=right?-4.f:4.f;graphics->line(x+d,y-5,x,y,1.8f,c);graphics->line(x,y,x+d,y+5,1.8f,c);}
+    void valueFace(const Row& r){
+        auto& g=*graphics;const Rect b=valueBox(r);const bool focused=drawnFocus==r.id,lit=r.enabled;const float right=valueRight();
+        if(r.kind==rowButton){face(r.id,b,shown(r),lit,false,13);if(focused)g.rounded(b,7,gold,2);return;}
+        if(r.kind==rowToggle){
+            const bool on=r.value!=0;const Rect pill{b.x+b.w-64,b.y+8,64,26};
+            g.rounded(pill,13,on&&lit?Color{.62f,.05f,.06f,1}:Color{.16f,.155f,.17f,1});
+            if(focused||(hover==r.id&&lit))g.rounded(pill,13,focused?gold:redHot,focused?2.f:1.2f);
+            g.rounded({on?pill.x+42:pill.x+4,pill.y+4,18,18},9,lit?(on?white:Color{.45f,.45f,.48f,1}):muted);
+            const auto label=shown(r);g.text(label,pill.x-14-g.textWidth(label,12,1),b.y+14,12,on&&lit?white:muted,1);
+            return;
+        }
+        if(r.kind==rowSlider){
+            const float f=std::clamp(float(r.value-r.low)/float(std::max(1,r.high-r.low)),0.f,1.f),mid=b.y+b.h/2;
+            g.rounded({b.x,mid-3,b.w,6},3,{.14f,.13f,.15f,1});if(f>0)g.rounded({b.x,mid-3,b.w*f,6},3,lit?red:muted);
+            g.rounded({b.x+b.w*f-6,mid-11,12,22},5,lit?(focused||pressed==r.id?gold:white):muted);
+            const auto value=shown(r);g.text(value,right-g.textWidth(value,15,.5f),b.y+12,15,lit?gold:muted,.5f);
+            return;
+        }
+        if(r.kind==rowSegments){
+            g.rounded(b,7,fieldFill);
+            for(int k=0;k<int(r.options.size());++k){
+                const Rect s=partBox(r,k);const bool on=k==r.value,over=hover==part(r.id,k)&&lit;
+                if(on||over)g.fill({s.x+1,s.y+1,s.w-2,s.h-2},on?Color{.36f,.04f,.05f,1}:Color{.16f,.07f,.08f,1});
+                if(on)g.fill({s.x+1,s.y+s.h-4,s.w-2,3},lit?red:muted);
+                if(k)g.line(s.x,s.y+1,s.x,s.y+s.h-1,1,panelEdge);
+                center(fit(r.options[size_t(k)],12,s.w-12),s.x+s.w/2,s.y+(s.h-13.8f)/2,12,on&&lit?white:muted,1);
+            }
+            g.rounded(b,7,focused?gold:panelEdge,focused?2.f:1.f);
+            return;
+        }
+        const bool open=listOpen==r.id,over=lit&&(hover==r.id||hover==part(r.id,29)||hover==part(r.id,30)||hover==part(r.id,31));
+        g.rounded(b,7,over?Color{.16f,.07f,.08f,1}:Color{.085f,.082f,.092f,1});
+        g.rounded(b,7,focused||open?gold:over?redHot:panelEdge,focused||open?2.f:1.f);
+        const Color c=lit?white:muted;
+        if(open)g.triangle(b.x+18,b.y+18,b.x+28,b.y+18,b.x+23,b.y+25,gold);
+        else{chevron(b.x+21,b.y+b.h/2,false,focused?gold:c);chevron(b.x+b.w-21,b.y+b.h/2,true,focused?gold:c);}
+        center(fit(shown(r),14,b.w-110),b.x+b.w/2,b.y+(b.h-16.1f)/2,14,c,1);
     }
     void settingsPanel(){
-        auto& g=*graphics;const float shift=extraWidth()/2;
-        const Rect p{240+shift,150,1056,733};g.rounded(p,12,panelFill);g.rounded(p,12,panelEdge,1.2f);
-        const auto* videoEdition=videoRemastered?L"REMASTERED":L"ORIGINAL ARCADE";
-        const auto* headingEdition=category==0||category==2?videoEdition:(draft.remastered?L"REMASTERED":L"ORIGINAL ARCADE");
-        g.text(L"Settings",300+shift,190,31,white,.6f);
-        const std::wstring subtitle=category==launcherTab||category==controlsTab
-            ?(editingGame?L"COLLECTION PREFERENCES":L"COLLECTION PREFERENCES  /  SELECT A CABINET ON PLAY TO ADJUST A GAME")
-            :selected==2?std::wstring(compatibleGames[2].name)+L"  /  "+mk3Edition()
-            :std::wstring(compatibleGames[size_t(selected==1)].name)+L"  /  "+headingEdition;
-        g.text(subtitle,302+shift,246,12,gold,1.5f);
-        for(int i=0;i<tabCount;++i)control(220+i,{300+shift+float(i)*134,294,134,40},std::array<std::wstring,tabCount>{L"VIDEO",L"AUDIO",L"DISPLAY",L"LAUNCHER",L"ADJUSTMENTS",L"UTILITIES",L"CONTROLS"}[size_t(i)],tabEnabled(i),category==i,13);
-        if(category==0){
-            row(videoProfile,350,L"VIDEO PROFILE",selected==2?L"Choose which profile to edit. The edition is chosen on the cabinet.":L"Choose which profile to edit. The game version is set on the Audio tab.",videoEdition,nativeVideo());
-            row(videoPage,410,L"VIDEO CONTROLS",L"Switch between scaling and additional filters.",draft.videoEffects?L"EFFECTS":L"SCALING AND CRT",nativeVideo());
-            const auto& v=video();
-            if(draft.videoEffects){
-                row(255,470,L"SCALEFX",L"Edge reconstruction at 3x.",v.scalefx?L"ON":L"OFF");
-                g.text(L"SCALEFX STRENGTH",306+shift,535,18,scaleFxActive()?white:muted,.6f);
-                g.text(std::to_wstring(v.scalefxAmount)+L"%",720+shift,535,18,scaleFxActive()?gold:muted,1);
-                controls.push_back({256,{969+shift,530,260,54},scaleFxActive()});
-                const bool focused=drawnFocus==256;
-                const float amount=260.f*v.scalefxAmount/100;
-                g.rounded({969+shift,553,260,6},3,{.14f,.13f,.15f,1});
-                g.rounded({969+shift,553,amount,6},3,scaleFxActive()?red:muted);
-                g.rounded({963+shift+amount,545,12,22},5,scaleFxActive()?(focused?gold:white):muted);
-                row(videoCas,590,L"CAS ADAPTIVE SHARPENING",L"Brings out detail in the game image.",v.cas?std::to_wstring(v.cas)+L"%":L"OFF");
-                row(videoSmaa,650,L"SMAA 1X",L"Smooths diagonals and high-contrast edges.",v.smaa?L"ON":L"OFF");
-                row(videoBilateral,710,L"BILATERAL FILTER",L"Smooths nearby colors in the frame, sprites included.",v.bilateral?std::to_wstring(v.bilateral)+L"%":L"OFF");
-            }else{
-                constexpr std::array<const wchar_t*,6> scales{L"FIT 4:3",L"INTEGER / AUTO",L"INTEGER / 2X",L"INTEGER / 3X",L"INTEGER / 4X",L"INTEGER LINES 4:3"};
-                constexpr std::array<const wchar_t*,4> filters{L"SHARP PIXELS",L"BILINEAR",L"SHARP BILINEAR",L"BICUBIC"};
-                row(videoScale,470,L"IMAGE SCALE",L"Integer scaling uses the largest factor that fits when the choice does not.",scales[size_t(v.scaleMode)],nativeVideo());
-                row(201,530,L"UPSCALING FILTER",L"How the image is sampled to the output resolution.",filters[size_t(v.filter)]);
-                row(200,590,L"CRT AND SCANLINES",L"Choose the beam, mask and lines of the arcade monitor.",crtLabels[size_t(v.scanlines)]);
-                row(207,650,L"COLORS",L"Optional output adjustment.",std::array<std::wstring,3>{L"ORIGINAL",L"VIVID",L"WARM"}[size_t(v.color)]);
-                row(208,710,L"BRIGHTNESS",L"100% uses the original output gain.",std::to_wstring(v.brightness)+L"%");
-            }
-        }else if(category==1){
-            // D7: the MK3 Remastered edition has no remastered music; since 26/11/2026 it masters the arcade's own sound in stereo.
-            if(selected==2)row(245,350,L"DEFAULT GAME VERSION",L"Remastered: the arcade's own sound, mastered in stereo.",draft.mk3Engine==2?L"REMASTERED":L"ORIGINAL ARCADE",true);
-            else row(245,350,L"DEFAULT GAME VERSION",L"Choose and SAVE to always start in this version.",draft.remastered?L"REMASTERED":L"ORIGINAL ARCADE",musicAvailable||draft.remastered);
-            row(205,420,L"AUDIO QUEUE",L"Balanced: 60 ms, longer after an audio dropout. Safe: 140 ms.",std::array<std::wstring,3>{L"LOW / 40 ms",L"BALANCED",L"SAFE / 140 ms"}[size_t(draft.audioLatency)]);
-            row(243,490,L"ARCADE VOICES AND EFFECTS",L"Voices, hits and effects preserved in both versions.",L"ORIGINAL",false);
-            row(244,560,L"AUDIO RESERVE",L"Margin against system delays; no sample is dropped.",draft.audioLatency==2?L"140 ms":L"60 ms",false);
-            g.text(L"The Windows volume still controls the game output.",306+shift,653,13,muted,.2f);
-        }else if(category==2){
-            const auto& v=video();
-            row(videoProfile,350,L"VIDEO PROFILE",L"Choose which display profile to edit.",videoEdition,nativeVideo());
-            row(displayPage,410,L"DISPLAY CONTROLS",L"Switch between sync and window options and the HDR brightness.",displayHdr?L"HDR":L"SYNC AND WINDOW",nativeVideo());
-            const auto nits=[](int n){return n?std::to_wstring(n)+L" NITS":std::wstring(L"AUTO");};
-            if(displayHdr){
-                row(hdrMode,470,L"HDR",L"HDR10 when Windows HDR is on for this monitor; SDR otherwise.",v.hdr?L"AUTO":L"OFF",nativeVideo());
-                row(hdrPaper,530,L"PAPER WHITE",L"Brightness of the game's white. Auto follows Windows SDR content brightness.",nits(v.hdrPaper),nativeVideo()&&v.hdr);
-                row(hdrPeak,590,L"PEAK BRIGHTNESS",L"Brightest level of the highlights. Auto reads the monitor.",nits(v.hdrPeak),nativeVideo()&&v.hdr);
-                row(hdrHighlights,650,L"HDR HIGHLIGHTS",videoRemastered?L"Expands bright colors toward the peak; dark and mid tones stay.":L"Remastered profile only. The Original keeps the SDR image.",
-                    v.hdrHighlights?std::to_wstring(v.hdrHighlights)+L"%":L"OFF",nativeVideo()&&v.hdr&&videoRemastered);
-            }else{
-                row(250,470,L"GAME SYNC",L"VRR needs G-Sync / FreeSync on in the monitor and the driver.",std::array<std::wstring,3>{L"V-SYNC",L"VRR / ADAPTIVE",L"IMMEDIATE"}[size_t(v.sync)]);
-                row(251,530,L"HIGH REFRESH",L"Shows the original frames again at the desktop refresh rate.",nativeVideo()?(v.highRefresh?L"ON":L"OFF"):L"UNAVAILABLE",nativeVideo());
-                if(widescreenAvailable())row(209,590,L"SCREEN",L"Widescreen: the arena beyond 4:3, no TV frame. STRETCHED fills any screen.",
-                                             v.widescreen?(v.fill?L"WIDE STRETCHED":L"WIDESCREEN"):v.bezel?L"TV FRAME":L"4:3");
-                else row(209,590,L"TV FRAME",L"CRT television around the game. Your own: custom_bezel/<game>/bezel.png.",v.bezel?L"ON":L"OFF");
-                row(videoFullscreen,650,L"GAME FULLSCREEN",L"Window mode when this version starts.",v.fullscreen?L"ON":L"WINDOW",nativeVideo());
-                row(hdrMode,710,L"HDR",L"HDR10 when Windows HDR is on; brightness on DISPLAY CONTROLS > HDR.",v.hdr?L"AUTO":L"OFF",nativeVideo());
-            }
-            g.text(L"XInput: "+std::to_wstring(pads.count())+L" connected. Arcade: 54.7069 frames per second.",306+shift,displayHdr?723:783,13,muted,.2f);
-        }else if(category==4){
-            const bool ready=backend.adjustmentsAvailable(),dips=backend.dipSwitchesAvailable();const auto effective=effectiveAdjustments();auto priced=effective;priced.freePlay=false;
-            row(260,350,L"COMPUTER DIFFICULTY",L"The arcade's native AI level.",std::array<std::wstring,5>{L"VERY EASY",L"EASY",L"MEDIUM",L"HARD",L"VERY HARD"}[size_t(std::clamp(draftAdjustments.difficulty,1,5)-1)],ready);
-            row(261,420,L"COINAGE",L"Preset / credits to start / continue. Original bonuses and minimums.",backend.coinageLabel(priced),ready);
-            row(262,490,L"FREE PLAY",L"Start without coins through the game's own setting.",effective.freePlay?L"ON":L"OFF",ready);
-            row(263,560,L"BLOOD",L"The cabinet's original blood DIP switch.",draft.blood?L"ON":L"OFF",dips);
-            row(264,630,L"VIOLENCE",L"The cabinet's original violence DIP switch.",draft.violence?L"ON":L"OFF",dips);
-            g.text(ready||selected==2?L"SAVE applies the adjustments the next time this game starts.":L"Start the game once to create its profile; CMOS and ROMs must be valid.",306+shift,723,13,muted,.2f);
-        }else if(category==5){
-            row(270,350,L"VOLUME ADJUST",gameVolumeEnabled()?L"Software volume of this game's music, voices and effects.":L"Per-game control available on the native engine.",gameVolumeEnabled()?std::to_wstring(draft.gameVolume)+L"%":L"UNAVAILABLE",gameVolumeEnabled());
-            g.rounded({969+shift,408,260,4},2,{.14f,.13f,.15f,1});g.rounded({969+shift,408,260.f*draft.gameVolume/100,4},2,red);
-            row(271,420,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",L"RESET RANKING",backend.adjustmentsAvailable());
-            if(resetScoresPending){g.text(L"Erase this game's saved ranking?",306+shift,535,16,gold,.2f);control(272,{969+shift,520,125,54},L"CONFIRM",true,false,12);control(273,{1104+shift,520,125,54},L"CANCEL",true,false,12);}
-            if(fightersAvailable()){
-                row(fightersControl,610,artTitle(),fightersNote.empty()?L"Remastered: the fighters at 8x, drawn on this PC from a pose's second session. Not the scenery.":fightersNote,draft.video(true).fighters8x?L"FIGHTERS":L"OFF");
-                // With its files in place the row says so: a button still reading PREPARE looked like nothing had been done.
-                const bool prepared=backend.artReady()&&!backend.art().active;
-                row(artControl,680,prepared?artTitle()+L" FILES":L"PREPARE "+artTitle(),fit(artLine(),12,640),backend.art().active?L"CANCEL":prepared?L"CHECK":L"PREPARE",artPreparable()||backend.art().active);
-            }
-            g.text(L"Clearing the ranking is separate from SAVE and RESTORE DEFAULTS.",306+shift,fightersAvailable()?748:723,13,muted,.2f);
-        }else if(category==controlsTab){
-            // Every game: keyboard keys and controller buttons per player. Controller directions: D-pad, left stick or hat.
-            g.text(L"ACTION",306+shift,346,12,muted,1);
-            for(int k=0;k<4;++k)g.text(std::array<const wchar_t*,4>{L"P1 KEYBOARD",L"P1 CONTROLLER",L"P2 KEYBOARD",L"P2 CONTROLLER"}[size_t(k)],560+shift+float(k)*170,346,12,muted,1);
-            for(unsigned a=0;a<mk5controls::Count;++a){
-                const float y=370+float(a)*27;g.text(mk5controls::names[a],306+shift,y+5,13,white,.4f);
-                if(a<mk5controls::HighPunch)for(int player:{0,1})g.text(L"D-PAD / STICK",730+shift+float(player)*340+10,y+7,11,muted,.6f);
-            }
-            for(int id:controlCells()){auto box=cellBox(id);box.x+=shift;const auto [player,column,action]=cell(id);
-                control(id,box,capture==id?L"PRESS...":column?padName(draftControls.pad[size_t(player)][action]):keyName(draftControls.keys[size_t(player)][action]),true,capture==id,11);}
-            g.text(L"OPPOSITE DIRECTIONS (SOCD)",306+shift,703,13,white,.4f);
-            g.text(L"An arcade lever cannot hold both: neutral is the original.",560+shift,705,11,muted,.2f);
-            control(socdControl,{969+shift,698,260,28},draftControls.socd?L"LAST INPUT WINS":L"NEUTRAL",true,false,12);
-            g.text(L"RUN-AHEAD",306+shift,735,13,white,.4f);
-            g.text(L"Shows the next frame: one frame less input lag. Off is the arcade.",560+shift,737,11,muted,.2f);
-            control(runAheadControl,{969+shift,730,260,28},draftControls.runAhead?L"1 FRAME":L"OFF",true,false,12);
-            g.text(L"TRAINING MODE",306+shift,767,13,white,.4f);
-            g.text(L"Shows each player's inputs and the game's hit boxes over the image.",560+shift,769,11,muted,.2f);
-            control(trainingControl,{969+shift,762,260,28},draftControls.training?L"ON":L"OFF",true,false,12);
-            g.text(L"SAVE STATES  In the game: F5 saves, F7 loads. Every game and edition; one slot each, in saves.",306+shift,795,11,muted,.2f);
+        auto& g=*graphics;const float right=valueRight();const Color line{.13f,.12f,.14f,1},green{.45f,.85f,.55f,1};
+        const Rect p{contentLeft+2,138,contentRight()-contentLeft-2,822};g.rounded(p,12,panelFill);g.rounded(p,12,panelEdge,1.2f);
+        if(editingGame){
+            const auto& game=compatibleGames[size_t(selected)];
+            face(212,{256,166,44,44},L"",true,false,14);chevron(276,188,false,white);
+            g.text(game.title,320,168,31,white,.6f);
+            g.text(L"GAME SETTINGS  /  "+std::wstring(game.marquee),321,215,12,gold,1.5f);
+            if(category<2){g.text(L"PROFILE",right-338-g.textWidth(L"PROFILE",11,1.5f)-12,175,11,muted,1.5f);valueFace(profileRow());}
+            const std::wstring edition=(selected==2?backend.config.mk3Engine==2:backend.config.remastered)?L"REMASTERED":L"ORIGINAL ARCADE",tail=L"  /  switch on the cabinet";
+            const float x=right-g.textWidth(L"Starts in "+edition+tail,12,.2f);
+            g.text(L"Starts in ",x,category<2?210.f:180.f,12,muted,.2f);g.text(edition,x+g.textWidth(L"Starts in ",12,.2f),category<2?210.f:180.f,12,gold,.2f);
+            g.text(tail,x+g.textWidth(L"Starts in "+edition,12,.2f),category<2?210.f:180.f,12,muted,.2f);
         }else{
-            row(202,350,L"LAUNCHER FPS LIMIT",L"Unfocused: 2 FPS (10 while building). Minimized: paused.",std::to_wstring(draftLauncher.fps)+L" FPS");
-            row(203,420,L"LAUNCHER V-SYNC",L"Syncs the launcher with the monitor.",draftLauncher.vsync?L"ON":L"OFF");
-            row(204,490,L"REDUCE MOTION",L"Turns off fire, fog, particles and the opening fade.",draftLauncher.reducedMotion?L"ON":L"OFF");
-            row(206,560,L"LAUNCHER FULLSCREEN",L"Starts fullscreen. STRETCHED fills any screen shape. Esc: window; F11.",!draftLauncher.fullscreen?L"WINDOW":draftLauncher.stretch?L"STRETCHED":L"ON");
-            row(230,630,L"TEST LOGS",L"Opens the collection's logs folder.",L"OPEN LOGS");
-            g.text(L"MENU MUSIC VOLUME",306+shift,705,18,white,.6f);
-            g.text(L"Adjusts only the launcher track (custom_audio/launcher/menu.wav). SAVE to keep it.",306+shift,732,12,muted,.3f);
-            auto volumeBox=menuVolumeBox,muteBox=menuMuteBox;volumeBox.x+=shift;muteBox.x+=shift;
-            control(menuVolume,volumeBox,std::to_wstring(draftLauncher.musicVolume)+L"%",true,false,15);
-            g.rounded({volumeBox.x,746,volumeBox.w,4},2,{.14f,.13f,.15f,1});
-            g.rounded({volumeBox.x,746,volumeBox.w*draftLauncher.musicVolume/100,4},2,draftLauncher.musicMuted?muted:red);
-            control(menuMute,muteBox,draftLauncher.musicMuted?L"UNMUTE":L"MUTE",true,draftLauncher.musicMuted,12);
+            g.text(L"Settings",264,168,31,white,.6f);
+            g.text(L"LAUNCHER  /  GAME OPTIONS ARE ON PLAY, UNDER EACH CABINET",265,215,12,gold,1.5f);
         }
-        control(212,{300+shift,810,190,50},L"BACK",true,false,14);control(211,{510+shift,810,240,50},L"RESTORE DEFAULTS",true,false,13);control(210,{1000+shift,810,235,50},L"SAVE",true,true,16);
-        if(!notice.empty())g.text(notice.substr(0,105),306+shift,769,12,gold,.1f);
+        const int first=editingGame?0:launcherTab,count=editingGame?gameTabs:tabCount-launcherTab;
+        constexpr std::array<int,tabCount> icons{7,1,9,10,8,5,3,8};
+        for(int k=0;k<count;++k){
+            const int tab=first+k;const Rect t=tabBox(k);const bool on=category==tab;
+            if(on){g.rounded(t,8,{.16f,.03f,.04f,1});g.fill({t.x,t.y+6,3,t.h-12},red);}else if(hover==220+tab)g.rounded(t,8,{.09f,.085f,.095f,1});
+            icon(icons[size_t(tab)],t.x+14,t.y+13,on?white:muted);
+            const std::wstring tag=tab==4&&draft.video(true).fighters8x?L"ON":tab==controlsTab?L"ALL GAMES":L"";
+            g.text(sectionName(tab),t.x+46,t.y+16,14,on?white:Color{.80f,.80f,.84f,1},1.2f);
+            if(!tag.empty())g.text(tag,t.x+t.w-14-g.textWidth(tag,9,1),t.y+19,9,gold,1);
+        }
+        if(category==controlsTab){   // every game: keyboard keys and controller buttons per player; directions are the D-pad, stick or hat
+            g.text(L"ACTION",515,270,11,muted,1);
+            for(int k=0;k<4;++k)g.text(std::array<const wchar_t*,4>{L"P1 KEYBOARD",L"P1 CONTROLLER",L"P2 KEYBOARD",L"P2 CONTROLLER"}[size_t(k)],700+float(k)*196,270,11,muted,1);
+            for(unsigned a=0;a<mk5controls::Count;++a){
+                const float y=292+float(a)*27;g.text(mk5controls::names[a],515,y+5,13,white,.4f);
+                if(a<mk5controls::HighPunch)for(int player:{0,1})g.text(L"D-PAD / STICK",700+float(player*2+1)*196+10,y+7,11,muted,.6f);
+            }
+            for(int id:controlCells()){const auto [player,column,action]=cell(id);
+                face(id,cellBox(id),capture==id?L"PRESS...":column?padName(draftControls.pad[size_t(player)][action]):keyName(draftControls.keys[size_t(player)][action]),true,capture==id,11);}
+            g.text(L"SAVE STATES  In the game: F5 saves, F7 loads. Every game and edition; one slot each, in saves.",515,816,11,muted,.2f);
+        }
+        const auto all=rows();
+        for(const auto& r:all){
+            if(r.kind==rowHeader){g.text(r.title,511,r.y+14,11,gold,1.5f);g.line(511,r.y+39,right,r.y+39,1,line);continue;}
+            g.text(r.title,515,r.y+8,16,r.enabled?white:muted,.6f);g.text(fit(r.text,12,valueBox(r).x-540),515,r.y+33,12,muted,.3f);
+            g.line(511,r.y+57,right,r.y+57,1,line);
+            valueFace(r);
+        }
+        if(category==1)g.text(L"Arcade: 54.7069 frames per second  /  XInput: "+std::to_wstring(pads.count())+L" connected.",515,867,12,muted,.2f);
+        if(category==2){g.text(L"The Windows volume still controls the game output.",515,400,13,muted,.2f);
+            // D7: the MK3 Remastered edition has no remastered music; since 26/11/2026 it masters the arcade's own sound in stereo.
+            if(selected==2)g.text(L"MK3 REMASTERED",515,430,13,gold,1),g.text(L"Remastered: the arcade's own sound, mastered in stereo.",650,430,13,muted,.2f);}
+        if(category==3)g.text(backend.adjustmentsAvailable()||selected==2?L"Changes apply the next time this game starts.":L"Start the game once to create its profile; CMOS and ROMs must be valid.",515,867,12,muted,.2f);
+        if(pending){
+            g.text(fit(notice,13,confirmBox(false).x-530),515,906,13,gold,.1f);
+            face(272,confirmBox(false),L"CONFIRM",true,true,12);face(273,confirmBox(true),L"CANCEL",true,false,12);
+        }else{
+            const bool ok=notice.empty()||notice.rfind(L"Saved",0)==0;
+            if(ok){g.line(517,914,521,919,2,green);g.line(521,919,529,909,2,green);}
+            g.text(fit(notice.empty()?std::wstring(L"Changes are saved as you make them"):notice,13,restoreBox().x-560),ok?535.f:515.f,906,13,ok?green:gold,.3f);
+        }
+        if(category!=supportTab)face(211,restoreBox(),fit(editingGame&&category!=2?L"RESTORE "+std::wstring(category==1?L"DISPLAY":sectionName())+L" DEFAULTS":L"RESTORE DEFAULTS",13,restoreBox().w-24),true,false,13);
+        for(const auto& r:all)if(r.id==listOpen){   // the open list, over everything else
+            const Rect top=partBox(r,0);const Rect box{top.x,top.y,top.w,float(r.options.size())*38};
+            g.rounded(box,7,{.05f,.048f,.056f,1});
+            for(int k=0;k<int(r.options.size());++k){
+                const Rect s=partBox(r,k);const bool on=k==r.value,lit=k==listFocus||hover==part(r.id,k);
+                if(on||lit)g.fill({s.x+1,s.y+1,s.w-2,s.h-2},on?Color{.36f,.04f,.05f,1}:Color{.16f,.07f,.08f,1});
+                if(on)g.fill({s.x+1,s.y+1,3,s.h-2},red);
+                if(k)g.line(s.x+1,s.y,s.x+s.w-1,s.y,1,panelEdge);
+                g.text(r.options[size_t(k)],s.x+18,s.y+11,14,white,1);
+                if(on)g.text(L"SELECTED",s.x+s.w-14-g.textWidth(L"SELECTED",10,1),s.y+14,10,muted,1);
+            }
+            g.rounded(box,7,gold,2);
+        }
+        settingsControls();
     }
     void draw(float dt,bool deterministic=false){
         const auto a=actions();
@@ -1319,15 +1502,15 @@ struct App {
             case WM_PAINT:{PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);EndPaint(hwnd,&ps);return 0;}
             case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);m->ptMinTrackSize={768,512};return 0;}
             case WM_ACTIVATEAPP:self->active=wp!=0;self->pressed=-1;self->gamepadButtons=0;self->padReady=false;return 0;
-            case WM_CAPTURECHANGED:self->pressed=-1;return 0;
-            case WM_KILLFOCUS:self->pressed=-1;self->gamepadButtons=0;self->padReady=false;return 0;
+            case WM_CAPTURECHANGED:self->release(self->pressed);self->pressed=-1;return 0;
+            case WM_KILLFOCUS:self->release(self->pressed);self->pressed=-1;self->gamepadButtons=0;self->padReady=false;return 0;
             case WM_DPICHANGED:{auto* r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);return 0;}
             case WM_NCCALCSIZE:return 0;
             case WM_NCHITTEST:{LRESULT hit=DefWindowProcW(hwnd,msg,wp,lp);if(hit!=HTCLIENT)return hit;POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(hwnd,&pt);if(!self->fullscreen){RECT r{};GetClientRect(hwnd,&r);int b=6;if(pt.x<b)return pt.y<b?HTTOPLEFT:(pt.y>=r.bottom-b?HTBOTTOMLEFT:HTLEFT);if(pt.x>=r.right-b)return pt.y<b?HTTOPRIGHT:(pt.y>=r.bottom-b?HTBOTTOMRIGHT:HTRIGHT);if(pt.y<b)return HTTOP;if(pt.y>=r.bottom-b)return HTBOTTOM;}
                 if(self->graphics){float x=0,y=0;self->graphics->mouse(pt,x,y);if(y<headerBottom&&self->hit(x,y)<0)return HTCAPTION;}return HTCLIENT;}
             case WM_MOUSEMOVE:self->move({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});return 0;
             case WM_LBUTTONDOWN:self->move({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});self->pressed=self->hit(self->mx,self->my);self->dragSlider();SetCapture(hwnd);return 0;
-            case WM_LBUTTONUP:{self->move({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});int action=self->hit(self->mx,self->my),down=self->pressed;self->pressed=-1;ReleaseCapture();if(action==down&&action>=0)self->act(action);return 0;}
+            case WM_LBUTTONUP:{self->move({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});int action=self->hit(self->mx,self->my),down=self->pressed;self->pressed=-1;ReleaseCapture();if(action==down&&action>=0)self->act(action);else self->release(down);return 0;}
             case WM_KEYDOWN:if(!(lp&(1LL<<30)))self->key(wp);return 0;
             case WM_INPUT:mk5hid::shared().input(lp);break;
             case WM_INPUT_DEVICE_CHANGE:if(wp==GIDC_REMOVAL)mk5hid::shared().removed(reinterpret_cast<HANDLE>(lp));return 0;
@@ -1342,7 +1525,7 @@ int diagnostics(const fs::path& root,const std::vector<std::wstring>& args){
     wchar_t system[MAX_PATH];if(!GetSystemDirectoryW(system,MAX_PATH))throw std::runtime_error("system path");auto powershell=fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe";
     std::vector<std::wstring> command={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",(root/L"build/native/manual-temporary-8-20261025/product/session.ps1").wstring(),L"-ProjectRoot",root.wstring()};
     fs::path log=root/L"logs/temporaria-8/launcher-diagnostic.log";
-    for(size_t i=0;i<args.size();++i){std::wstring flag;if(args[i]==L"--game-mode")flag=L"-GameMode";else if(args[i]==L"--smoke-frames")flag=L"-WindowFrames";else if(args[i]==L"--data-root")flag=L"-DataRoot";else if(args[i]==L"--plan-output")flag=L"-PlanOutput";else if(args[i]==L"--visual-mode")flag=L"-VisualMode";else if(args[i]==L"--scanlines")flag=L"-Scanlines";else if(args[i]==L"--filter")flag=L"-Filter";else if(args[i]==L"--scalefx")flag=L"-ScaleFX";else if(args[i]==L"--scale-mode")flag=L"-ScaleMode";else if(args[i]==L"--cas")flag=L"-Cas";else if(args[i]==L"--bilateral")flag=L"-Bilateral";else if(args[i]==L"--smaa")flag=L"-Smaa";else if(args[i]==L"--game-fullscreen")flag=L"-GameFullscreen";else if(args[i]==L"--crt-preset")flag=L"-CrtPreset";else if(args[i]==L"--sync")flag=L"-SyncMode";else if(args[i]==L"--color")flag=L"-ColorMode";else if(args[i]==L"--brightness")flag=L"-Brightness";else if(args[i]==L"--bezel")flag=L"-Bezel";else if(args[i]==L"--high-refresh")flag=L"-HighRefresh";else if(args[i]==L"--audio-latency")flag=L"-AudioLatency";else throw std::runtime_error("unknown diagnostic argument");if(i+1>=args.size())throw std::runtime_error("missing diagnostic argument");command.push_back(flag);command.push_back(args[++i]);if(flag==L"-PlanOutput")log=args[i]+L".launcher.log";}
+    for(size_t i=0;i<args.size();++i){std::wstring flag;if(args[i]==L"--game-mode")flag=L"-GameMode";else if(args[i]==L"--smoke-frames")flag=L"-WindowFrames";else if(args[i]==L"--data-root")flag=L"-DataRoot";else if(args[i]==L"--plan-output")flag=L"-PlanOutput";else if(args[i]==L"--visual-mode")flag=L"-VisualMode";else if(args[i]==L"--filter")flag=L"-Filter";else if(args[i]==L"--scalefx")flag=L"-ScaleFX";else if(args[i]==L"--scale-mode")flag=L"-ScaleMode";else if(args[i]==L"--cas")flag=L"-Cas";else if(args[i]==L"--bilateral")flag=L"-Bilateral";else if(args[i]==L"--smaa")flag=L"-Smaa";else if(args[i]==L"--game-fullscreen")flag=L"-GameFullscreen";else if(args[i]==L"--crt-preset")flag=L"-CrtPreset";else if(args[i]==L"--sync")flag=L"-SyncMode";else if(args[i]==L"--color")flag=L"-ColorMode";else if(args[i]==L"--brightness")flag=L"-Brightness";else if(args[i]==L"--bezel")flag=L"-Bezel";else if(args[i]==L"--high-refresh")flag=L"-HighRefresh";else if(args[i]==L"--audio-latency")flag=L"-AudioLatency";else throw std::runtime_error("unknown diagnostic argument");if(i+1>=args.size())throw std::runtime_error("missing diagnostic argument");command.push_back(flag);command.push_back(args[++i]);if(flag==L"-PlanOutput")log=args[i]+L".launcher.log";}
     std::wstring line;for(auto& s:command){if(!line.empty())line+=L' ';line+=quote(s);}rejectLinks(log);fs::create_directories(log.parent_path());SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE output=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&sa,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);if(output==INVALID_HANDLE_VALUE||input==INVALID_HANDLE_VALUE){if(output!=INVALID_HANDLE_VALUE)CloseHandle(output);if(input!=INVALID_HANDLE_VALUE)CloseHandle(input);throw std::runtime_error("diagnostic log");}
     STARTUPINFOW startup{};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;startup.wShowWindow=SW_HIDE;startup.hStdInput=input;startup.hStdOutput=output;startup.hStdError=output;PROCESS_INFORMATION info{};BOOL ok=CreateProcessW(powershell.c_str(),line.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,root.c_str(),&startup,&info);CloseHandle(input);CloseHandle(output);if(!ok)throw std::runtime_error("diagnostic process");CloseHandle(info.hThread);WaitForSingleObject(info.hProcess,INFINITE);DWORD code=4;GetExitCodeProcess(info.hProcess,&code);CloseHandle(info.hProcess);return int(code);
 }
@@ -1414,10 +1597,19 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
     try{
         std::vector<wchar_t> filename(32768);DWORD n=GetModuleFileNameW(nullptr,filename.data(),DWORD(filename.size()));if(!n||n>=filename.size())throw std::runtime_error("launcher executable path");root=fs::path(filename.data()).parent_path();
         int count=0;auto raw=CommandLineToArgvW(GetCommandLineW(),&count);if(!raw)throw std::runtime_error("launcher arguments");std::vector<std::wstring> args;for(int i=1;i<count;++i)args.emplace_back(raw[i]);LocalFree(raw);
-        fs::path capture;bool captureSettings=false;int captureTab=launcherTab;int capturePage=-1;
-        // --ui-capture <png> [overview|roms|build|play|legal] / --settings-capture <png> [controls|display]: one deterministic frame (layout checks).
-        if(!args.empty()){unattended=true;if(args[0]==L"--prepare")return prepare(root,args);if((args[0]==L"--ui-capture"||args[0]==L"--settings-capture")&&(args.size()==2||args.size()==3)){capture=args[1];captureSettings=args[0]==L"--settings-capture";rejectLinks(capture);
-                if(args.size()==3){if(captureSettings&&args[2]==L"controls")captureTab=controlsTab;else if(captureSettings&&args[2]==L"display")captureTab=2;else{const std::array<const wchar_t*,5> names{L"overview",L"roms",L"build",L"play",L"legal"};for(int k=0;k<5;++k)if(args[2]==names[size_t(k)])capturePage=k;if(capturePage<0)throw std::runtime_error("unknown capture page");}}}
+        fs::path capture;bool captureSettings=false;int captureTab=-1,capturePage=-1,captureGame=-1;
+        // --ui-capture <png> [overview|roms|build|play|legal] / --settings-capture <png> [general|controls|support] /
+        // --game-capture <png> <0|1|2> [picture|display|audio|arcade|art]: one deterministic frame (layout checks); nothing is saved.
+        if(!args.empty()){unattended=true;if(args[0]==L"--prepare")return prepare(root,args);
+            const bool shot=args[0]==L"--ui-capture"||args[0]==L"--settings-capture",gameShot=args[0]==L"--game-capture";
+            if((shot&&(args.size()==2||args.size()==3))||(gameShot&&(args.size()==3||args.size()==4))){capture=args[1];captureSettings=args[0]==L"--settings-capture";rejectLinks(capture);
+                if(gameShot){for(int k=0;k<3;++k)if(args[2]==std::to_wstring(k))captureGame=k;if(captureGame<0)throw std::runtime_error("unknown capture game");captureTab=0;}
+                const std::array<const wchar_t*,tabCount> tabs{L"picture",L"display",L"audio",L"arcade",L"art",L"general",L"controls",L"support"};
+                const std::array<const wchar_t*,5> pages{L"overview",L"roms",L"build",L"play",L"legal"};
+                const size_t at=gameShot?3:2;
+                if(args.size()>at){const auto& name=args[at];
+                    if(gameShot||captureSettings){captureTab=-1;for(int k=gameShot?0:launcherTab;k<(gameShot?gameTabs:tabCount);++k)if(name==tabs[size_t(k)])captureTab=k;if(captureTab<0)throw std::runtime_error("unknown capture section");}
+                    else{for(int k=0;k<5;++k)if(name==pages[size_t(k)])capturePage=k;if(capturePage<0)throw std::runtime_error("unknown capture page");}}}
             else return diagnostics(root,args);}
         HANDLE singleton=nullptr;if(capture.empty()){singleton=CreateMutexW(nullptr,TRUE,L"Local\\TriUnitRecompLauncher");if(!singleton)throw std::runtime_error("launcher mutex");if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(singleton);auto existing=FindWindowW(L"MkArcadeCollection",nullptr);if(existing){ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;}}
         struct MutexGuard{HANDLE h;~MutexGuard(){if(h){ReleaseMutex(h);CloseHandle(h);}}} mutexGuard{singleton};
@@ -1428,7 +1620,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
         struct WindowGuard{HWND h;~WindowGuard(){if(IsWindow(h))DestroyWindow(h);}} windowGuard{window};
         const uint64_t built=frameTicks();app.graphics=std::make_unique<Renderer>(window);const uint64_t rendered=frameTicks();// Art is drawn in code; the launcher reads no image file.
         if(!capture.empty()){
-            SetWindowPos(window,nullptr,0,0,1536,1024,SWP_NOZORDER|SWP_NOACTIVATE);app.launcher.reducedMotion=true;app.settings=captureSettings;app.category=captureTab;app.notice.clear();if(capturePage>=0)app.page=capturePage;app.draw(1,true);eventLog(root,"capture-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));app.graphics->saveCapture(capture);return 0;
+            SetWindowPos(window,nullptr,0,0,1536,1024,SWP_NOZORDER|SWP_NOACTIVATE);if(captureGame>=0){app.selected=app.chosen=captureGame;app.page=pagePlay;app.openGame();if(!app.settings)throw std::runtime_error("game capture: that game is not set up");app.category=captureTab;}else if(captureSettings){app.openSettings();if(captureTab>=0)app.category=captureTab;}app.launcher.reducedMotion=true;app.notice.clear();if(capturePage>=0)app.page=capturePage;app.draw(1,true);eventLog(root,"capture-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));app.graphics->saveCapture(capture);return 0;
         }
         eventLog(root,"launcher-start DX12");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
         try{

@@ -32,7 +32,7 @@ bool environment(const std::string& log,std::initializer_list<std::pair<const ch
  for(const auto& [key,value]:want)if(!has(log,std::string(key)+"="+value+";"))return false;
  return true;
 }
-const wchar_t* label(int engine){return engine==2?L"NATIVE  /  REMASTERED":L"NATIVE  /  ORIGINAL";}
+const wchar_t* label(int engine){return engine==2?L"REMASTERED":L"ORIGINAL ARCADE";}   // App::mk3Edition since b160926
 // A new launcher session with the MK3 card chosen.
 struct Session {
  App app;
@@ -60,7 +60,7 @@ int wmain(int argc,wchar_t** argv){
   {Session s(root);
    need(s.app.mk3Available&&s.engine()==1&&s.app.mk3Edition()==std::wstring(label(1))&&!fs::exists(ini),"fresh profile starts on the native Original");
    for(int want:{2,1,2}){
-    s.app.act(3);need(s.engine()==want&&s.app.mk3Edition()==std::wstring(label(want))&&clean(s.app.notice),"card click toggles the two native editions");
+    s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==want&&s.app.mk3Edition()==std::wstring(label(want))&&clean(s.app.notice),"card click toggles the two native editions");
     need(has(text(ini),"[MK3]\r\nRemastered=0\r\nEngine="+std::to_string(want)+"\r\n")&&s.app.draft.mk3Engine==want,"choice saved in [MK3] Engine");
    }
    const auto saved=text(ini);
@@ -71,50 +71,45 @@ int wmain(int argc,wchar_t** argv){
    // Factory profiles reach the presenter: Original without effect, Remastered BVM / 1080p and ScaleFX 100; the inherited
    // MK1_* values are dropped and replaced by the launcher's.
    const auto remastered=s.launch(root);
-   need(environment(remastered,{{"edition","remastered"},{"MK1_CRT_PRESET","bvm-1080"},{"MK1_SCANLINES","0"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","100"},
+   need(environment(remastered,{{"edition","remastered"},{"MK1_CRT_PRESET","bvm-1080"},{"MK1_SCANLINES","<unset>"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","100"},
         {"MK1_SCALE_MODE","0"},{"MK1_CAS","0"},{"MK1_BILATERAL","0"},{"MK1_SMAA","0"},{"MK1_SYNC","vrr"},{"MK1_COLOR","original"},{"MK1_BRIGHTNESS","100"},
         {"MK1_BEZEL","1"},{"MK1_HIGH_REFRESH","0"},{"MK1_FULLSCREEN","1"},{"MK1_GAME_VOLUME","100"},{"MK1_AUDIO_LATENCY","balanced"},
         {"MK1_MUSIC_MODE","original"},{"MK1_MUSIC_DIRECTORY","<unset>"},{"MK1_GRAPHICS_VALIDATE","0"},{"MK1_STRAY","<unset>"}}),"Remastered factory profile delivered");
-   s.app.act(3);need(s.engine()==1,"toggle to the Original");
+   s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==1,"toggle to the Original");
    const auto original=s.launch(root);need(clean(s.app.notice),"start and exit notices");
-   need(environment(original,{{"edition","original"},{"MK1_CRT_PRESET","off"},{"MK1_SCANLINES","0"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","0"},
+   need(environment(original,{{"edition","original"},{"MK1_CRT_PRESET","off"},{"MK1_SCANLINES","<unset>"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","0"},
         {"MK1_CAS","0"},{"MK1_BILATERAL","0"},{"MK1_SMAA","0"},{"MK1_COLOR","original"},{"MK1_BRIGHTNESS","100"},{"MK1_SYNC","vrr"}}),"Original factory profile without effect");}
-  // Settings: the video, display and volume controls are enabled for MK3 and the profile toggle starts on the chosen edition.
-  {Session s(root);need(s.engine()==1,"Original chosen");s.app.openSettings();
-   need(s.app.settings&&s.app.editingGame&&s.app.nativeVideo()&&s.app.gameVolumeEnabled()&&!s.app.videoRemastered,"MK3 Settings open on the Original video profile");
+  // GAME: the video, display and volume controls are enabled for MK3, the page opens on the switch's edition, and every
+  // change is saved at once.
+  {Session s(root);need(s.engine()==1,"Original chosen");s.app.openGame();
+   need(s.app.settings&&s.app.editingGame&&s.app.nativeVideo()&&s.app.gameVolumeEnabled()&&!s.app.videoRemastered,"MK3 GAME opens on the Original video profile");
    s.app.hitTargets();
-   for(int id:{int(videoProfile),int(videoPage),int(videoScale),201,200,207,208}){
+   for(int id:{App::part(videoProfile,0),App::part(videoProfile,1),App::part(videoScale,29),App::part(201,29),App::part(200,29),App::part(207,0),208}){
     const auto c=std::find_if(s.app.controls.begin(),s.app.controls.end(),[&](const Control& v){return v.id==id;});
     need(c!=s.app.controls.end()&&c->enabled,"MK3 video control enabled");
    }
    s.app.act(201);s.app.act(201);s.app.act(201);need(s.app.video().filter==3,"four sampling filters");
    s.app.act(videoScale);s.app.act(videoScale);need(s.app.video().scaleMode==2,"scale mode");
-   for(int n=0;n<9;++n){s.app.act(200);}
-   need(s.app.video().scanlines==9,"all CRT presets");
-   s.app.act(207);s.app.act(207);s.app.act(208);need(s.app.video().color==2&&s.app.video().brightness==110,"color and brightness");
-   s.app.act(videoPage);need(s.app.draft.videoEffects,"effects page");
-   s.app.act(255);s.app.act(videoCas);s.app.act(videoSmaa);s.app.act(videoBilateral);s.app.act(videoBilateral);
+   for(int n=0;n<6;++n){s.app.act(200);}
+   need(s.app.video().scanlines==9,"all CRT presets offered (0, 4..9; D7)");
+   s.app.act(207);s.app.act(207);s.app.step(208,1);need(s.app.video().color==2&&s.app.video().brightness==110,"color and brightness");
+   s.app.act(255);s.app.step(videoCas,5);s.app.act(videoSmaa);s.app.step(videoBilateral,10);
    need(s.app.video().scalefx&&s.app.video().cas==25&&s.app.video().smaa&&s.app.video().bilateral==50,"ScaleFX, CAS, SMAA and bilateral");
-   s.app.selectTab(2);s.app.act(250);s.app.act(250);s.app.act(251);s.app.act(209);s.app.act(videoFullscreen);
+   s.app.selectTab(1);s.app.act(250);s.app.act(250);s.app.act(251);s.app.act(209);s.app.act(videoFullscreen);
    need(s.app.video().sync==0&&s.app.video().highRefresh&&!s.app.video().bezel&&!s.app.video().fullscreen,"V-Sync, high refresh, bezel and fullscreen");
-   s.app.selectTab(1);s.app.act(205);need(s.app.draft.audioLatency==2,"audio queue");
-   s.app.selectTab(5);s.app.hitTargets();
+   s.app.selectTab(2);s.app.act(205);need(s.app.draft.audioLatency==2,"audio queue");
+   s.app.hitTargets();
    const auto volume=std::find_if(s.app.controls.begin(),s.app.controls.end(),[](const Control& v){return v.id==270;});
    need(volume!=s.app.controls.end()&&volume->enabled,"MK3 game volume enabled");
-   s.app.focus=0;s.app.key(VK_LEFT);s.app.key(VK_LEFT);need(s.app.draft.gameVolume==90,"game volume slider");
-   s.app.act(210);need(s.app.backend.config.video(false).filter==3&&s.app.backend.config.gameVolume==90,"Settings saved");
+   s.app.focus=0;s.app.key(VK_LEFT);s.app.key(VK_LEFT);need(s.app.draft.gameVolume==90,"game volume bar");
+   need(s.app.backend.config.video(false).filter==3&&s.app.backend.config.gameVolume==90,"saved without SAVE");
    const auto saved=text(ini);
    need(has(saved,"GameVolume=90\r\n")&&has(saved,"AudioLatency=2\r\n")&&has(saved,"[Video.Original]\r\nscanlines=9\r\nfilter=3\r\nsync=0\r\ncolor=2\r\nbrightness=110\r\n")&&
-        has(saved,"[Video.Remastered]\r\nscanlines=4\r\n")&&!has(saved,"Video.Preview"),"MK3 Settings saved per edition");
-   s.app.selectTab(0);s.app.act(videoProfile);need(s.app.videoRemastered&&s.app.draft.mk3Engine==2&&s.engine()==1,"profile toggle to the Remastered: the edition changes with SAVE");
-   s.app.video().scanlines=2;s.app.video().scalefx=false;s.app.act(211);need(s.app.video().scanlines==4&&s.app.video().scalefx&&s.app.video().scalefxAmount==100,"Remastered profile reset to its own defaults");
-   // Issue #8: the profile edited is the edition saved, shown on the card and opened again by Settings.
-   s.app.act(210);need(s.engine()==2&&has(text(ini),"Engine=2\r\n")&&s.app.mk3Edition()==std::wstring(label(2)),"SAVE on the Remastered profile makes it the game's edition");
-   s.app.act(212);s.app.openSettings();need(s.app.videoRemastered,"Settings reopen on the saved edition's profile");
-   s.app.selectTab(1);s.app.hitTargets();
-   need(std::any_of(s.app.controls.begin(),s.app.controls.end(),[](const Control& v){return v.id==245&&v.enabled;}),"MK3 DEFAULT GAME VERSION enabled");
-   s.app.act(245);need(!s.app.videoRemastered&&s.app.draft.mk3Engine==1,"DEFAULT GAME VERSION switches the profile too");
-   s.app.act(210);need(s.engine()==1&&has(text(ini),"Engine=1\r\n"),"Original saved from the Audio tab");
+        has(saved,"[Video.Remastered]\r\nscanlines=4\r\n")&&!has(saved,"Video.Preview"),"MK3 settings saved per edition");
+   s.app.selectTab(0);s.app.act(videoProfile);need(s.app.videoRemastered&&s.app.draft.mk3Engine==1&&s.engine()==1,"PROFILE edits the Remastered profile; the edition stays the cabinet's switch (D6)");
+   s.app.video().scanlines=2;s.app.video().scalefx=false;s.app.act(211);s.app.act(272);
+   need(s.app.video().scanlines==4&&s.app.video().scalefx&&s.app.video().scalefxAmount==100&&s.engine()==1,"Remastered PICTURE restored to its own defaults");
+   s.app.act(212);s.app.openGame();need(!s.app.videoRemastered,"GAME reopens on the profile of the switch's edition");
    s.app.act(212);
    const auto original=s.launch(root);
    need(environment(original,{{"edition","original"},{"MK1_CRT_PRESET","phosphor"},{"MK1_FILTER","bicubic"},{"MK1_SCALEFX","100"},{"MK1_SCALE_MODE","2"},
@@ -128,20 +123,20 @@ int wmain(int argc,wchar_t** argv){
    need(environment(remastered,{{"edition","remastered"},{"MK1_CRT_PRESET","bvm-4k"},{"MK1_SCALEFX","60"},{"MK1_SYNC","immediate"},{"MK1_FILTER","linear"},
         {"MK1_HIGH_REFRESH","1"},{"MK1_GAME_VOLUME","35"},{"MK1_AUDIO_LATENCY","balanced"}}),"Remastered profile read from the ini");}
   // Widescreen: DISPLAY > SCREEN of the Remastered profile only (TV FRAME, 4:3, WIDESCREEN); the Remastered launch alone gets it.
-  {Session s(root);s.app.openSettings();need(s.app.videoRemastered&&s.app.widescreenAvailable(),"MK3 Remastered Settings offer the widescreen");
-   s.app.selectTab(2);s.app.hitTargets();
-   need(std::any_of(s.app.controls.begin(),s.app.controls.end(),[](const Control& v){return v.id==209&&v.enabled;}),"MK3 SCREEN row enabled");
+  {Session s(root);s.app.openGame();need(s.app.videoRemastered&&s.app.widescreenAvailable(),"MK3 Remastered GAME page offers the widescreen");
+   s.app.selectTab(1);s.app.hitTargets();
+   need(std::any_of(s.app.controls.begin(),s.app.controls.end(),[](const Control& v){return v.id==App::part(209,2)&&v.enabled;}),"MK3 SCREEN row enabled");
    need(s.app.video().bezel&&!s.app.video().widescreen,"MK3 starts on the TV frame");
    s.app.act(209);need(!s.app.video().bezel&&!s.app.video().widescreen,"SCREEN: 4:3");
    s.app.act(209);need(s.app.video().widescreen&&!s.app.video().bezel,"SCREEN: widescreen");
    s.app.selectTab(0);s.app.act(videoProfile);need(!s.app.videoRemastered&&!s.app.widescreenAvailable(),"the Original profile has no widescreen");
    s.app.act(videoProfile);need(s.app.videoRemastered&&s.app.video().widescreen,"back on the Remastered profile, widescreen kept");
-   s.app.act(210);need(has(text(ini),"widescreen=1\r\n")&&s.video(true).widescreen&&!s.video(false).widescreen,"widescreen saved in [Video.Remastered] only");
+   need(has(text(ini),"widescreen=1\r\n")&&s.video(true).widescreen&&!s.video(false).widescreen,"widescreen saved in [Video.Remastered] only");
    s.app.act(212);
    need(environment(s.launch(root),{{"edition","remastered"},{"MK3_WIDESCREEN","1"},{"MK1_BEZEL","0"},{"MK1_FILL","0"}}),"the MK3 Remastered launch gets the widescreen");
-   s.app.openSettings();s.app.selectTab(2);s.app.act(209);s.app.act(210);s.app.act(212);   // SCREEN: WIDE STRETCHED
+   s.app.openGame();s.app.selectTab(1);s.app.act(209);s.app.act(212);   // SCREEN: WIDE STRETCHED
    need(s.video(true).fill&&has(text(ini),"fill=1\r\n")&&environment(s.launch(root),{{"MK3_WIDESCREEN","1"},{"MK1_FILL","1"}}),"the stretched widescreen reaches the launch");
-   s.app.act(3);need(s.engine()==1,"toggle to the Original");
+   s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==1,"toggle to the Original");
    need(environment(s.launch(root),{{"edition","original"},{"MK3_WIDESCREEN","<unset>"},{"MK1_FILL","0"}}),"the MK3 Original launch has no widescreen");}
   put(ini,"[MK3]\r\nEngine=2\r\n[Video.Remastered]\r\nscanlines=99\r\nscalefx=2\r\nscalefxamount=abc\r\nbrightness=95\r\n[Video.Original]\r\nfilter=9\r\n");
   {Session s(root);const auto& p=s.video(true);
@@ -155,7 +150,7 @@ int wmain(int argc,wchar_t** argv){
   {Session s(root);
    need(s.video(false).scanlines==0&&s.video(false).sync==1&&s.video(true).scanlines==4&&s.video(true).scalefxAmount==60&&s.video(true).sync==1&&!s.video(true).fullscreen,
         "[Video.Preview.Remastered] migrated; the unused edition sections ignored but fullscreen");
-   s.app.act(3);s.app.act(3);need(s.engine()==2,"save through the card");
+   s.app.act(App::quickId(2,2-s.engine()));s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==2,"save through the card");
    const auto saved=text(ini);
    need(has(saved,"[Video.Remastered]\r\nscanlines=4\r\nfilter=0\r\nsync=1\r\ncolor=0\r\nbrightness=100\r\nscalefxamount=60\r\n")&&has(saved,"[Video.Original]\r\nscanlines=0\r\n")&&
         !has(saved,"Video.Preview"),"migrated profile saved in [Video.Remastered] only");}
@@ -172,7 +167,7 @@ int wmain(int argc,wchar_t** argv){
   {Session s(root);need(s.engine()==1&&s.video(true).scalefxAmount!=60&&!fs::exists(ini),"old temporary core profile ignored");}
   put(ini,old);
   {Session s(root);need(s.engine()==1&&s.video(true).scalefxAmount==60&&s.video(true).scanlines==4&&s.video(true).scalefx,"pre-F3 profile read, its Engine=0 as 1");
-   s.app.act(3);const auto saved=text(ini);
+   s.app.act(App::quickId(2,2-s.engine()));const auto saved=text(ini);
    need(s.engine()==2&&has(saved,"Engine=2\r\n")&&has(saved,"scalefxamount=60\r\n")&&!has(saved,"Video.Preview")&&text(legacy)==old,"first save rewrites it in the new format; the old file is never written");}
   {Session s(root);need(s.engine()==2,"the rewritten profile is kept");}
   // Executable digest differs: the launch is refused, MK3 becomes unavailable, nothing else starts; the choice is kept.
@@ -184,7 +179,7 @@ int wmain(int argc,wchar_t** argv){
   // Package missing: MK3 unavailable, no selection and no launch, the saved choice survives.
   const auto away=product.parent_path()/L"product-away";fs::rename(product,away);
   {Session s(root);s.checked();need(!s.app.mk3Available&&!s.app.gameSelected()&&s.engine()==2,"missing package: MK3 unavailable");
-   s.app.act(3);need(s.engine()==2&&has(text(ini),"Engine=2\r\n"),"missing package: no selection, choice kept");
+   s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==2&&has(text(ini),"Engine=2\r\n"),"missing package: no selection, choice kept");
    need(!s.app.backend.launch()&&!s.app.backend.running()&&s.app.backend.status().find(L"refused")!=std::wstring::npos&&clean(s.app.backend.status()),"missing package: launch refused, nothing else started");}
   fs::rename(away,product);
   {Session s(root);s.checked();need(s.app.mk3Available&&s.engine()==2,"package back: saved choice restored");}

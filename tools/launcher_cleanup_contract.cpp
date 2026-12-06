@@ -9,7 +9,7 @@ int main(int argc,char** argv){
         App app(root);app.focus=0;app.key(VK_RETURN);
         if(app.chosen!=0||app.details||app.backend.running())throw std::runtime_error("selection must remain separate from Play");
         if(!app.mk1Available)throw std::runtime_error("copied install is unavailable");
-        app.key(VK_DOWN);app.key(VK_RETURN);
+        app.key(VK_DOWN);app.key(VK_DOWN);app.key(VK_DOWN);app.key(VK_RETURN);   // edition switch, quick toggles, PLAY
         if(!app.backend.running())throw std::runtime_error("cleanup test could not launch through Play");
         const auto end=GetTickCount64()+20000;while(!app.backend.gameWindow()&&GetTickCount64()<end){app.backend.poll();Sleep(50);}
         if(!app.backend.gameWindow())throw std::runtime_error("cleanup test game did not become visible");

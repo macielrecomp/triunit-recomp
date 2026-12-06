@@ -77,6 +77,8 @@ public:
  // adjustments=false skips the operator adjustments (they read and verify the program ROM): the startup and a card
  // selection need only the preferences; Settings loads them again.
  bool load(bool adjustments=true);bool save();void reset();
+ // Another game's launcher.ini as load() reads it, to draw its cabinet's quick toggles; config and status stay as they were.
+ Config peekProfile(int game);
  LauncherPreferences loadLauncherPreferences(const Config& legacy)const;
  bool saveLauncherPreferences(const LauncherPreferences&)const;
  // Player controls of every game (build/native/launcher-profile/controls.cfg); absent or invalid: the original layout.
@@ -182,6 +184,7 @@ private:
  std::string adjustmentsSha_;
  HWND gameWindow_=nullptr;
  bool readSettings(const std::filesystem::path&,const std::string& section,int capabilities,bool mk3Legacy=false);
+ bool readProfile(int game);
  std::filesystem::path operatorPath(bool verifyPayload=true)const;
  std::filesystem::path operatorRoms()const;
  void inspectGame();

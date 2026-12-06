@@ -9,7 +9,7 @@ Everything lives in one scratch tree removed at the end, also on failure. Nothin
     python tools/mk3/preview.py --frames 300 --hashes                     # headless smoke (JSON on stdout)
     python tools/mk3/preview.py --frames 2485 --tape tools/mk3/fight_route.tape --watch-dcs 0x233d   # reset -> round start
 
-Presentation settings are the shared MK1_* variables (MK1_CRT_PRESET, MK1_SCANLINES, MK1_BEZEL, MK1_SCALEFX, ...): the
+Presentation settings are the shared MK1_* variables (MK1_CRT_PRESET, MK1_BEZEL, MK1_SCALEFX, ...): the
 edition's video profile (EDITIONS) with the caller's own MK1_* values on top; MK1_FULLSCREEN defaults to 0. The window
 run keeps its NVRAM in CMOS_PROFILE (started from the seed when empty); headless runs always start from the seed and
 write nothing.
@@ -25,8 +25,8 @@ SOURCES=['native/mk3/mk3_preview_main.cpp','native/mk3/mk3_host.cpp','native/mk3
          'native/src/mk5_program.cpp','native/src/mk5_window.cpp','native/src/mk5_audio_output.cpp']
 CMOS_PROFILE=ROOT/'build/native/mk3-native/profiles/player'   # own profile: not the seed, the installed product or MK1/MK2
 # Layer 1 video profiles per edition (the MK1/MK2 host presets: native/include/mk5_video_presets.hpp, bezel, ScaleFX).
-EDITIONS={'original':{'MK1_CRT_PRESET':'off','MK1_SCANLINES':'0','MK1_SCALEFX':'0','MK1_BEZEL':'1'},
-          'remastered':{'MK1_CRT_PRESET':'bvm-1080','MK1_SCANLINES':'0','MK1_SCALEFX':'100','MK1_BEZEL':'1'}}
+EDITIONS={'original':{'MK1_CRT_PRESET':'off','MK1_SCALEFX':'0','MK1_BEZEL':'1'},
+          'remastered':{'MK1_CRT_PRESET':'bvm-1080','MK1_SCALEFX':'100','MK1_BEZEL':'1'}}
 UNDERRUN=re.compile(r'\{"audio_underrun_sample":\d+,"producer_gap_ms":\d+\}\r?\n?')
 LIBRARIES=['-l'+n for n in ('bcrypt','user32','gdi32','winmm','d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid')]
 

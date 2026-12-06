@@ -174,14 +174,15 @@ more room before a frame is late or the sound stutters.
 ### Widescreen 16:9 (Remastered)
 
 Mortal Kombat, Mortal Kombat II and Mortal Kombat 3 can fill a 16:9 screen
-(*Settings > Display > Screen: Widescreen*, Remastered edition; off by default,
+(**WIDE** under the cabinet on the Play page, or *GAME > Display & HDR > Screen:
+Wide*, Remastered edition; off by default,
 which keeps the arcade's 4:3).
 
 On a screen that is not 16:9 the picture keeps its shape and is centred. A
 television driven at 4096×2160 instead of its 3840×2160 shows a black strip on
-each side: choose 3840×2160 in Windows, or pick *Screen: Wide stretched*, which
+each side: choose 3840×2160 in Windows, or pick *Screen: Stretch*, which
 stretches the picture over the whole screen (the launcher has the same choice in
-*Settings > Launcher > Launcher fullscreen: Stretched*). The Phosphor preset
+*Settings > General > Launcher window: Stretched*). The Phosphor preset
 keeps its whole-line raster and is not stretched.
 
 - **Drawn by the game itself.** The picture gains 67 columns on each side,
@@ -263,7 +264,8 @@ Arcade Original edition does not have it.
 
 In the Remastered edition the fighters can be drawn from pictures eight times
 the arcade's size, made on your machine from the poses the game shows
-(*Settings > Utilities > Hi-Res Art*; off by default). Two image networks
+(**HI-RES** under the cabinet on the Play page, or *GAME > Hi-Res Art > Fighters
+at 8x*; off by default). Two image networks
 enlarge each pose and the result is then held to two rules against the
 arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
 value leaves the range of that pixel's neighbourhood. The networks only choose
@@ -292,7 +294,7 @@ not change.
   while the disk has more than 10 GB free; below that no more are drawn and
   nothing is deleted. A game keeps at most 512 MB of pictures in memory.
 - **It needs files that are not part of this project.** **PREPARE HI-RES ART**
-  on *Settings > Utilities* (or, in a terminal,
+  on *GAME > Hi-Res Art* (or, in a terminal,
   `python tools/setup/setup.py --fighters-8x`) needs Python 3.12 or 3.13 (the
   tool's packages are fixed versions; with a newer Python installed, use
   `py -3.13` in the terminal): it lists what it will fetch
@@ -309,7 +311,7 @@ not change.
 |------|---------|
 | Scaling | Fit 4:3 or integer scaling (auto, 2x, 3x, 4x, integer lines) |
 | Upscaling | Sharp pixels, bilinear, sharp bilinear, bicubic |
-| CRT presets | Light, medium and strong scanlines, BVM 1080p, BVM 4K, BVM soft, CRT energy, PVM soft, CRT phosphor |
+| CRT presets | BVM 1080p, BVM 4K, BVM soft, CRT energy, PVM soft, CRT phosphor |
 | Post-processing | ScaleFX edge reconstruction (adjustable strength), CAS adaptive sharpening, SMAA 1x, bilateral filter |
 | Color | Original, vivid, warm; brightness |
 | Frame | A CRT television frame drawn in code, or your own PNG in `custom_bezel/<mk1\|mk2\|mk3>/bezel.png` (transparent where the screen is; the game fills the largest 4:3 area inside it) |
@@ -436,8 +438,9 @@ XInput controller navigation (<kbd>PgUp</kbd> / <kbd>PgDn</kbd> or
 | **Overview** | The six setup steps, one card per game (revision, board, ROM folder, manifest and the digests it pins, Build), requirements found on this machine, output and receipt locations, launcher modes and custom audio. |
 | **ROM Setup** | ROM folder per game, Verify, and the per-file verification report. |
 | **Build** | One game at a time: progress, Cancel (ends the whole build), Open log (`logs/setup-<game>.log`), Open folder, Copy report (after a failure), Play. |
-| **Play** | The cabinets, the selected game and edition, PLAY. |
-| **Settings** | Video, Audio, Display, Launcher, Adjustments and Utilities of the selected game and of the app. |
+| **Play** | The cabinets, PLAY, and under each cabinet the edition it starts in (ORIGINAL ARCADE / REMASTERED) and shortcuts that save at once: HDR, VRR, WIDE, HI-RES and GAME. |
+| **GAME** (gear under a cabinet, <kbd>G</kbd> or <kbd>Y</kbd>) | That game's settings in five sections: Picture, Display & HDR, Audio, Arcade and Hi-Res Art. Every change is saved as you make it; Restore defaults and Reset ranking ask to confirm. |
+| **Settings** | The app's own settings: General (launcher window, frame rate, V-Sync, motion, menu music), Controls (shared by all games) and Support (logs). |
 | **Legal** | The legal notice, the ROM ownership confirmation and links to `DISCLAIMER.md`, `THIRD_PARTY_NOTICES.md` and `LICENSE`. |
 
 The app runs `tools/setup/setup.py` with the Python found on `PATH`, one game at

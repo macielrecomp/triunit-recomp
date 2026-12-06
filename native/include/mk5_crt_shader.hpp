@@ -36,7 +36,7 @@ Texture2D shadows:register(t6);   // the shadow's colour over a block drawn at 8
 // A session keeps its preset and sampler fixed. Compile away unused kernels.
 static const int crtMode=MK5_CRT_MODE,sample_mode=MK5_SAMPLE_MODE;
 cbuffer Settings:register(b0){
- float sourceHeight,scanlineStrength,sourceWidth,unused;
+ float sourceHeight,unused0,sourceWidth,unused;
  float scanline_weight,beam_min_sigma,beam_max_sigma,mask_intensity;
  float mask_scale,horizontal_blend,halation_strength,gamma_in;
  float gamma_out,brightness_boost,curvature,vertical_scale;
@@ -255,8 +255,7 @@ float4 ps(V v):SV_Target {
   if(stage.a>0)rgb=stage.rgb;
   else if(sample_mode==1)rgb=image.SampleLevel(imageSampler,v.uv,0).rgb;
   else rgb=reconstruct(uv);
-  uint row=(uint)floor(uv.y*sourceHeight+1.0/512.0);
-  return float4(color(rgb*(1.0-((row&1)?scanlineStrength:0.0))),1);
+  return float4(color(rgb),1);
  }
  if(curvature>0){precise float2 xy=uv*2-1;uv=(xy*(1+curvature*xy.yx*xy.yx)+1)*.5;if(any(uv<0)||any(uv>1))return float4(0,0,0,1);}
  float position=uv.y*sourceHeight-.5;int center=(int)floor(position+.5+1.0/512.0);float phase_y=position-center;float subpixel=sample_scale>0?phase_y:0;float3 beam=0,glow=0;

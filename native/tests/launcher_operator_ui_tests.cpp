@@ -14,17 +14,17 @@ void realPricing(const fs::path& source,const fs::path& base){
   mkoperator::WriteParameter(image,14,4);mkoperator::UpdateSettingsChecksum(image);
   const auto profile=root/L"build/native/manual-temporary-8-20261025/profile";fs::create_directories(profile);
   const auto cmos=profile/L"cmos.bin";writeImage(cmos,image);{std::ofstream ini(profile/L"launcher.ini");ini<<"[MK1]\nCmosCoinage=0\n";need(bool(ini),"fixture physical DIP preference");}
-  App app(root);app.mk1Available=true;app.selectMachine(0);app.openSettings();app.act(224);
+  App app(root);app.mk1Available=true;app.selectMachine(0);app.openGame();app.key('4');
   need(app.settings&&app.backend.adjustmentsAvailable()&&!app.draft.cmosCoinage,"real profile opens with physical DIP coinage source");
   const auto shown=app.effectiveAdjustments();
   need(shown.coinage==1&&!shown.freePlay&&!shown.customCoinage&&shown.difficulty==4,"MK1 physical DIP displays effective USA1/freeoff while preserving native difficulty");
   need(app.draftAdjustments.coinage==(cycle?1:3)&&app.draftAdjustments.freePlay==!cycle,"display derivation cannot mutate raw CMOS draft");
   if(std::wstring(mode)==L"confirm"){
-   app.act(225);app.act(271);need(app.resetScoresPending,"real ranking requests explicit confirmation");
+   app.act(271);need(app.pending==271,"real ranking requests explicit confirmation");
    const auto actions=app.actions();const auto confirm=std::find(actions.begin(),actions.end(),272);need(confirm!=actions.end(),"confirmation is keyboard reachable");
    app.focus=int(confirm-actions.begin());app.key(VK_LEFT);app.key(VK_RIGHT);
-   need(app.resetScoresPending&&readImage(cmos)==image,"arrows on Confirm cannot reset or silently accept destructive action");
-   app.key(VK_RETURN);need(!app.resetScoresPending&&readImage(cmos)!=image,"Enter explicitly confirms real native ranking reset");
+   need(app.pending==271&&readImage(cmos)==image,"arrows on Confirm cannot reset or silently accept destructive action");
+   app.key(VK_RETURN);need(!app.pending&&readImage(cmos)!=image,"Enter explicitly confirms real native ranking reset");
    const auto after=readImage(cmos);for(size_t n=0;n<after.size();++n)if(n%2||n<0x1800||n>0x1910)need(after[n]==image[n],"confirmed ranking reset preserves adjustments and opaque high bytes");
   }else{
    auto expected=image;
@@ -38,64 +38,71 @@ void realPricing(const fs::path& source,const fs::path& base){
     for(unsigned n=0;n<58;++n)app.act(261);
     need(app.draftAdjustments.coinage==1&&!app.draftAdjustments.freePlay&&app.draft.cmosCoinage,"full58-price cycle preserves explicit CMOS source choice even when values return to initial state");
    }
-   app.act(210);need(app.backend.config.cmosCoinage&&readImage(cmos)==expected,"UI save persists effective pricing/source with exact CMOS byte preservation");
+   need(app.backend.config.cmosCoinage&&readImage(cmos)==expected,"each change saves effective pricing/source with exact CMOS byte preservation");
    Backend reloaded(root);need(reloaded.load()&&reloaded.config.cmosCoinage&&reloaded.adjustments.coinage==app.draftAdjustments.coinage&&reloaded.adjustments.freePlay==app.draftAdjustments.freePlay,"saved effective pricing survives a new backend");
   }
  }
  need(readImage(seedPath)==seed&&LoadMk5Program(source/L"roms/mk1").sha256==program.sha256,"ROM-backed UI contract preserves source program/seed");
  std::cout<<"PASS real MK1 effective DIP pricing display, first coinage/FreePlay edit, complete cycle/source persistence and explicit ranking confirmation\n";
 }
+// A row's bar, set by the pointer: pressed, moved to x, let go (the save happens when it is let go).
+Rect bar(App& app,int id){App::Row row;need(app.rowOf(id,row)&&row.kind==App::rowSlider,"a bar row");return app.valueBox(row);}
+void drag(App& app,int id,float x,bool letGo=true){app.pressed=id;app.mx=x;app.dragSlider();if(letGo){app.release(id);app.pressed=-1;}}
 void menuAudio(App& app){
- app.act(223);app.hitTargets();
+ app.closeSettings();app.openSettings();app.hitTargets();
  for(int id:{menuVolume,menuMute}){
   const auto control=std::find_if(app.controls.begin(),app.controls.end(),[&](const Control& value){return value.id==id;});
-  need(control!=app.controls.end()&&control->enabled,"launcher tab must expose menu volume and mute");
+  need(control!=app.controls.end()&&control->enabled,"GENERAL must expose menu volume and mute");
  }
  need(app.menuMusicLevel()==100,"menu preserves default mix on legacy profiles");
- app.pressed=app.hit(menuVolumeBox.x+1,menuVolumeBox.y+1);
- app.mx=menuVolumeBox.x-10;app.dragSlider();need(app.menuMusicLevel()==0,"menu drag lower bound");
- app.mx=menuVolumeBox.x+menuVolumeBox.w+10;app.dragSlider();need(app.menuMusicLevel()==100,"menu drag upper bound");
- app.mx=menuVolumeBox.x+menuVolumeBox.w*.37f;app.dragSlider();app.pressed=-1;
- need(app.menuMusicLevel()==37,"menu volume previews every percentage");
+ const Rect box=bar(app,menuVolume);
+ need(app.hit(box.x+1,box.y+1)==menuVolume,"the bar is a hit target");
+ drag(app,menuVolume,box.x-10,false);need(app.menuMusicLevel()==0,"menu drag lower bound");
+ drag(app,menuVolume,box.x+box.w+10,false);need(app.menuMusicLevel()==100,"menu drag upper bound");
+ drag(app,menuVolume,box.x+box.w*.37f,false);
+ need(app.menuMusicLevel()==37&&app.launcher.musicVolume==100,"menu volume previews every percentage and saves only when let go");
+ app.release(menuVolume);app.pressed=-1;need(app.backend.loadLauncherPreferences(Config{}).musicVolume==37,"let go: saved");
  const auto actions=app.actions();
  app.focus=int(std::find(actions.begin(),actions.end(),menuVolume)-actions.begin());
- app.padActions(XINPUT_GAMEPAD_DPAD_LEFT);need(app.menuMusicLevel()==32,"menu volume works through gamepad");
+ app.padActions(XINPUT_GAMEPAD_DPAD_LEFT);need(app.menuMusicLevel()==32&&app.launcher.musicVolume==32,"menu volume works through gamepad and saves");
  app.key(VK_DOWN);app.key(VK_RETURN);
- need(app.menuMusicLevel()==0&&app.draftLauncher.musicVolume==32&&app.launcher.musicVolume==100,
-      "mute previews silence and retains volume before saving");
- app.act(210);app.act(212);
- need(app.menuMusicLevel()==0&&app.backend.config.gameVolume==32,"save affects the menu mix alone");
+ need(app.menuMusicLevel()==0&&app.draftLauncher.musicVolume==32&&app.launcher.musicMuted,"mute silences, keeps the volume and saves");
+ app.act(212);
+ need(app.menuMusicLevel()==0&&app.backend.config.gameVolume==32,"the launcher's music leaves the game's volume alone");
 
- App reopened(app.backend.root());reopened.mk2Available=true;reopened.selectMachine(1);reopened.openSettings();reopened.act(223);
+ App reopened(app.backend.root());reopened.mk2Available=true;reopened.selectMachine(1);reopened.openSettings();
  need(reopened.menuMusicLevel()==0&&reopened.draftLauncher.musicVolume==32&&reopened.backend.config.gameVolume==100,
       "saved mute and level survive restart and game selection");
  reopened.act(menuMute);need(reopened.menuMusicLevel()==32,"unmute restores the selected level");
- reopened.padActions(XINPUT_GAMEPAD_B);need(reopened.menuMusicLevel()==0,"cancel restores saved mute");
- reopened.openSettings();reopened.act(menuMute);reopened.act(210);
+ reopened.padActions(XINPUT_GAMEPAD_B);need(!reopened.settings&&reopened.menuMusicLevel()==32,"B closes; the unmute is already saved");
  const auto preferences=reopened.backend.loadLauncherPreferences(Config{});
- need(preferences.musicVolume==32&&!preferences.musicMuted,"save unmute from MK2 to the collection profile");
+ need(preferences.musicVolume==32&&!preferences.musicMuted,"unmute from MK2 saved to the collection profile");
 }
 void launcherFromHome(const fs::path& root){
  App app(root);app.act(11);
  need(app.settings&&app.category==launcherTab&&app.chosen==-1&&!app.editingGame,
-      "Home Settings opens the Launcher tab with no game selected");
+      "Home Settings opens GENERAL with no game selected");
  app.hitTargets();
- for(int id:{220,221,222,224,225}){
+ for(int id:{220,221,222,223,224}){
   const auto tab=std::find_if(app.controls.begin(),app.controls.end(),[&](const Control& value){return value.id==id;});
-  need(tab!=app.controls.end()&&!tab->enabled,"game tabs disabled without a game");
+  need(tab==app.controls.end(),"no game section in the launcher's Settings (D4)");
  }
- app.act(220);app.key('2');app.padActions(XINPUT_GAMEPAD_RIGHT_SHOULDER);
- need(app.category==launcherTab,"mouse, keyboard and gamepad cannot switch to game tabs");
- for(int id:std::array<int,5>{202,203,204,206,menuMute})app.act(id);
- app.pressed=menuVolume;app.mx=menuVolumeBox.x+menuVolumeBox.w*.42f;app.dragSlider();app.pressed=-1;
- app.act(210);app.act(212);
+ app.act(220);app.key('4');need(app.category==launcherTab,"mouse and keyboard cannot reach a game section");
+ app.padActions(XINPUT_GAMEPAD_RIGHT_SHOULDER);need(app.category==controlsTab,"RB walks the launcher's sections");
+ app.padActions(XINPUT_GAMEPAD_RIGHT_SHOULDER);need(app.category==supportTab,"then SUPPORT");
+ app.padActions(XINPUT_GAMEPAD_RIGHT_SHOULDER);need(app.category==launcherTab,"and back to GENERAL");
+ for(int id:std::array<int,4>{202,203,204,menuMute})app.act(id);
+ app.act(App::part(206,0));drag(app,menuVolume,bar(app,menuVolume).x+bar(app,menuVolume).w*.42f);
+ app.act(212);
  App reopened(root);reopened.key('S');
  need(reopened.settings&&reopened.category==launcherTab&&reopened.launcher.fps==120&&!reopened.launcher.vsync&&
       reopened.launcher.reducedMotion&&!reopened.launcher.fullscreen&&reopened.launcher.musicMuted&&reopened.launcher.musicVolume==42,
-      "all collection preferences survive restart without a game");
- reopened.act(211);need(reopened.menuMusicLevel()==100&&reopened.draftLauncher.fps==60,"restore defaults previews only launcher values");
- reopened.act(212);need(reopened.menuMusicLevel()==0&&reopened.launcher.fps==120,"cancel keeps saved launcher settings");
- reopened.padActions(XINPUT_GAMEPAD_Y);need(reopened.settings&&reopened.category==launcherTab,"gamepad opens Home Settings");
+      "all collection preferences saved without SAVE survive restart without a game");
+ reopened.act(211);need(reopened.pending==211,"RESTORE DEFAULTS asks first");
+ reopened.act(273);need(reopened.menuMusicLevel()==0&&reopened.launcher.fps==120,"CANCEL keeps the launcher settings");
+ reopened.act(211);reopened.act(272);
+ need(reopened.menuMusicLevel()==100&&reopened.launcher.fps==60&&reopened.backend.loadLauncherPreferences(Config{}).fps==60,"CONFIRM restores and saves the launcher defaults");
+ reopened.closeSettings();reopened.padActions(XINPUT_GAMEPAD_Y);need(reopened.settings&&reopened.category==launcherTab,"gamepad opens Home Settings");
  need(!fs::exists(root/L"build/native/manual-temporary-8-20261025/profile/launcher.ini")&&
       !fs::exists(root/L"build/native/mk2-arcade-v1/profile/launcher.ini"),"Home save does not create a game profile");
 
@@ -110,40 +117,42 @@ void launcherFromHome(const fs::path& root){
  need(migrated.launcher.fps==240&&!migrated.launcher.vsync&&migrated.launcher.reducedMotion&&
       !migrated.launcher.fullscreen&&migrated.launcher.musicVolume==27&&migrated.launcher.musicMuted,
       "existing launcher preferences and menu volume are carried forward");
- migrated.act(211);migrated.act(210);need(readImage(ini)==original,"launcher save leaves the legacy game profile byte-exact");
- // LAUNCHER FULLSCREEN cycles ON, WINDOW, STRETCHED; the stretch is saved with the fullscreen.
- {App again(root);again.act(11);need(!again.draftLauncher.fullscreen,"the window choice was saved");again.act(206);
-  need(again.draftLauncher.fullscreen&&again.draftLauncher.stretch,"WINDOW cycles to STRETCHED");
-  need(again.backend.saveLauncherPreferences(again.draftLauncher)&&again.backend.loadLauncherPreferences(Config{}).stretch&&
-       again.backend.loadLauncherPreferences(Config{}).fullscreen,"the stretch is saved with the fullscreen");
-  again.act(206);need(again.draftLauncher.fullscreen&&!again.draftLauncher.stretch,"STRETCHED cycles to ON");}
+ migrated.act(211);migrated.act(272);need(readImage(ini)==original,"launcher save leaves the legacy game profile byte-exact");
+ // LAUNCHER WINDOW: WINDOW, FULLSCREEN, STRETCHED; the stretch is saved with the fullscreen.
+ {App again(root);again.act(11);need(again.draftLauncher.fullscreen&&!again.draftLauncher.stretch,"the restored defaults open in fullscreen");
+  again.act(206);need(again.launcher.fullscreen&&again.launcher.stretch&&again.backend.loadLauncherPreferences(Config{}).stretch&&
+       again.backend.loadLauncherPreferences(Config{}).fullscreen,"FULLSCREEN steps to STRETCHED, saved with the fullscreen");
+  again.act(App::part(206,0));need(!again.launcher.fullscreen&&!again.backend.loadLauncherPreferences(Config{}).fullscreen,"a click on WINDOW saves the window");
+  again.act(206);need(again.launcher.fullscreen&&!again.launcher.stretch,"WINDOW steps to FULLSCREEN");}
 }
 int wmain(int argc,wchar_t** argv){try{
  need(argc==2||argc==3,"isolated root and optional source project required");App app(argv[1]);
  launcherFromHome(app.backend.root()/L"home");
- app.mk1Available=true;app.selectMachine(0);app.openSettings();
- need(app.settings,"selected game opens settings");app.act(224);need(app.category==4,"game adjustments tab");
+ app.mk1Available=true;app.selectMachine(0);app.openGame();
+ need(app.settings&&app.editingGame,"GAME opens the selected game's page");app.key('4');need(app.category==3,"ARCADE section");
  app.hitTargets();for(int id:{260,261,262,263,264}){
   auto c=std::find_if(app.controls.begin(),app.controls.end(),[&](const Control& value){return value.id==id;});
   need(c!=app.controls.end()&&!c->enabled,"operator controls unavailable without real profile");
  }
- app.act(225);need(app.category==5,"utilities tab");app.setGameVolume(969);need(app.draft.gameVolume==0,"volume lower bound");
- app.setGameVolume(1229);need(app.draft.gameVolume==100,"volume upper bound");app.setGameVolume(1065);need(app.draft.gameVolume==37,"volume continuous percentage");
- auto actions=app.actions();app.focus=int(std::find(actions.begin(),actions.end(),270)-actions.begin());app.key(VK_LEFT);need(app.draft.gameVolume==32,"volume keyboard direction");
- app.focus=int(std::find(actions.begin(),actions.end(),210)-actions.begin());app.key(VK_RIGHT);need(app.backend.config.gameVolume==100,"arrows on Save must not commit");
- app.act(210);need(app.backend.config.gameVolume==32,"save game volume");
- app.setGameVolume(1229);app.act(212);need(app.backend.config.gameVolume==32&&app.draft.gameVolume==32,"cancel discards draft volume");
+ app.key('3');need(app.category==2,"AUDIO section");const Rect volume=bar(app,270);
+ drag(app,270,volume.x-10,false);need(app.draft.gameVolume==0,"volume lower bound");
+ drag(app,270,volume.x+volume.w+10,false);need(app.draft.gameVolume==100,"volume upper bound");
+ drag(app,270,volume.x+volume.w*.37f,false);need(app.draft.gameVolume==37&&app.backend.config.gameVolume==100,"volume continuous percentage, saved only when let go");
+ app.release(270);app.pressed=-1;need(app.backend.config.gameVolume==37,"let go: saved");
+ auto actions=app.actions();app.focus=int(std::find(actions.begin(),actions.end(),270)-actions.begin());app.key(VK_LEFT);
+ need(app.draft.gameVolume==32&&app.backend.config.gameVolume==32,"volume keyboard direction, saved at once");
+ app.act(212);need(!app.settings&&app.backend.config.gameVolume==32&&app.draft.gameVolume==32,"BACK keeps the saved volume");
  app.selectMachine(1);need(app.backend.config.gameVolume==100,"MK2 independent volume");
- app.mk2Available=true;app.openSettings();app.act(225);app.hitTargets();
+ app.mk2Available=true;app.openGame();app.key('3');app.hitTargets();
  const auto legacyVolume=std::find_if(app.controls.begin(),app.controls.end(),[](const Control& value){return value.id==270;});
  need(legacyVolume!=app.controls.end()&&!legacyVolume->enabled,"historical MK2 without native gain must disable software volume control");
- app.setGameVolume(969);need(app.draft.gameVolume==100,"disabled historical volume must reject pointer slider mutation");
+ drag(app,270,volume.x);need(app.draft.gameVolume==100,"disabled historical volume must reject pointer slider mutation");
  const auto legacyActions=app.actions();need(std::find(legacyActions.begin(),legacyActions.end(),270)==legacyActions.end(),"historical MK2 keyboard navigation must omit unavailable software volume");
  app.act(212);app.selectMachine(0);need(app.backend.config.gameVolume==32,"MK1 volume reload");
- app.openSettings();app.act(225);app.act(271);need(!app.resetScoresPending,"missing ranking cannot request destructive action");
+ app.openGame();app.key('4');app.act(271);need(!app.pending,"missing ranking cannot request destructive action");
  menuAudio(app);
- std::cout<<"PASS Home launcher settings, menu audio preview, save, restart, cancel, migration and game isolation\n";
- std::cout<<"PASS operator tabs, disabled missing profile, volume pointer/keyboard, save/cancel and per-game isolation\n";
+ std::cout<<"PASS Home launcher settings, menu audio preview, saved at once, restart, confirmed restore, migration and game isolation\n";
+ std::cout<<"PASS game sections, disabled missing profile, volume pointer/keyboard saved at once and per-game isolation\n";
  if(argc==3)realPricing(fs::absolute(argv[2]),fs::absolute(argv[1])/L"rom-backed");
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

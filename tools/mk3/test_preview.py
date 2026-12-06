@@ -188,7 +188,7 @@ class PreviewTest(unittest.TestCase):
                       headless_writes=False,preserved_files=len(before),preserved_equal=after==before),
             editions={e:dict(perf(s['summary']),inputs=s['summary']['inputs'],audio=s['summary']['audio'],
                 presentation={k:w[e][k] for k in ('displayed_frames','coalesced_host_frames','submitted_frames','viewport_width','viewport_height',
-                    'source_width','source_height','bezel','scanlines','filter','scalefx_amount','last_present_hresult','max_present_ms',
+                    'source_width','source_height','bezel','filter','scalefx_amount','last_present_hresult','max_present_ms',
                     'gpu_validation_frames','gpu_validation_mismatches','gpu_validation_max_error','gpu_validation_tolerance')})
                 for e,s in shown.items()},
             canonical_hashes_equal=dict(checked=quiet,frames=FRAMES,editions=quiet and hashes['original']==hashes['remastered'],

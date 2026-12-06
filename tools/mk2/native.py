@@ -246,7 +246,7 @@ def read_settings(path):
     scanlines=video['scanlines'];scalefx=video['scalefxamount'] if video['scalefx'] else 0
     filter_mode=('nearest','linear','sharp-bilinear','bicubic')[video['filter']]
     if not profiles and (scanlines>=4 or scalefx):filter_mode='nearest'
-    env={'MK1_SCALEFX':str(scalefx),'MK1_SCANLINES':('0','0.25','0.5','0.75','0','0','0','0','0','0')[scanlines],
+    env={'MK1_SCALEFX':str(scalefx),
          'MK1_FILTER':filter_mode,
          'MK1_CRT_PRESET':('off','off','off','off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor')[scanlines],
          'MK1_SYNC':('vsync','vrr','immediate')[video['sync']],
@@ -559,7 +559,7 @@ def run(rom_directory,window=False,reference_frames=False,settings=None,audio=Fa
                 if selected is not None:
                     video=selected['video']
                     expected={'scalefx_amount':int(env['MK1_SCALEFX']),'crt_preset':env['MK1_CRT_PRESET'],'filter':env['MK1_FILTER'],
-                        'scanlines':float(env['MK1_SCANLINES']),'sync_requested':video['sync'],
+                        'sync_requested':video['sync'],
                         'color_mode':video['color'],'brightness':video['brightness'],
                         'bezel':bool(video['bezel']),'high_refresh':bool(video['highrefresh']),
                         'fullscreen_start':bool(video['fullscreen']),'scale_mode':video['scalemode'],

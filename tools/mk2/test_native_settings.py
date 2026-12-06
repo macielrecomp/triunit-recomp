@@ -26,19 +26,18 @@ class NativeSettingsTests(unittest.TestCase):
             '[MK2]\nScanlines=5\nFilter=1\nSync=1\nColor=2\nBrightness=120\n'
             'Bezel=0\nHighRefresh=1\nAudioLatency=2\nRemastered=0\n')
         self.assertEqual(settings['environment'],{
-            'MK1_SCALEFX':'0','MK1_SCANLINES':'0','MK1_FILTER':'nearest','MK1_CRT_PRESET':'bvm-4k',
+            'MK1_SCALEFX':'0','MK1_FILTER':'nearest','MK1_CRT_PRESET':'bvm-4k',
             'MK1_SYNC':'vrr','MK1_COLOR':'warm','MK1_BRIGHTNESS':'120',
             'MK1_BEZEL':'0','MK1_HIGH_REFRESH':'1','MK1_FULLSCREEN':'0','MK1_GAME_VOLUME':'100'})
         self.assertEqual(settings['launcher_only'],{'fps':240,'vsync':0,'reducedmotion':1,'uivolume':0})
         self.assertEqual(settings['audio_latency'],{'requested':'safe','applied':False,'reason':'audio_playback_not_connected'})
 
-    def test_every_launcher_preset_and_legacy_scanline_amount_reaches_presenter(self):
-        expected=[('0','off'),('0.25','off'),('0.5','off'),('0.75','off'),
-                  ('0','bvm-1080'),('0','bvm-4k'),('0','bvm-soft'),('0','energy'),('0','pvm')]
-        for index,(amount,preset) in enumerate(expected):
+    def test_every_launcher_preset_reaches_presenter_and_removed_levels_are_off(self):
+        expected=['off','off','off','off','bvm-1080','bvm-4k','bvm-soft','energy','pvm']   # 1..3: the removed scanline levels
+        for index,preset in enumerate(expected):
             with self.subTest(index=index):
                 settings=self.settings(f'[MK2]\nScanlines={index}\nFilter=1\n')
-                self.assertEqual(settings['environment']['MK1_SCANLINES'],amount)
+                self.assertNotIn('MK1_SCANLINES',settings['environment'])
                 self.assertEqual(settings['environment']['MK1_CRT_PRESET'],preset)
                 self.assertEqual(settings['environment']['MK1_FILTER'],'linear' if index<4 else 'nearest')
 

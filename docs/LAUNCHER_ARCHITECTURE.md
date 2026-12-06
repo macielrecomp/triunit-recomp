@@ -22,15 +22,31 @@ All art is drawn in code; the launcher reads no image file
 ## Pages
 
 `App::page` selects Overview, ROM Setup, Build, Play or Legal; `App::settings`
-shows the Settings panel over any page. The interactive elements of Overview,
+shows a settings panel over any page. The interactive elements of Overview,
 ROM Setup, Build and Legal come from one function, `App::pageButtons()`, used for
 drawing, hit-testing and keyboard / controller focus, so the three never
-disagree. Play (the cabinets) and Settings keep their control ids, which the UI
-contract tests drive (`launcher_selection_tests.cpp`,
+disagree. Play (the cabinets) and the settings panels keep their control ids,
+which the UI contract tests drive (`launcher_selection_tests.cpp`,
 `launcher_operator_ui_tests.cpp`).
 
-`triunit.exe --ui-capture <png> [overview|roms|build|play|legal]` and
-`--settings-capture <png>` draw one deterministic frame for layout checks.
+- **Play**: under each cabinet, the edition switch ORIGINAL ARCADE | REMASTERED
+  and the quick toggles HDR, VRR, WIDE, HI-RES and GAME (`App::quickId(game,k)`).
+  A toggle selects its cabinet, then saves at once into the edition the switch
+  shows (the one PLAY starts); WIDE and HI-RES are Remastered only. Each cabinet's
+  state comes from its own profile (`Backend::peekProfile`). Enter on a cabinet
+  selects it; it no longer switches the edition.
+- **Game settings** (GAME, or G / controller Y): PICTURE, DISPLAY & HDR, AUDIO,
+  ARCADE and HI-RES ART of the selected game, with the profile (Original /
+  Remastered) to edit at the top. Every change is saved as it is made; RESTORE
+  DEFAULTS and RESET RANKING ask CONFIRM / CANCEL.
+- **Settings** (left navigation): the launcher only, GENERAL, CONTROLS (all
+  games, saved on each key or button captured) and SUPPORT.
+
+`triunit.exe --ui-capture <png> [overview|roms|build|play|legal]`,
+`--settings-capture <png> [general|controls|support]` and
+`--game-capture <png> <0|1|2> [picture|display|audio|arcade|art]` draw one
+deterministic frame for layout checks; nothing is saved. A game capture needs
+that game set up on this machine.
 
 `triunit.exe --prepare --roms <folder> [--confirm-roms]` runs the setup queue
 below without a window (RecompLauncher's setup step, `recomplauncher.json`):

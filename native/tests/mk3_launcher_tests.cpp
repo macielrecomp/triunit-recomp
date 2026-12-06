@@ -49,6 +49,9 @@ int wmain(int argc,wchar_t** argv){
   check(read(mk1)==before1&&read(mk2)==before2,"MK1/MK2 profiles untouched by MK3");
   check(read(root/L"build/native/mk3-native/profile/launcher.ini").find("[MK3]")!=std::string::npos,"MK3 section in its own profile");
   check(b.selectGame(1)&&b.config.video().brightness==110,"restore MK2 preference");
+  {const auto status=b.status();const auto peek=b.peekProfile(2);
+   check(peek.video().brightness==120&&peek.video(true).cas==50&&peek.gameVolume==40&&peek.mk3Engine==b.peekProfile(2).mk3Engine,"peek reads the MK3 profile");
+   check(b.config.video().brightness==110&&b.config.gameVolume!=40&&b.status()==status&&b.peekProfile(1).video().brightness==110,"peek leaves the MK2 config and status");}
   check(b.selectGame(2)&&b.config.video().brightness==120&&!b.config.remastered,"restore MK3; no remastered music (D7)");
   check(b.config.video().scanlines==7&&b.config.video().highRefresh&&b.config.video().sync==1&&b.config.video().filter==3&&b.config.video(true).cas==50&&
         b.config.gameVolume==40&&b.config.audioLatency==2,"MK3 keeps the native MK2 option set, volume and audio queue");

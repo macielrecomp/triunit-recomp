@@ -33,7 +33,7 @@ def main():
     def play():
         # Returning fullscreen can put the physical pointer over another cabinet.
         # Explicitly select MK1 instead of depending on stale hover/keyboard state.
-        click(250,500,48);time.sleep(.15);click(1359,966,1024*16/9-1536)
+        click(250,500,48);time.sleep(.15);click(1359,914,1024*16/9-1536)   # PLAY: {1256,888,244,52} since the quick rows
     def wait(predicate,seconds=25):
         end=time.monotonic()+seconds
         while time.monotonic()<end:

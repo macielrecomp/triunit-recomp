@@ -3,7 +3,6 @@ param([Parameter(Mandatory=$true)][string]$ProjectRoot,[string]$DataRoot='',
       [ValidateRange(0,500000)][int]$WindowFrames=0,[string]$PlanOutput='',
       [ValidateSet('original','presentation')][string]$VisualMode='original',
       [ValidateSet('original','remastered')][string]$GameMode='original',
-      [ValidateRange(0,1)][double]$Scanlines=0,
       [ValidateRange(0,100)][int]$ScaleFX=0,
       [ValidateSet('nearest','linear','sharp-bilinear','bicubic')][string]$Filter='nearest',
       [ValidateRange(0,5)][int]$ScaleMode=0,
@@ -38,8 +37,7 @@ function Write-Raw([string]$Path,[string]$Text){Assert-Unlinked $Path;$b=$utf8.G
 function Write-Text([string]$Path,[string]$Text){Assert-Unlinked $Path;[IO.File]::WriteAllText($Path,$Text,$utf8)}
 $ProjectRoot=[IO.Path]::GetFullPath($ProjectRoot)
 Assert-Unlinked $ProjectRoot;Assert-Unlinked $PSScriptRoot
-if($VisualMode-eq'original'){$Scanlines=0;$Filter='nearest';$CrtPreset='off'}
-if($CrtPreset-ne'off'){$Scanlines=0}
+if($VisualMode-eq'original'){$Filter='nearest';$CrtPreset='off'}
 $env:MK1_SYNC=$SyncMode
 $env:MK1_COLOR=$ColorMode
 $env:MK1_BRIGHTNESS="$Brightness"
@@ -51,14 +49,13 @@ $env:MK1_MUSIC_DIRECTORY=Join-Path $ProjectRoot 'custom_audio/mk1'
 $env:MK1_AUDIO_LATENCY=$AudioLatency
 $env:MK1_GAME_VOLUME="$GameVolume"
 $env:MK1_CRT_PRESET=$CrtPreset
-$env:MK1_SCANLINES=$Scanlines.ToString([Globalization.CultureInfo]::InvariantCulture)
 $env:MK1_FILTER=$Filter
 $env:MK1_SCALEFX="$ScaleFX"
 $env:MK1_SCALE_MODE="$ScaleMode"
 $env:MK1_CAS="$Cas"
 $env:MK1_BILATERAL="$Bilateral"
 $env:MK1_SMAA="$Smaa"
-$visual=[ordered]@{game_mode=$GameMode;renderer='D3D12-DXGI-flip';mode=$VisualMode;scanlines=$Scanlines;scalefx=$ScaleFX;filter=$Filter;scale_mode=$ScaleMode;cas=$Cas;bilateral=$Bilateral;smaa=$Smaa;fullscreen=$GameFullscreen;crt_preset=$CrtPreset;sync=$SyncMode;color=$ColorMode;brightness=$Brightness;bezel=$Bezel;high_refresh=$HighRefresh;audio_latency=$AudioLatency;source_resolution='400x254';dlss_available=$false;internal_resolution_scaling_available=$false}
+$visual=[ordered]@{game_mode=$GameMode;renderer='D3D12-DXGI-flip';mode=$VisualMode;scalefx=$ScaleFX;filter=$Filter;scale_mode=$ScaleMode;cas=$Cas;bilateral=$Bilateral;smaa=$Smaa;fullscreen=$GameFullscreen;crt_preset=$CrtPreset;sync=$SyncMode;color=$ColorMode;brightness=$Brightness;bezel=$Bezel;high_refresh=$HighRefresh;audio_latency=$AudioLatency;source_resolution='400x254';dlss_available=$false;internal_resolution_scaling_available=$false}
 $engine=Join-Path $PSScriptRoot 'mk5-native-audio.exe';$seed=Join-Path $PSScriptRoot 'factory-default-control-input.bin'
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw|ConvertFrom-Json
 foreach($file in $manifest.files.PSObject.Properties){if($file.Name-ne[IO.Path]::GetFileName($file.Name)){throw 'Manifesto invalido.'};if((Hash(Join-Path $PSScriptRoot $file.Name))-ne$file.Value){throw ('Integridade incorreta: '+$file.Name)}}

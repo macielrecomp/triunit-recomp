@@ -67,7 +67,7 @@ def main():
         latest=json.loads((logroot/'latest.json').read_text(encoding='utf-8-sig'))
         summary=json.loads(Path(latest['summary']).read_text(encoding='utf-8-sig'))
         assert summary['exit_code']==0 and summary['cmos_committed'],summary
-        assert summary['presentation_settings']['scanlines']==.25 and summary['presentation_settings']['filter']=='linear'
+        assert 'scanlines' not in summary['presentation_settings'] and summary['presentation_settings']['filter']=='linear'
         assert 'game-return exit=0' in (logroot/'ui-latest.log').read_text()
         rec['ui_game_return']={'passed':True,'observed_frame':live['scanout_frame'],'stop':summary['game']['stop'],'cmos_committed':True,'presentation':summary['presentation_settings']}
         # Closing the collection while its game is active closes all owned work.

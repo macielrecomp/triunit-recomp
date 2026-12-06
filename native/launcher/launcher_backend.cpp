@@ -77,11 +77,14 @@ constexpr const wchar_t* filters[]={L"nearest",L"linear",L"sharp-bilinear",L"bic
 bool needsModernVideo(const VideoConfig& v){return v.filter>1||v.scaleMode||v.cas||v.bilateral||v.smaa;}
 bool validVideoNumber(const VideoNumber& field,int value){
  return value>=field.minimum&&value<=field.maximum&&(field.member!=&VideoConfig::brightness||value%10==0)&&
-  (field.member!=&VideoConfig::hdrPaper||value==0||value>=80)&&(field.member!=&VideoConfig::hdrPeak||value==0||value>=400);
+  (field.member!=&VideoConfig::hdrPaper||value==0||value>=80)&&(field.member!=&VideoConfig::hdrPeak||value==0||value>=400)&&
+  (field.member!=&VideoConfig::scanlines||mk5video::offered(value));
 }
 bool readVideo(VideoConfig& video,const std::string& key,const std::string& value,const VideoConfig& defaults=videoDefaults){
  for(const auto& field:videoNumbers)if(key==field.key){
-  int n=0;const bool valid=integer(value,n)&&validVideoNumber(field,n);
+  int n=0;bool valid=integer(value,n);
+  if(valid&&field.member==&VideoConfig::scanlines&&n>=1&&n<=3)n=0; // a removed scanline level (mk5_video_presets.hpp) is OFF
+  valid=valid&&validVideoNumber(field,n);
   video.*field.member=valid?n:defaults.*field.member;return valid;
  }
  for(const auto& field:videoToggles)if(key==field.key){
@@ -112,7 +115,7 @@ void validate(mklauncher::Config& c,int game=0){
  for(size_t i=0;i<c.videos.size();++i){auto& video=c.videos[i];
   for(const auto& field:videoNumbers)
    if(!validVideoNumber(field,video.*field.member))video.*field.member=defaults[i].*field.member;
-  if(game==1){video.scalefx=false;video.highRefresh=false;if(video.scanlines>3)video.scanlines=0;if(video.filter>1)video.filter=0;if(video.sync==1)video.sync=2;}
+  if(game==1){video.scalefx=false;video.highRefresh=false;video.scanlines=0;if(video.filter>1)video.filter=0;if(video.sync==1)video.sync=2;}
  }
 }
 std::wstring quote(const std::wstring& s){std::wstring out=L"\"";unsigned slashes=0;
@@ -295,7 +298,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
   if(eq!=std::wstring::npos&&_wcsnicmp(row.c_str(),L"MK1_",4)!=0&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
  }FreeEnvironmentStringsW(original);
  const auto& preset=mk5video::presets[size_t(v.scanlines)];
- values[L"MK1_SCANLINES"]=preset.scanlines;values[L"MK1_CRT_PRESET"]=preset.crt;
+ values[L"MK1_CRT_PRESET"]=preset.crt;
  // The previously installed runtime and experiment binaries have the older filter contract.
  values[L"MK1_FILTER"]=modernVideo?filters[v.filter]:v.scanlines<4&&v.filter==1&&!(v.scalefx&&v.scalefxAmount)?L"linear":L"nearest";
  values[L"MK1_SCALEFX"]=std::to_wstring(v.scalefx&&(modernVideo||v.scanlines!=mk5video::phosphor_index)?v.scalefxAmount:0);
@@ -750,11 +753,17 @@ fs::path Backend::operatorRoms()const{
  if(gameIndex_==0)return root_/L"roms/mk";
  return nativeSpec(root_,publicNativeManifest(root_),false).roms;
 }
-bool Backend::load(bool adjustments){const bool native=gameIndex_==1&&publicNativePresent(root_);selectedNative_=native;
- auto profile=root_/(native?mk2NativeStage:gameIndex_?coreStage(gameIndex_):stage)/L"profile/launcher.ini";
- const bool valid=readSettings(profile,std::array<const char*,3>{"mk1","mk2","mk3"}[size_t(gameIndex_)],native?0:gameIndex_);refreshAdjustments(adjustments);
+bool Backend::readProfile(int game){const bool native=game==1&&publicNativePresent(root_);
+ return readSettings(root_/(native?mk2NativeStage:game?coreStage(game):stage)/L"profile/launcher.ini",std::array<const char*,3>{"mk1","mk2","mk3"}[size_t(game)],native?0:game);}
+bool Backend::load(bool adjustments){selectedNative_=gameIndex_==1&&publicNativePresent(root_);
+ const bool valid=readProfile(gameIndex_);refreshAdjustments(adjustments);
  if(gameIndex_==2&&!running())mk3Engine_=config.mk3Engine;
  return valid;}
+Config Backend::peekProfile(int game){
+ if(game<0||game>2||game==gameIndex_)return config;
+ const auto kept=config;const auto keptStatus=status_;readProfile(game);
+ auto peeked=config;config=kept;status_=keptStatus;return peeked;
+}
 LauncherPreferences Backend::loadLauncherPreferences(const Config& legacy)const{
  LauncherPreferences defaults;
  defaults.fps=legacy.fps;defaults.vsync=legacy.vsync;
@@ -1046,7 +1055,7 @@ bool Backend::launch(unsigned frames){
    status_=L"Build MK1 again to use this video profile.";exitCode_=ERROR_INVALID_DATA;return false;
   }
   const bool presentation=v.scanlines!=0||v.filter!=0||(v.scalefx&&v.scalefxAmount)||needsModernVideo(v);
-  std::vector<std::wstring> args={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Scanlines",preset.scanlines,L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"vivid",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
+  std::vector<std::wstring> args={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"vivid",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
   if(gameIndex_==0)args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
    L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0"});
   if(modernVideo)args.insert(args.end(),{

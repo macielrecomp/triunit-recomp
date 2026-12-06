@@ -35,6 +35,8 @@ int wmain(int argc,wchar_t** argv){
   check(again.config.fps==60&&again.config.vsync&&again.config.uiVolume==0&&!again.config.reducedMotion&&again.config.fullscreen&&original.scanlines==0&&again.config.gameVolume==100&&original.filter==0&&remastered.scaleMode==0&&remastered.cas==0&&remastered.bilateral==0&&!remastered.smaa&&remastered.fullscreen,"invalid ranges fall back safely");
   {std::ofstream f(ini,std::ios::binary);f<<"[Launcher]\nFPS=30\n";f.put('\0');f<<"garbage";}
   check(!again.load()&&again.config.fps==60,"binary corruption resets config");
+  {std::ofstream f(ini);f<<"[MK1]\nScanlines=2\n[Video.Remastered]\nScanlines=3\n";}
+  check(again.load()&&again.config.video(false).scanlines==0&&again.config.video(true).scanlines==0,"a removed scanline level loads as OFF and is not an invalid value");
   {std::ofstream f(ini);f<<"[Launcher]\nFPS=30\nFPS=60\n";}
   check(!again.load()&&again.config.fps==60,"duplicate keys are corruption");
   {std::ofstream f(ini);f<<std::string(9000,'x');}

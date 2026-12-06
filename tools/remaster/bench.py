@@ -393,9 +393,9 @@ def video(game):
     silent, without pixel validation."""
     import configparser
     ini = configparser.ConfigParser(); ini.read(ROOT / STAGES[game] / 'profile/launcher.ini'); v = ini['Video.Remastered']; g = lambda k: v.get(k, '0')
-    scan, crt = (('0', 'off'), ('0.25', 'off'), ('0.5', 'off'), ('0.75', 'off'), ('0', 'bvm-1080'), ('0', 'bvm-4k'), ('0', 'bvm-soft'), ('0', 'energy'), ('0', 'pvm'), ('0', 'phosphor'))[int(g('scanlines'))]
+    crt = ('off', 'off', 'off', 'off', 'bvm-1080', 'bvm-4k', 'bvm-soft', 'energy', 'pvm', 'phosphor')[int(g('scanlines'))]
     latency = 'safe' if ini[game.upper()].get('AudioLatency') == '2' else 'balanced'
-    return dict(MK1_SCANLINES=scan, MK1_CRT_PRESET=crt, MK1_FILTER=('nearest', 'linear', 'sharp-bilinear', 'bicubic')[int(g('filter'))],
+    return dict(MK1_CRT_PRESET=crt, MK1_FILTER=('nearest', 'linear', 'sharp-bilinear', 'bicubic')[int(g('filter'))],
                 MK1_SCALEFX=g('scalefxamount') if g('scalefx') == '1' else '0', MK1_SCALE_MODE=g('scalemode'), MK1_CAS=g('cas'), MK1_BILATERAL=g('bilateral'), MK1_SMAA=g('smaa'),
                 MK1_GAME_VOLUME='0', MK1_SYNC=('vsync', 'vrr', 'immediate')[int(g('sync'))], MK1_COLOR=('original', 'vivid', 'warm')[int(g('color'))], MK1_BRIGHTNESS=g('brightness'),
                 MK1_BEZEL=g('bezel'), MK1_HIGH_REFRESH=g('highrefresh'), MK1_FULLSCREEN=g('fullscreen'), MK1_HDR='auto' if g('hdr') == '1' else 'off', MK1_HDR_PAPER_WHITE='auto',
@@ -432,7 +432,7 @@ def play(game, pictures, data, frames, scenery, tape=None, beside=None, weights=
     env.update(settings, **({'MK1_FIGHTERS_8X': str(pictures)} if pictures else {}), **({'MK1_SCENERY_8X': '1'} if scenery else {}))
     if game == 'mk1':
         s = settings; command = ['powershell', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(product / 'session.ps1'), '-ProjectRoot', str(ROOT),
-                                 '-DataRoot', str(data), '-WindowFrames', str(frames), '-GameMode', 'remastered', '-VisualMode', 'presentation', '-Scanlines', s['MK1_SCANLINES'],
+                                 '-DataRoot', str(data), '-WindowFrames', str(frames), '-GameMode', 'remastered', '-VisualMode', 'presentation',
                                  '-Filter', s['MK1_FILTER'], '-CrtPreset', s['MK1_CRT_PRESET'], '-SyncMode', s['MK1_SYNC'], '-ColorMode', s['MK1_COLOR'], '-Brightness', s['MK1_BRIGHTNESS'],
                                  '-Bezel', s['MK1_BEZEL'], '-HighRefresh', s['MK1_HIGH_REFRESH'], '-AudioLatency', s['MK1_AUDIO_LATENCY'], '-ScaleFX', s['MK1_SCALEFX'], '-GameVolume', '0',
                                  '-ScaleMode', s['MK1_SCALE_MODE'], '-Cas', s['MK1_CAS'], '-Bilateral', s['MK1_BILATERAL'], '-Smaa', s['MK1_SMAA'], '-GameFullscreen', s['MK1_FULLSCREEN']]

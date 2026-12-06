@@ -426,7 +426,7 @@ struct Mk5Window::Impl {
     UINT rtv_stride=0;UINT64 fence_value=0;bool in_flight=false,texture_ready=false,upload_pending=false,scaled_ready=false;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT upload_layout{},readback_layout{};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT stage_layout{};
-    bool validate_graphics=false;float scanlines=0;
+    bool validate_graphics=false;
     bool stage_scaled=false,scenery_scaled=false,fighters_scaled=false,stage_texture_ready=false;
     bool plain_validated=false;
     std::atomic<uint64_t> stage_frames{0},stage_validation_frames{0},fighter_frames{0},fighter_validation_frames{0};
@@ -467,15 +467,6 @@ struct Mk5Window::Impl {
         if(!scale.empty()){
             if(scale.size()!=1||scale.front()<'0'||scale.front()>'5')throw std::runtime_error("MK1_SCALE_MODE must be an integer from 0 to 5");
             scale_mode=unsigned(scale.front()-'0');
-        }
-        const auto amount=read("MK1_SCANLINES");
-        if(!amount.empty()){
-            // Locale-independent decimal grammar, without whitespace, signs, exponents or NaN.
-            bool digit=false,dot=false;for(char c:amount){if(c>='0' && c<='9')digit=true;else if(c=='.' && !dot)dot=true;else throw std::runtime_error("MK1_SCANLINES must be a decimal from 0 to 1");}
-            if(!digit)throw std::runtime_error("MK1_SCANLINES must be a decimal from 0 to 1");
-            double value=0,scale=1;bool fractional=false;for(char c:amount){if(c=='.'){fractional=true;continue;}if(fractional){scale*=0.1;value+=(c-'0')*scale;}else value=value*10+c-'0';}
-            if(!std::isfinite(value) || value<0 || value>1)throw std::runtime_error("MK1_SCANLINES must be from 0 to 1");
-            scanlines=float(value);
         }
         crt.load(read);
         auto option=[&](const char* name,const std::string& fallback){auto v=read(name);return v.empty()?fallback:v;};
@@ -1272,7 +1263,7 @@ struct Mk5Window::Impl {
         if(prefilter_passes())return crt.enabled()?5:3;
         if(crt.enabled() || filter==mk5video::Sampling::bicubic)return 3;
         if(filter!=mk5video::Sampling::nearest)return 2;
-        return scanlines>0?1:0;
+        return 0;
     }
     bool color_adjusted()const{return color_mode!=0||brightness!=100;}
     // Copies a render target to a new readback buffer and leaves the target in `after`.
@@ -1478,7 +1469,6 @@ struct Mk5Window::Impl {
                         else rgb=mk5crt::reference_rgb(crt,su,sv,float(x)+.5f,viewport.Height/image_height,image_width,image_height,linear_channel,scale,nullptr,linear_stage);
                     }else{
                         if(!stage_sample(su,sv,rgb))rgb=sample(su,sv);
-                        if(mk5crt::sample_index(sv*image_height)&1)for(float& value:rgb)value*=1-scanlines;
                     }
                     rgb=mk5color::apply(rgb,color_mode,float(brightness)/100);
                     if(!validation_overlay.empty()){   // the overlay pass: its point-sampled texel over the stored 8-bit colour
@@ -1515,12 +1505,7 @@ struct Mk5Window::Impl {
                     };
                     const unsigned large_grid=validation_large.empty()?0:mk5presentation::large_scale;
                     const auto us=nudges(u,{sample_width,image_width*mk5stage::scale,image_width*large_grid});
-                    auto vs=nudges(v,{sample_height,image_height*mk5stage::scale,image_height*large_grid});
-                    // The scanline row is shader arithmetic, and GPU division is within 2.5 ulp: a row edge closer than 1e-4
-                    // (a viewport height near a whole multiple of the source) may round to either row.
-                    const float row_at=v*float(image_height)+1.f/512,row_edge=std::round(row_at);
-                    if(scanlines>0&&std::abs(row_at-row_edge)<1e-4f)
-                        for(const float side:{-2e-4f,2e-4f})vs.push_back((row_edge-1.f/512+side)/float(image_height));
+                    const auto vs=nudges(v,{sample_height,image_height*mk5stage::scale,image_height*large_grid});
                     for(size_t i=0;i<us.size()&&!ok;++i)for(size_t j=0;j<vs.size()&&!ok;++j){
                         if(!i&&!j)continue;
                         unsigned e=0;if(compare(expected_at(us[i],vs[j]),e)){ok=true;error=e;++subtexel_pixels;}
@@ -1637,7 +1622,7 @@ struct Mk5Window::Impl {
         commands->SetGraphicsRootDescriptorTable(2,srv_at(stage_scaled?kStageSrv:kSourceSrv));
         commands->SetGraphicsRootDescriptorTable(3,srv_at(large_shown?kLargeSrv:kSourceSrv));
         commands->SetGraphicsRootDescriptorTable(4,srv_at(kPieceSrv));
-        const float settings[kShaderConstants]={float(image_height),scanlines,float(image_width),0,
+        const float settings[kShaderConstants]={float(image_height),0,float(image_width),0,
             crt.scanline_strength,crt.beam_min,crt.beam_max,crt.mask_strength,crt.mask_scale,crt.horizontal_blend,crt.halation,crt.gamma_in,
              crt.gamma_out,crt.gain,crt.curvature,viewport.Height/image_height,crt.horizontal_sharpness,float(color_mode),float(brightness)/100,scalefx?3.f:0.f,
              viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,float(decode_phosphor()),0,0,float(stage_scaled),float(fighters_scaled),float(large_shown),float(pieces_shown&&stage_scaled)};
@@ -1884,7 +1869,7 @@ std::string Mk5Window::presentation_json()const{
       <<",\"frame_preparation_ms\":"<<impl->prepare_timing.json()
       <<",\"mode_transitions\":"<<impl->toggles<<",\"mode_errors\":"<<impl->mode_errors<<",\"last_mode_hresult\":"<<impl->last_mode_error
       <<",\"occluded_present_attempts\":"<<impl->occluded_presents<<",\"last_present_hresult\":"<<impl->last_present_result<<",\"max_present_ms\":"<<impl->max_present_ms
-      <<",\"filter\":\""<<mk5video::sampling_names[size_t(impl->filter)]<<"\",\"scanlines\":"<<impl->scanlines
+      <<",\"filter\":\""<<mk5video::sampling_names[size_t(impl->filter)]<<"\""
       <<",\"scale_mode\":"<<impl->scale_mode<<",\"viewport_width\":"<<impl->viewport_width<<",\"viewport_height\":"<<impl->viewport_height
       <<",\"viewport_x\":"<<impl->viewport_x<<",\"viewport_y\":"<<impl->viewport_y
       <<",\"surface_width\":"<<impl->surface_width<<",\"surface_height\":"<<impl->surface_height
