@@ -155,6 +155,10 @@ public:
     bool WideEnabled()const{return wide.Enabled();}
     const mk5wide::Layer<uint8_t>& WideLayer()const{return wide;}
     uint32_t WideBloodPixel(size_t index)const{const auto shade=wide.blood.empty()?0:wide.blood[index];return shade?blood_sprite.colors[shade]:0;}
+    // Whether a line holds any stain: VRAM's 512 words from `first`, the layer's line from `base` (the scanout tests a
+    // line's pixels only then).
+    bool BloodRow(size_t first)const{return !blood_layer.empty()&&std::any_of(blood_layer.begin()+first,blood_layer.begin()+first+512,[](uint8_t b){return b!=0;});}
+    bool WideBloodRow(size_t base)const{return !wide.blood.empty()&&std::any_of(wide.blood.begin()+base,wide.blood.begin()+base+mk5wide::kLayerWidth,[](uint8_t b){return b!=0;});}
     void WideFrame(unsigned page_row,bool still){wide.StartFrame(page_row,m.vram,blood_layer,still);wide_walk_drawn=false;wide_staged.clear();wide_cursor=0;
         ++wide_frames;wide_wrap.erase(std::remove_if(wide_wrap.begin(),wide_wrap.end(),[&](const WideWrapPart& w){return wide_frames-w.seen>kWrapKeep;}),wide_wrap.end());}   // still: mk5wide::Layer::StartFrame
     void WideWrap(uint32_t object,int length){

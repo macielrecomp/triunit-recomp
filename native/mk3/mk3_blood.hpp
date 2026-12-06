@@ -75,6 +75,8 @@ struct FloorBlood {
     uint32_t TagAt(size_t i) const { return i < tag.size() ? tag[i] : 0u; }
     bool enabled() const { return !shape.empty(); }
     uint16_t At(size_t i) const { return layer.empty() ? 0 : layer[i]; }
+    // Whether VRAM's 512 words from `first` hold any stain (the scanout tests a line's pixels only then).
+    bool Row(size_t first) const { return !layer.empty() && std::any_of(layer.begin() + first, layer.begin() + first + 512, [](uint16_t b) { return b != 0; }); }
     uint16_t Pen(size_t i) const { return pens.empty() ? 0 : pens[i]; }
     uint8_t Floor(size_t i) const { return floor.empty() ? 0 : floor[i]; }
     void Mask(size_t i) { if (!layer.empty()) layer[i] = 0; }

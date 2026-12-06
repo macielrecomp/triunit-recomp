@@ -474,7 +474,7 @@ void Mk5LiveVideo::WidePieces(const std::vector<std::array<uint16_t,18>>& draws,
     wide.Pieces(blocks,canvas,wide_camera,[&](size_t i,auto&& put){DmaShape d;if(Shape(draws[i],gfx,d))Blit(draws[i],d,gfx,put,size_t(canvas));},
                 rom,[&](unsigned slot,std::array<uint64_t,4>& moved)->uint64_t{
                     return WideSlotExact(slot)?1:!wide.booked[slot]&&WideShade(slot)==mk5draw::kNoFade?WideCycle(slot,moved):0;},
-                [&](unsigned slot,unsigned k){return unsigned(m.palette[slot*256+k]);});
+                [&](unsigned slot,unsigned k){return unsigned(m.palette[slot*256+k]);},0,true);   // Blit: a list moved whole is drawn the same
     for(size_t i=0;i<wide_plane.size();++i)wide_plane[i].piece=blocks[i].piece;
 }
 // The frame ends at the display interrupt: the margins without a scenery layer's art are masked.

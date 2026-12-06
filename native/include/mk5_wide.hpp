@@ -356,7 +356,7 @@ struct Layer {
     // a palette bit; phase(slot, moved): 1 when the slot's palette RAM holds its ROM palette, its cycle's phase
     // (mk5draw::SlotCycle, entries moved in `moved`), 0 otherwise; ram(slot, entry): its colour in the palette RAM; camera,
     // camera_y: the list's camera (a block keeps its key while the camera scrolls; 0: the game has no vertical camera the
-    // key needs).
+    // key needs). slides: see ScreenOf.
     // A palette cycle (the user's choice, 03/12: one picture per phase): a block whose art uses an entry its palette's
     // cycle has moved (in any phase seen: cycling) gets a key per phase, made in the colours shown (its list's cycling
     // blocks too), and the book tells its draws that phase; one that uses none keeps its key and the ROM colours.
@@ -365,21 +365,31 @@ struct Layer {
     // and ROM palettes on the canvas, so each block's key is kept per list (the last kLists, told apart whole and exactly);
     // a block shown in its cycle's colours (they come from the palette RAM) is made again every build.
     struct Screen{int canvas=0;std::vector<Block> blocks;std::vector<uint64_t> keys;};   // keys: per block, 0 not made yet
-    static constexpr size_t kLists=8;
-    std::vector<Screen> screens;   // the newest last
-    static bool Same(const Block& a,const Block& b){
-        return a.r==b.r&&a.x==b.x&&a.object==b.object&&a.list==b.list&&a.art==b.art&&a.pointer==b.pointer&&a.shaped==b.shaped&&a.unscaled==b.unscaled&&a.still==b.still;
+    static constexpr size_t kLists=32;   // MK1's ending hands 11 lists a build
+    std::vector<Screen> screens;   // the last used last
+    static bool Same(const Block& a,const Block& b,uint16_t d){   // b is a, d columns further
+        auto r=a.r;r[4]=uint16_t(r[4]+d);
+        return r==b.r&&uint16_t(a.x+d)==b.x&&a.object==b.object&&a.list==b.list&&a.art==b.art&&a.pointer==b.pointer&&a.shaped==b.shaped&&a.unscaled==b.unscaled&&a.still==b.still;
     }
-    Screen& ScreenOf(const std::vector<Block>& blocks,int canvas){
-        for(auto& s:screens)if(s.canvas==canvas&&std::equal(s.blocks.begin(),s.blocks.end(),blocks.begin(),blocks.end(),Same))return s;
+    // slides: a kept list moved whole along the columns is that list too (the planes of MK1's ending scroll every build:
+    // without it every block's context was made again each build, 6 to 7 ms, for the same keys). Only for a blit that
+    // draws a block d columns further as it drew it, d columns further (MK1's: columns modulo 1024, clipped to the canvas
+    // alone): a block whose box and border are inside the canvas (fits) then has the same context.
+    Screen& ScreenOf(const std::vector<Block>& blocks,int canvas,bool slides){
+        for(auto s=screens.begin();s!=screens.end();++s){
+            if(s->canvas!=canvas||s->blocks.size()!=blocks.size())continue;
+            const uint16_t d=slides&&!blocks.empty()?uint16_t(blocks[0].r[4]-s->blocks[0].r[4]):0;
+            if(!std::equal(s->blocks.begin(),s->blocks.end(),blocks.begin(),[d](const Block& a,const Block& b){return Same(a,b,d);}))continue;
+            std::rotate(s,s+1,screens.end());return screens.back();
+        }
         if(screens.size()>=kLists)screens.erase(screens.begin());
         screens.push_back({canvas,blocks,std::vector<uint64_t>(blocks.size(),0)});return screens.back();
     }
     template<class Blit,class Rom,class Phase,class Ram>
-    void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Phase&& phase,Ram&& ram,int camera_y=0){
+    void Pieces(std::vector<Block>& blocks,int canvas,int camera,Blit&& blit,Rom&& rom,Phase&& phase,Ram&& ram,int camera_y=0,bool slides=false){
         if(!fight){stood.clear();walking.clear();}   // objects are told apart per fight (their addresses are reused)
         std::vector<int16_t> who;std::vector<uint16_t> pens;
-        Screen* screen=!fight&&book.On()?&ScreenOf(blocks,canvas):nullptr;
+        Screen* screen=!fight&&book.On()?&ScreenOf(blocks,canvas,slides):nullptr;
         std::array<uint64_t,128> phases{};std::array<uint8_t,128> asked{};std::array<std::array<uint64_t,4>,128> moved{};
         const auto slot_phase=[&](unsigned s)->uint64_t{s&=0x7f;if(!asked[s]){asked[s]=1;phases[s]=phase(s,moved[s]);}return phases[s];};
         // A block's colour of entry v (-1: none): the ROM palette's, or the palette RAM's where shown and its slot cycles.
@@ -832,7 +842,7 @@ struct Layer {
     void Enable(const std::vector<uint16_t>& vram,bool with_blood){
         pens.assign(kLayerSize,0);fixed.assign(kLayerSize,0);blood.assign(with_blood?kLayerSize:0,Blood{});
         written.assign(kLayerSize,0);debug=std::getenv("TRIUNIT_WIDE_DEBUG")!=nullptr;origin.assign(debug?kLayerSize:0,Origin{});
-        if(std::getenv("TRIUNIT_DRAW_RECORD")||std::getenv("MK1_SCENERY_8X"))book.Enable(kLayerSize,vram.size());   // the 8x scenery reads it
+        if(std::getenv("TRIUNIT_DRAW_RECORD")||std::getenv("MK1_SCENERY_8X")||std::getenv("TRIUNIT_SCENERY_8X"))book.Enable(kLayerSize,vram.size());   // the 8x scenery reads it
         every=std::getenv("TRIUNIT_DRAW_PIECES_EVERY")!=nullptr;   // tests: a block's context each build
         for(unsigned p=0;p<2;++p)PlainPage(p,vram,{},true);
     }
@@ -916,7 +926,8 @@ struct Layer {
                 if(!fresh){written[row*kLayerWidth+size_t(L)]=0;if(debug)origin[row*kLayerWidth+size_t(L)]={};}}
             if(book.On())for(int L=first;L<last;++L){   // the writers as the pens (a loop of its own: the one above stays plain)
                 const bool past=PastVram(L);const size_t at=row*kLayerWidth+size_t(L),v=row*512+size_t(past?0:L-kExtra);
-                book.layer[at]=past?mk5draw::kClear:book.vram[v];book.layer_under[at]=past?mk5draw::kUnknown:book.vram_under[v];
+                const uint16_t writer=past?uint16_t(mk5draw::kClear):book.vram[v];
+                book.layer[at]=writer;if(book.Shadow(writer))book.layer_under[at]=book.vram_under[v];
             }
         }
     }

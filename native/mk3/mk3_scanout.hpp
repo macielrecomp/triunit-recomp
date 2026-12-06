@@ -145,13 +145,15 @@ struct Scanout {
         uint32_t* out = wide_pens.data() + line;
         int16_t* sources = wide_source.data() + line;
         uint16_t* bloods = wide_blood.data() + line;
+        // The record's stain test, per pixel, only on a line that holds a stain (most hold none).
+        const bool stained = record && ((layers && layers->blood.Row(row_base)) || (stains && std::any_of(stains, stains + kWideWidth, [](uint16_t s) { return s != 0; })));
         for (int x = 0; x < kWideWidth; ++x) {
             const int hud = x - mk5wide::kWideMargin;
             if (!have) {   // the arcade's line between black sides
                 const bool arcade = on && hud >= 0 && hud < kFrameWidth;
                 out[x] = arcade ? uint32_t(row[(col + unsigned(hud)) & 0x1ff] & 0x7fff) : kWideBlank;
                 sources[x] = arcade ? int16_t(hud) : kBlank; bloods[x] = 0;
-                if (record) draw_sampler.Pixel(layer.book, line + size_t(x), mk5draw::kUnknown, 0, arcade);
+                if (record) draw_sampler.Blank(line + size_t(x), arcade);
                 continue;
             }
             const uint16_t pen = pens[x];
@@ -166,9 +168,9 @@ struct Scanout {
                               (soft ? kWideSoftFlag : 0);
             sources[x] = same && shown && !soft ? int16_t(at) : kRaw;
             bloods[x] = !same && shown && !soft && stains ? stains[x] : uint16_t(0);
-            if (record) draw_sampler.Pixel(layer.book, line + size_t(x), layer.book.layer[base + size_t(x)], pen, shown, layer.book.layer_under[base + size_t(x)]);
+            if (record) draw_sampler.Pixel(layer.book, line + size_t(x), base + size_t(x), pen, shown);
             // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
-            if (record && shown && !soft && (same ? layers && layers->blood.At(row_base + ((col + unsigned(at)) & 0x1ff)) : stains && stains[x])) {
+            if (stained && shown && !soft && (same ? layers && layers->blood.At(row_base + ((col + unsigned(at)) & 0x1ff)) : stains && stains[x])) {
                 draw_sampler.Generated(line + size_t(x));
                 // F4: where the stain's picture stands (mk5presentation::PlaceStains)
                 const size_t own = base + size_t(x);

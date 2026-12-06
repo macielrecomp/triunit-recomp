@@ -102,5 +102,9 @@ public:
     const mk5presentation::FighterFrame& wide_fighter_frame()const{Composed();return wide_fighters_;}
     const mk5draw::Frame& draw_frame()const{draw_frame_.Resolve();return draw_frame_;}   // the last complete wide frame's draw record (serial 0: none)
     const mk5draw::Frame& draw_record()const{return draw_frame_;}   // the same as sampled (mk5draw::Frame::raw): the window resolves its copy on its own thread
+    // The wide frame and its record handed to present(pixels,backdrop,fighters,record), Mk5Window::PresentSwap's: they come
+    // back an older frame's, so the frame is composed again when next asked for; the record is not (draw_frame() after it
+    // reads an older frame).
+    template<class Present> void PresentWide(Present&& present){Composed();present(wide_presentation_,wide_backdrop_,wide_fighters_,draw_frame_);wide_stale=true;}
     void SavePpm(const std::filesystem::path&)const;
 };

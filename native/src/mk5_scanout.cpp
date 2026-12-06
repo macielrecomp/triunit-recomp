@@ -110,6 +110,8 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
     if(draw_sampler.valid)draw_sampler.Row(layer.book,rows_,uint16_t(row>>9));
     const int shift=wide_shift_work;
     const size_t base=size_t(row>>9)*mk5wide::kLayerWidth;   // the layer's line (mk5_wide.hpp)
+    // The record's stain test, per pixel, only on a line that holds a stain (most hold none).
+    const bool stained=draw_sampler.valid && ((presentation && presentation->BloodRow(row)) || (layer.Enabled() && wide_video->WideBloodRow(base)));
     for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){
         const auto index=row+((col+dest_x-margin)&511);
         const size_t dest=size_t(rows_)*kWideWidth+dest_x,at=base+dest_x;
@@ -125,9 +127,9 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
            layer.written[at]>layer.page_start[(row>>17)&1])++wide_audit_work.filled;
         wide_work[dest]=enabled?expand_rgb(pen&0x8000?layer.Colour(at,pen,memory.palette.data(),wide_dim_work):memory.palette.at(pen&0x7fff)):0;   // Layer::Book
         if(enabled && !shown)wide_work[dest]=layer.debug && !layer.written[at]?mk5wide::kSentinel:mk5wide::kMasked;
-        if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,layer.book.layer[at],pen,enabled && shown,layer.book.layer_under[at]);
+        if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,at,pen,enabled && shown);
         // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
-        if(draw_sampler.valid && enabled && shown && (same?presentation && presentation->BloodPixel(row+((col+unsigned(column))&511)):layer.Enabled() && wide_video->WideBloodPixel(at))){
+        if(stained && enabled && shown && (same?presentation && presentation->BloodPixel(row+((col+unsigned(column))&511)):layer.Enabled() && wide_video->WideBloodPixel(at))){
             draw_sampler.Generated(dest);
             // F4: where the stain's picture stands (mk5presentation::PlaceStains)
             if(const uint32_t tag=same?presentation->BloodTag(row+((col+unsigned(column))&511)):at<layer.blood_tag.size()?layer.blood_tag[at]:0u){

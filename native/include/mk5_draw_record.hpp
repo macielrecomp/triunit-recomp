@@ -173,9 +173,11 @@ struct Book {
     // Per slot, beside it: its draw's order and whether it is a shadow (the per-pixel tests read these, not the Draw).
     std::vector<uint64_t> orders;
     std::vector<uint8_t> shadows;
-    std::vector<uint32_t> free, layer, vram;   // writers per layer pixel and per VRAM word
-    // Under a shadow (a Class::shadow draw, the floor's dark copy of a fighter): the writer before it, per pixel; else kUnknown.
-    std::vector<uint32_t> layer_under, vram_under;
+    std::vector<uint32_t> free;
+    std::vector<uint16_t> layer, vram;   // writers per layer pixel and per VRAM word: 16 bits each (kSlots records at most)
+    // Under a shadow (a Class::shadow draw, the floor's dark copy of a fighter): the writer before it, per pixel. Kept and
+    // read only where the writer is a shadow (Sampler::Pixel): any other writer leaves what was there.
+    std::vector<uint16_t> layer_under, vram_under;
     uint32_t frame = 0;uint64_t order = 0;size_t live = 0;
     std::unordered_map<uint64_t, uint64_t> phases;   // a piece key minted for a cycle's phase: that phase (Add gives it to the draw)
     // The sampler's, not the record's: while a frame is sampled (logging), the draw each reused slot held (Frame::Resolve).
@@ -194,23 +196,34 @@ struct Book {
     bool Shadow(uint32_t id) const { return id >= kFirst && shadows[id - kFirst]; }
     // id writes pixel i of the layer (vram: of VRAM): a shadow keeps the writer it covers, unless that is a shadow too.
     void Write(bool on_vram, size_t i, uint32_t id) {
-        auto& w = on_vram ? vram : layer; auto& u = on_vram ? vram_under : layer_under;
-        if (!Shadow(id)) u[i] = kUnknown; else if (!Shadow(w[i])) u[i] = w[i];
-        w[i] = id;
+        auto& w = on_vram ? vram : layer;
+        if (Shadow(id) && !Shadow(w[i])) (on_vram ? vram_under : layer_under)[i] = w[i];
+        w[i] = uint16_t(id);
     }
     uint32_t Add(Draw d) {
         d.frame = frame; d.order = ++order;
         if (d.piece && !phases.empty()) { const auto it = phases.find(d.piece); d.phase = it == phases.end() ? 0 : it->second; }
-        if (free.empty() && slots.size() >= 2 * live + 4096) Sweep();
+        if (free.empty() && (slots.size() >= 2 * live + 4096 || (slots.size() >= kSlots && order >= swept + 4096))) Sweep();
+        if (free.empty() && slots.size() >= kSlots) return kUnknown;   // every record still names a pixel: this draw's show as unknown (4x)
         const uint8_t shadow = d.cls == Class::shadow;
         if (free.empty()) { slots.push_back(d); orders.push_back(d.order); shadows.push_back(shadow); return uint32_t(kFirst + slots.size() - 1); }
         const uint32_t id = free.back(); free.pop_back(); if (logging) replaced.emplace_back(id, slots[id - kFirst]); slots[id - kFirst] = d; orders[id - kFirst] = d.order; shadows[id - kFirst] = shadow; return id;
     }
     // Records no pixel names are freed, but not the last kFresh added: a draw adds its records before its pixels name them.
     static constexpr uint64_t kFresh = 16;
+    static constexpr size_t kSlots = 0x10000 - kFirst;   // the ids a pixel's 16 bits hold
+    uint64_t swept = 0;                                  // the order at the last Sweep (a full book is not swept at every draw)
     void Sweep() {
         std::vector<uint8_t> used(slots.size());
-        for (const auto* w : {&layer, &vram, &layer_under, &vram_under}) for (const uint32_t id : *w) if (id >= kFirst) used[id - kFirst] = 1;
+        swept = order;
+        const auto name = [&](const std::vector<uint16_t>& w, const std::vector<uint16_t>& u) {
+            for (size_t i = 0; i < w.size(); ++i) {
+                if (w[i] < kFirst) continue;
+                used[w[i] - kFirst] = 1;
+                if (shadows[w[i] - kFirst] && u[i] >= kFirst) used[u[i] - kFirst] = 1;
+            }
+        };
+        name(layer, layer_under); name(vram, vram_under);
         for (size_t k = 0; k < slots.size(); ++k) used[k] |= orders[k] + kFresh > order;
         free.clear();
         for (size_t k = slots.size(); k--;) if (!used[k]) free.push_back(uint32_t(kFirst + k));
@@ -395,6 +408,7 @@ struct Frame {
 struct Sampler {
     Frame work;
     bool valid = false;
+    uint32_t last = kUnknown; bool last_shadow = false;   // the line's last writer and whether it is a shadow (neighbours share one)
     void Begin(const Book& b, size_t pixels, unsigned lines) {
         b.logging = true; b.replaced.clear();
         work.raw = true; work.draws.clear(); work.generated.clear();
@@ -404,11 +418,17 @@ struct Sampler {
         valid = true;
     }
     // A line begins: its layer row. Its pixels all follow (Pixel), before the game draws again.
-    void Row(const Book& b, size_t y, uint16_t row) { work.row[y] = row; work.line_order[y] = b.order; work.sampled[y] = 1; }
-    // One pixel of the frame: its writer in the book (shown: not masked) and the writer under it.
-    __attribute__((always_inline)) inline void Pixel(const Book&, size_t dest, uint32_t id, uint16_t pen, bool shown, uint32_t under = kUnknown) {
-        work.pen[dest] = pen; work.writer[dest] = shown ? id : uint32_t(kHidden); work.under[dest] = under;
+    void Row(const Book& b, size_t y, uint16_t row) { work.row[y] = row; work.line_order[y] = b.order; work.sampled[y] = 1; last = kUnknown; last_shadow = false; }
+    // One pixel of the frame, the layer's pixel `at`: its writer in the book (shown: not masked) and, under a shadow, the
+    // writer it covers. Under any other writer `under` keeps what the buffer held: Resolve reads it only under a shadow.
+    __attribute__((always_inline)) inline void Pixel(const Book& b, size_t dest, size_t at, uint16_t pen, bool shown) {
+        const uint32_t id = b.layer[at];
+        if (id != last) { last = id; last_shadow = b.Shadow(id); }
+        work.pen[dest] = pen; work.writer[dest] = shown ? id : uint32_t(kHidden);
+        if (last_shadow) work.under[dest] = b.layer_under[at];
     }
+    // A pixel of a line the layer does not hold: no draw's.
+    void Blank(size_t dest, bool shown) { work.pen[dest] = 0; work.writer[dest] = shown ? uint32_t(kUnknown) : uint32_t(kHidden); }
     // The pixel is the presenter's (a stain, a soft side), no draw's: kGenerated once its draw is named.
     void Generated(size_t dest) { work.generated.push_back(uint32_t(dest)); }
     // The frame is complete: it becomes `to` (a frame begun before a load is no record).

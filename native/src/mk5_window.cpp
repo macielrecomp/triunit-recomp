@@ -390,13 +390,14 @@ struct Mk5Window::Impl {
     std::vector<mk5presentation::LargeTile> validation_large;
     // The scenery at 8x (mk5_pieces_8x.hpp; MK1_SCENERY_8X=1 with MK1_FIGHTERS_8X): the blocks' pictures in an atlas kept on
     // the GPU, filled as blocks show and started over when full; per frame the writers' map and the placements.
-    bool scenery_8x=false,pieces_shown=false,atlas_ready=false,writer_ready=false,place_ready=false,shadow_ready=false,atlas_full=false;
+    bool scenery_8x=false,pieces_shown=false,atlas_ready=false,writer_ready=false,place_ready=false,shadow_ready=false;
     ComPtr<ID3D12Resource> atlas,atlas_upload,writer_texture,writer_upload,place_texture,place_upload,shadow_texture,shadow_upload;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT writer_layout{},place_layout{},shadow_layout{};
-    std::map<const mk5presentation::LargeFighter*,std::pair<int,int>> atlas_at;      // a picture's place in the atlas
-    std::vector<std::shared_ptr<const mk5presentation::LargeFighter>> atlas_held;    // the pictures it holds (kept alive)
+    // Per side of the atlas (mk5presentation::Shelve): 0 the blocks', 1 the HUD's.
+    std::array<std::map<const mk5presentation::LargeFighter*,std::pair<int,int>>,2> atlas_at;      // a picture's place in the atlas
+    std::array<std::vector<std::shared_ptr<const mk5presentation::LargeFighter>>,2> atlas_held;    // the pictures it holds (kept alive)
     struct AtlasCopy{UINT64 offset;UINT pitch,width,height;int x,y;};std::vector<AtlasCopy> atlas_copies;
-    int shelf_x=0,shelf_y=0,shelf_h=0;
+    std::array<mk5presentation::AtlasShelf,2> shelf;
     static constexpr UINT kAtlas=8192;static constexpr UINT64 kAtlasUpload=UINT64(96)<<20;
     mk5presentation::PieceFrame validation_pieces;
     std::atomic<uint64_t> stain_pixels{0},stain_shown{0};   // F4: floor stain pixels given an 8x picture, of those shown
@@ -495,7 +496,9 @@ struct Mk5Window::Impl {
         // MK1_FIGHTERS_8X: the folder of the fighters' 8x versions (LargeStore); absent: every fighter is drawn at 4x.
         image.assign(32768,L'\0');image.resize(GetEnvironmentVariableW(L"MK1_FIGHTERS_8X",image.data(),DWORD(image.size())));
         if(!image.empty()&&image.size()<32768)large_store=std::make_unique<LargeStore>(image);
-        scenery_8x=large_store&&read("MK1_SCENERY_8X")=="1";   // F2 of plan 2026-11-30: off unless asked
+        // F2 of plan 2026-11-30: off unless asked. TRIUNIT_SCENERY_8X: the same switch under a name the launcher lets through
+        // (it drops every inherited MK1_*): the play test of 06/12, until the launcher has the option.
+        scenery_8x=large_store&&(read("MK1_SCENERY_8X")=="1"||read("TRIUNIT_SCENERY_8X")=="1");
         fade_8x=read("MK1_FADE_8X")!="0";   // F6, the fades at 8x: on; "0" as before F6 (diagnostics, the comparison)
         image.assign(32768,L'\0');image.resize(GetEnvironmentVariableW(L"MK1_SHOT_8X",image.data(),DWORD(image.size())));
         if(const auto bar=image.find(L'|');bar!=std::wstring::npos&&image.size()<32768){shot_serial=std::wcstoull(image.c_str(),nullptr,10);shot_path=image.substr(bar+1);}
@@ -939,8 +942,13 @@ struct Mk5Window::Impl {
                     const auto& l=frame.fighters.layers[i];
                     each(l,[&](size_t at,uint32_t p){if(f.writer[at]>=mk5draw::kFirst&&f.draws[f.writer[at]-mk5draw::kFirst].cls==mk5draw::Class::shadow){shade[at]=0xff000000u|(p&0xffffff);++shadow_seen;}});
                     if(i<chosen.size()&&chosen[i])continue;
-                    for(int y=std::max(0,l.y-m);y<std::min(int(frame.height),l.y+int(l.height)+m);++y)
-                        for(int x=std::max(0,l.x-m);x<std::min(int(frame.width),l.x+int(l.width)+m);++x)beside[size_t(y)*frame.width+x]=1;
+                    // Its soft edge reaches m pixels from its own pixels, not its whole box (the sky and the HUD around a jump fell to 4x).
+                    for(unsigned ly=0;ly<l.height;++ly)for(unsigned lx=0;lx<l.width;++lx){
+                        if(!(l.pixels[size_t(ly)*l.width+lx]>>24))continue;
+                        const int cx=l.x+int(lx),cy=l.y+int(ly);
+                        for(int y=std::max(0,cy-m);y<=std::min(int(frame.height)-1,cy+m);++y)
+                            for(int x=std::max(0,cx-m);x<=std::min(int(frame.width)-1,cx+m);++x)beside[size_t(y)*frame.width+x]=1;
+                    }
                 }
             }
             mk5presentation::PlacePieces(f,frame.width,frame.height,[&](const mk5draw::Draw& d,uint64_t key,unsigned w,unsigned h)->std::shared_ptr<const mk5presentation::LargeFighter>{
@@ -1160,7 +1168,8 @@ struct Mk5Window::Impl {
         return true;
     }
     // The frame's blocks into the atlas (the new ones copied to its upload buffer), their places and the writers' map.
-    // A block that does not fit this frame is left at 4x (size 0); a full atlas starts over on the next frame.
+    // A full atlas drops the HUD's pictures, then the blocks', before the frame is placed; a picture past this frame's
+    // upload buffer is left at 4x (size 0) until the next.
     void upload_pieces(mk5presentation::PieceFrame& p,UINT w,UINT h){
         const auto texture=[&](UINT tw,UINT th,DXGI_FORMAT format,ComPtr<ID3D12Resource>& image,ComPtr<ID3D12Resource>& upload,D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,UINT slot,bool& ready){
             D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=tw;d.Height=th;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=format;d.SampleDesc.Count=1;
@@ -1179,23 +1188,31 @@ struct Mk5Window::Impl {
         }
         const UINT texels=UINT(2*p.places.size());
         if(!place_texture||place_layout.Footprint.Width<texels)texture(std::max(512u,texels),1,DXGI_FORMAT_R32G32B32A32_SINT,place_texture,place_upload,place_layout,kPieceSrv+1,place_ready);
-        if(atlas_full){atlas_at.clear();atlas_held.clear();shelf_x=shelf_y=shelf_h=0;atlas_full=false;}
+        const auto fits=[&]{   // this frame's new pictures, on a copy of the shelves
+            auto trial=shelf;std::unordered_set<const mk5presentation::LargeFighter*> fresh;int ax=0,ay=0;
+            for(const auto& place:p.places){
+                const unsigned s=place.hud;
+                if(atlas_at[s].count(place.art.get())||!fresh.insert(place.art.get()).second)continue;
+                if(!mk5presentation::Shelve(trial[s],trial[!s],int(kAtlas),int(place.art->width),int(place.art->height),ax,ay))return false;
+            }
+            return true;
+        };
+        for(const unsigned s:{1u,0u}){if(fits())break;atlas_at[s].clear();atlas_held[s].clear();shelf[s]={};}
         atlas_copies.clear();UINT64 used=0;
         void* mapped=nullptr;D3D12_RANGE none{0,0};checked(atlas_upload->Map(0,&none,&mapped),"D3D12 atlas upload map");
         for(auto& place:p.places){
-            auto at=atlas_at.find(place.art.get());
+            const unsigned s=place.hud;auto at=atlas_at[s].find(place.art.get());
             const int pw=int(place.art->width),ph=int(place.art->height);   // the whole picture (a place may show some of its rows)
-            if(at==atlas_at.end()){
-                if(shelf_x+pw>int(kAtlas)){shelf_x=0;shelf_y+=shelf_h;shelf_h=0;}
+            if(at==atlas_at[s].end()){
                 const UINT pitch=(UINT(pw)*4+D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1)&~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT-1);
                 const UINT64 offset=(used+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1)&~UINT64(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT-1);
-                if(pw>int(kAtlas)||shelf_y+ph>int(kAtlas)){atlas_full=true;place.width=place.height=0;continue;}
-                if(offset+UINT64(pitch)*UINT(ph)>kAtlasUpload){place.width=place.height=0;continue;}   // the next frame
+                int ax=0,ay=0;   // past the upload buffer: the next frame; no place: more pictures than an empty atlas holds
+                if(offset+UINT64(pitch)*UINT(ph)>kAtlasUpload||!mk5presentation::Shelve(shelf[s],shelf[!s],int(kAtlas),pw,ph,ax,ay)){place.width=place.height=0;continue;}
+                if(s)ay=int(kAtlas)-ay-ph;
                 for(int y=0;y<ph;++y)std::memcpy(static_cast<unsigned char*>(mapped)+offset+UINT64(pitch)*UINT(y),place.art->pixels.data()+size_t(y)*UINT(pw),size_t(pw)*4);
                 used=offset+UINT64(pitch)*UINT(ph);
-                atlas_copies.push_back({offset,pitch,UINT(pw),UINT(ph),shelf_x,shelf_y});
-                at=atlas_at.emplace(place.art.get(),std::make_pair(shelf_x,shelf_y)).first;atlas_held.push_back(place.art);
-                shelf_x+=pw;shelf_h=std::max(shelf_h,ph);
+                atlas_copies.push_back({offset,pitch,UINT(pw),UINT(ph),ax,ay});
+                at=atlas_at[s].emplace(place.art.get(),std::make_pair(ax,ay)).first;atlas_held[s].push_back(place.art);
             }
             place.ax=at->second.first;place.ay=at->second.second;
         }
@@ -1781,10 +1798,10 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
     base.in01=mk5controls::shared(held[0],held[1],base.in01,true);
     return base;
 }
-void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
-                        const std::vector<uint32_t>& backdrop,
-                        const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,
-                        const mk5draw::Frame& draws){
+// Present's and PresentSwap's body: fill puts the frame in `pending` under the frame lock (record: the draw record too).
+template<class Impl,class Fill> static void present_frame(Impl* impl,const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
+                                                          const std::vector<uint32_t>& backdrop,const std::vector<mk5training::Box>& boxes,
+                                                          const mk5draw::Frame& draws,Fill&& fill){
     impl->check_failure();if(!impl->running)return;
     if(impl->scenery_8x)for(const auto& context:draws.contexts){impl->screen_blocks+=context.world==-4;auto copy=context;impl->large_store->Offer(std::move(copy));}   // read, or left for the tool (F5: world -4, a screen's block)
     if(!width || !height || pixels.size()!=size_t(width)*height)throw std::runtime_error("MK5 window requires complete RGB frame");
@@ -1818,12 +1835,7 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
     {std::lock_guard<std::mutex> lock(impl->frame_mutex);
         auto& pending=impl->pending;
         if(pending.ready)++impl->coalesced;
-        if(fighters.layers.empty()){
-            pending.pixels=pixels;pending.backdrop=backdrop;
-            pending.fighters.layers.clear();
-        }
-        else pending.fighters=fighters;
-        if(impl->scenery_8x||draws.serial||pending.draws.serial){pending.draws=draws;pending.draws.contexts.clear();}   // as sampled: prepare_frame resolves it
+        fill(pending,impl->scenery_8x||draws.serial||pending.draws.serial);
         pending.width=width;pending.height=height;pending.ready=true;
         if(impl->controls.training){
             for(unsigned p=0;p<2;++p)impl->history.Push(p,mk5training::held[p]);
@@ -1833,6 +1845,30 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
     LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(impl->stats_mutex);if(impl->frames>=60)impl->producer_timing.observe(stamp.QuadPart,impl->frequency);}
     impl->work_from=stamp.QuadPart;
     ++impl->frames;SetEvent(impl->compose_wake?impl->compose_wake:impl->wake);
+}
+void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
+                        const std::vector<uint32_t>& backdrop,
+                        const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,
+                        const mk5draw::Frame& draws){
+    present_frame(impl.get(),pixels,width,height,backdrop,boxes,draws,[&](auto& pending,bool record){
+        if(fighters.layers.empty()){
+            pending.pixels=pixels;pending.backdrop=backdrop;
+            pending.fighters.layers.clear();
+        }
+        else pending.fighters=fighters;
+        if(record){pending.draws=draws;pending.draws.contexts.clear();}   // as sampled: prepare_frame resolves it
+    });
+}
+void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
+                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws){
+    present_frame(impl.get(),pixels,width,height,backdrop,boxes,draws,[&](auto& pending,bool record){   // Present's, by swaps
+        if(fighters.layers.empty()){
+            pending.pixels.swap(pixels);pending.backdrop.swap(backdrop);
+            pending.fighters.layers.clear();
+        }
+        else std::swap(pending.fighters,fighters);
+        if(record){std::swap(pending.draws,draws);draws.contexts.swap(pending.draws.contexts);pending.draws.contexts.clear();}   // the caller keeps its contexts, as Present leaves them
+    });
 }
 void Mk5Window::Frontier(uint32_t pc){if(impl->hwnd)PostMessageW(impl->hwnd.load(),kFrontier,pc,0);}
 uint64_t Mk5Window::frames()const{return impl->frames;}

@@ -486,9 +486,12 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             if (widescreen && s.wide_presentation.size() == size_t(mk3::Scanout::kWideWidth) * mk3::Scanout::kFrameHeight) {
                 auto boxes = frame_boxes;   // the world's boxes move with the window
                 for (auto& box : boxes) box.x += mk5wide::kWideMargin - s.wide_shift;
-                window->Present(s.wide_presentation, mk3::Scanout::kWideWidth, mk3::Scanout::kFrameHeight, s.wide_backdrop, s.wide_fighters, boxes, s.draw_record());
+                // s is scanout: its wide frame and record are swapped into the window (the next frame composes them again).
+                window->PresentSwap(scanout.wide_presentation, mk3::Scanout::kWideWidth, mk3::Scanout::kFrameHeight, scanout.wide_backdrop, scanout.wide_fighters, boxes,
+                                    scanout.draw_frame_);
                 return;
             }
+            // A copy: the linger below shows `shown` again.
             window->Present(shown, mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight, backdrop_shown, fighters_shown, frame_boxes);   // paced to the 146234-clock raster
         };
         scanout.presented = [&](const mk3::Scanout& s) {

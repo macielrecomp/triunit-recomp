@@ -178,6 +178,8 @@ struct BootVideo {
         const auto pixel=BloodEnabled()?blood_layer[index]:0;
         return pixel?ExpandRgb555(uint16_t(pixel)):0;
     }
+    // Whether VRAM's 512 words from `first` hold any stain (the scanout tests a line's pixels only then).
+    bool BloodRow(size_t first)const{return BloodEnabled()&&std::any_of(blood_layer.begin()+first,blood_layer.begin()+first+512,[](uint16_t b){return b!=0;});}
     // The floor of the stain word at `index` (meaningful where BloodPixel is not 0): pen | kTaken and its brightness then.
     uint16_t BloodPen(size_t index)const { return blood_pen.empty()?0:blood_pen[index]; }
     uint8_t BloodFloor(size_t index)const { return blood_floor.empty()?0:blood_floor[index]; }

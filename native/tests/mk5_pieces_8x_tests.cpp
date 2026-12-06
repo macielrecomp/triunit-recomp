@@ -100,16 +100,22 @@ int main(){
         // under it; a line never sampled is hidden.
         {mk5draw::Book r;r.Enable(4,4);mk5draw::Draw one;one.pal=0x100;mk5draw::Draw two;two.pal=0x200;two.cls=mk5draw::Class::shadow;
          const uint32_t a1=r.Add(one);mk5draw::Sampler s;s.Begin(r,6,3);
-         s.Row(r,0,7);s.Pixel(r,0,a1,1,true);s.Pixel(r,1,a1,2,false);
-         r.free.push_back(a1);const uint32_t a2=r.Add(two);   // the game draws between two lines: the slot is another draw's
-         s.Row(r,1,8);s.Pixel(r,2,a2,3,true,mk5draw::kClear);s.Pixel(r,3,a2,4,true,mk5draw::kCpu);s.Generated(3);
+         r.Write(false,0,a1);r.Write(false,1,a1);r.layer[2]=mk5draw::kClear;r.layer[3]=mk5draw::kCpu;
+         s.Row(r,0,7);s.Pixel(r,0,0,1,true);s.Pixel(r,1,1,2,false);
+         r.free.push_back(a1);const uint32_t a2=r.Add(two);r.Write(false,2,a2);r.Write(false,3,a2);   // the game draws between two lines: the slot is another draw's, a shadow
+         s.Row(r,1,8);s.Pixel(r,2,2,3,true);s.Pixel(r,3,3,4,true);s.Generated(3);
          mk5draw::Frame f;s.Complete(r,9,f);need(f.raw&&f.serial==9&&a1==a2&&!r.logging,"as sampled: the book's ids");f.Resolve();
          using mk5draw::kFirst;using mk5draw::kHidden;using mk5draw::kUnknown;
          need(!f.raw&&f.draws.size()==2&&f.draws[0].pal==0x100&&f.draws[1].pal==0x200,"each line names the draw its slot held then");
          need(f.writer==std::vector<uint32_t>{kFirst,kHidden,kFirst+1,mk5draw::kGenerated,kHidden,kHidden}&&
               f.under==std::vector<uint32_t>{kUnknown,kUnknown,mk5draw::kClear,mk5draw::kCpu,kUnknown,kUnknown},"hidden, a shadow's under, a stain over it");
          need(f.count[kHidden]==3&&f.count[mk5draw::kGenerated]==1&&f.count[kFirst]==2&&f.row==std::vector<uint16_t>{7,8,0},"counted when named");
-         s.Begin(r,2,1);s.Row(r,0,7);s.Pixel(r,0,a2,1,true);r.Forget();r.logging=false;   // a load (mk5wide::Layer::LayerFields)
+         // The frame's buffers come back to the sampler as Resolve left them (the window swaps them): a later block over
+         // the shadow has nothing under it, whatever the buffer held.
+         s.Begin(r,6,3);s.Complete(r,10,f);r.Write(false,2,r.Add(one));
+         s.Begin(r,6,3);s.Row(r,1,8);s.Pixel(r,2,2,3,true);s.Pixel(r,3,3,4,true);s.Complete(r,11,f);f.Resolve();
+         need(f.writer[2]>=kFirst&&f.under[2]==kUnknown&&f.under[3]==mk5draw::kCpu,"under a later block nothing, under the shadow its writer");
+         s.Begin(r,2,1);s.Row(r,0,7);s.Pixel(r,0,0,1,true);r.Forget();r.logging=false;   // a load (mk5wide::Layer::LayerFields)
          s.Complete(r,10,f);need(!f.serial&&!s.valid,"a book replaced while its frame is sampled leaves no record");}
         // A shadow: the book keeps the writer it covers; the frame shows that block's picture there, the shadow over it.
         mk5draw::Book book;book.Enable(16,16);
@@ -117,7 +123,6 @@ int main(){
         const uint32_t under=book.Add(floor),shade=book.Add(dark);
         book.Write(false,3,under);book.Write(false,3,shade);book.Write(false,3,shade);
         need(book.layer[3]==shade&&book.layer_under[3]==under,"a shadow keeps the writer it covers, over itself too");
-        book.Write(false,3,under);need(book.layer_under[3]==mk5draw::kUnknown,"a later block clears it");
         auto g=frame();mk5draw::Draw shadow;shadow.cls=mk5draw::Class::shadow;shadow.order=40;g.draws.push_back(shadow);
         g.under.assign(g.writer.size(),mk5draw::kUnknown);
         for(int y=6;y<8;++y)for(int x=11;x<14;++x){g.writer[size_t(y)*W+x]=uint32_t(mk5draw::kFirst+3);g.under[size_t(y)*W+x]=mk5draw::kFirst;}
@@ -128,6 +133,10 @@ int main(){
         need(ShadowOver(p,W,H,12*s+4,6*s+4,rgb)>.99f&&std::abs(rgb[2]-float(0x20)/255)<1e-4f,"inside, the shadow's colour");
         rgb={0,0,1};need(ShadowOver(p,W,H,12*s+4,9*s+4,rgb)==0&&rgb[2]==1,"away from it, the block's own");
         rgb={0,0,1};const float edge=ShadowOver(p,W,H,12*s+4,8*s,rgb);need(edge>0&&edge<1,"at its edge, soft");
+        // Text drawn in one colour (the shadows' class, screen-fixed) over a block with a picture stays above it.
+        g.draws[3].fixed=true;PlacePieces(g,W,H,[&](const mk5draw::Draw& d,auto&&...){return d.piece==7?a:d.piece==9?c:nullptr;},{},p,&shown);
+        need(!(p.writers[6*W+12]&0xffff)&&(p.writers[6*W+12]>>16)==8&&!p.shadow[6*W+12],"a screen-fixed draw of the shadows' class keeps its pixel");
+        g.draws[3].fixed=false;
         // The floor: a picture 600 columns wide and 2 rows tall, in two tiles; frame line 12 shows its row 0 from column 280,
         // line 13 its row 1 from column 270 (each line its own shift). A tile's picture pixel says its tile (red), its row
         // in the picture (blue) and its column (green, low byte); its KEEP border is empty, as the tool's.
@@ -251,6 +260,16 @@ int main(){
          {std::array<float,3> v{0,0,0};PiecesOver(d2,W,H,21*s,12*s+4,v,[](const PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty)*place.art->width+tx];});
           need(std::abs(v[0]-.5f)<1e-6f&&v[1]<1e-6f,"its red at half");}
          std::vector<uint8_t> near(h.writer.size(),0);near[12*W+20]=1;PieceFrame n2=q;need(PlaceStains(h,W,H,find,near,n2)==7,"not beside a fighter drawn at 4x");}
+        // The atlas (Shelve): a side's shelves grow from its edge; a picture that would reach the other side has no place
+        // and leaves the shelves as they were; with the other side emptied it has one.
+        {AtlasShelf blocks,hud;int x=0,y=0;
+         need(Shelve(blocks,hud,100,60,30,x,y)&&x==0&&y==0,"the first picture stands at the side's corner");
+         need(Shelve(blocks,hud,100,60,20,x,y)&&x==0&&y==30,"a picture past the shelf's end opens the next shelf");
+         need(Shelve(hud,blocks,100,90,40,x,y)&&x==0&&y==0&&hud.h==40,"the other side's shelves start at its own edge");
+         const AtlasShelf before=hud;
+         need(!Shelve(hud,blocks,100,90,20,x,y)&&hud.y==before.y&&hud.x==before.x,"a picture that would reach the other side has no place");
+         need(!Shelve(blocks,hud,100,101,1,x,y),"a picture wider than the atlas has no place");
+         blocks={};need(Shelve(hud,blocks,100,90,20,x,y)&&y==40,"with the other side emptied the picture has a place");}
     }catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("pieces 8x: a block is placed by its art's box, shows on its own pixels, spills its edge over older writers "
                 "and the clear, never over a later writer or beside a 4x fighter\n");

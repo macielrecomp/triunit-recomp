@@ -230,8 +230,8 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                             auto world=boxes();   // the world's boxes move with the window
                             const int move=int(Mk5Scanout::kWideWidth-screen->width())/2;
                             for(auto& box:world)box.x+=move;
-                            window->Present(screen->wide_presentation(),Mk5Scanout::kWideWidth,screen->height(),
-                                            screen->wide_backdrop_pixels(),screen->wide_fighter_frame(),world,screen->draw_record());
+                            screen->PresentWide([&](auto& pixels,auto& backdrop,auto& fighters,auto& record){
+                                window->PresentSwap(pixels,Mk5Scanout::kWideWidth,screen->height(),backdrop,fighters,world,record);});
                         }else window->Present(screen->pixels(),screen->width(),screen->height(),
                                               screen->backdrop_pixels(),screen->fighter_frame(),boxes());
                     };

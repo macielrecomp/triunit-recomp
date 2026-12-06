@@ -222,8 +222,8 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
                 auto boxes=mk5hitbox::Take();   // the world's boxes move with the window
                 const int move=int(mk2::Scanout::kWideWidth-scanout.width())/2;
                 for(auto& box:boxes)box.x+=move;
-                window->Present(scanout.wide_presentation(),mk2::Scanout::kWideWidth,scanout.height(),
-                                scanout.wide_backdrop_pixels(),scanout.wide_fighter_frame(),boxes,scanout.draw_record());
+                scanout.PresentWide([&](auto& pixels,auto& backdrop,auto& fighters,auto& record){
+                    window->PresentSwap(pixels,mk2::Scanout::kWideWidth,scanout.height(),backdrop,fighters,boxes,record);});
             }else if(!hold_frames || speculating)window->Present(scanout.presentation(),scanout.width(),scanout.height(),
                                                            scanout.backdrop_pixels(),scanout.fighter_frame(),mk5hitbox::Take());
         }

@@ -7,6 +7,7 @@ struct Mk5Window::Impl {
     bool closed=false;unsigned pumps=0,samples=0,presentations=0,state_done=0;
     unsigned close_after=unsigned(std::stoul(std::getenv("MK2_TEST_CLOSE_AFTER_SAMPLES")?std::getenv("MK2_TEST_CLOSE_AFTER_SAMPLES"):"1"));
     uint32_t input=uint32_t(std::stoul(std::getenv("MK2_TEST_INPUT")?std::getenv("MK2_TEST_INPUT"):"ffffffef",nullptr,16));
+    std::vector<uint32_t> pixels,backdrop;mk5presentation::FighterFrame fighters;mk5draw::Frame draws;   // what PresentSwap hands back
 };
 Mk5Window::Mk5Window(bool,unsigned,unsigned):impl(std::make_unique<Impl>()){}
 Mk5Window::~Mk5Window()=default;
@@ -38,6 +39,14 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
     std::printf("{\"present\":\"%016llx\",\"all\":\"%016llx\",\"width\":%u,\"boxes\":[",(unsigned long long)hash,(unsigned long long)all,width);
     for(size_t i=0;i<boxes.size();++i)std::printf("%s[%d,%d,%d,%d,%d]",i?",":"",boxes[i].x,boxes[i].y,boxes[i].w,boxes[i].h,int(boxes[i].kind));
     std::printf("]}\n");
+}
+// As the real window: the caller gets back the buffers held since the frame before (an older frame's).
+void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
+                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws){
+    Present(pixels,width,height,backdrop,fighters,boxes,draws);
+    if(fighters.layers.empty()){impl->pixels.swap(pixels);impl->backdrop.swap(backdrop);}
+    else std::swap(impl->fighters,fighters);
+    std::swap(impl->draws,draws);
 }
 void Mk5Window::Frontier(uint32_t){if(impl->closed)throw std::runtime_error("frontier submitted after window close");}
 // MK2_TEST_STATE="save@N,load@M": F5/F7 as the real window queues them, once the host sampled the input N (M) times.

@@ -32,6 +32,18 @@ inline int Shear(int shear,int j){const int v=(2*j-7)*shear+1;return v>=0?v/2:-(
 // shadow: per frame pixel, the shadow's colour over a block drawn at 8x (0xff000000 | RGB), 0 elsewhere (ShadowOver).
 struct PieceFrame {std::vector<uint32_t> writers,shadow;std::vector<PiecePlace> places;};
 inline constexpr uint32_t kPieceTop=0xffff;
+// The window's atlas of pictures (a square of `side`): the blocks' stand on shelves from its top and the HUD's from its
+// bottom. A HUD picture is made anew whenever what the frame shows of its draw changes (The Pit's screen-fixed sky, every
+// frame), so a full atlas drops the HUD's alone, before the frame is placed: no frame loses a picture to it.
+struct AtlasShelf {int x=0,y=0,h=0;};   // the open shelf: its next column, its first row from the side's edge, its height
+// The place of a width x height picture on `own` (ax; ay: rows from the side's edge), or false: the two sides would meet.
+inline bool Shelve(AtlasShelf& own,const AtlasShelf& other,int side,int width,int height,int& ax,int& ay){
+    AtlasShelf s=own;
+    if(s.x+width>side){s.x=0;s.y+=s.h;s.h=0;}
+    if(width>side||s.y+std::max(s.h,height)+other.y+other.h>side)return false;
+    ax=s.x;ay=s.y;s.x+=width;s.h=std::max(s.h,height);own=s;
+    return true;
+}
 
 // The frame's blocks with a picture (find(draw, key, width, height) gives the picture of that key, made for an art of
 // that size, or null) and the writers' map. A floor line (Draw::floor) has a place per picture row and tile it shows:
@@ -88,7 +100,8 @@ void PlacePieces(const mk5draw::Frame& f,unsigned width,unsigned height,Find&& f
         };
         const auto at=[&](uint32_t k){return f.draws[k].floor.row>=0?floored(k,i):placed(k);};   // a floor line's place is per pixel
         uint32_t k=w-mk5draw::kFirst;
-        if(rgb&&((*rgb)[i]>>24)&&f.draws[k].cls==mk5draw::Class::shadow&&i<f.under.size()&&f.under[i]>=mk5draw::kFirst&&at(f.under[i]-mk5draw::kFirst)){
+        // A screen-fixed draw of the shadows' class is text (the winner's name, drawn in one colour as they are): it stays its own.
+        if(rgb&&((*rgb)[i]>>24)&&f.draws[k].cls==mk5draw::Class::shadow&&!f.draws[k].fixed&&i<f.under.size()&&f.under[i]>=mk5draw::kFirst&&at(f.under[i]-mk5draw::kFirst)){
             k=f.under[i]-mk5draw::kFirst;out.shadow[i]=(*rgb)[i];
         }
         out.writers[i]=rank[k]<<16|at(k);
