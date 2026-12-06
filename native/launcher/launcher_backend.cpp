@@ -247,11 +247,14 @@ bool fighterNetworksPresent(const fs::path& root){
  try{for(const auto* name:fighterNetworks)if(!ordinary(fightersFolder(root)/name))return false;return true;}catch(...){return false;}
 }
 // The pending files the tool draws (sprites.py's queue): a scenery block waits until a frame showed it (a line in seen.txt)
-// and a fighter layer counted there waits for rareFrames frames; a layer without a line is drawn.
+// and a fighter layer counted there waits for rareFrames frames; a layer without a line is drawn. The blocks wait while the
+// 8x scenery is off (TRIUNIT_SCENERY_8X unset: the games do not draw them), as in sprites.py's queue.
+bool sceneryOn(){const wchar_t* on=_wgetenv(L"TRIUNIT_SCENERY_8X");return on&&std::wstring(on)==L"1";}
 size_t pendingPoses(const fs::path& folder){
  std::set<std::string> layers,blocks;std::error_code failed;
  for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
-  (file->path().extension()==L".piece"?blocks:layers).insert(file->path().stem().string());
+  if(file->path().extension()!=L".piece")layers.insert(file->path().stem().string());
+  else if(sceneryOn())blocks.insert(file->path().stem().string());
  size_t poses=layers.size();
  std::ifstream counts(folder/L"seen.txt");std::string key;uint64_t frames=0;
  while(counts>>key>>frames){poses+=frames&&blocks.count(key);poses-=frames<mklauncher::rareFrames&&layers.count(key);}
@@ -259,7 +262,7 @@ size_t pendingPoses(const fs::path& folder){
 }
 // The share (percent) of the frames played, in every game, that already have their 8x picture, of those that can have one:
 // <game>/seen.txt (the game's frames per key) over the keys with a picture or pending. A key with neither (a block whose
-// context the game never left) is in neither number. -1 before any game wrote it.
+// context the game never left, or any block while the 8x scenery is off) is in neither number. -1 before any game wrote it.
 // The frames of the keys with a picture or pending stay the same while the tool draws (a key goes from one to the other),
 // so a folder's pictures (about 10 thousand a game, 10 ms) are listed again only when its seen.txt changes. Every file
 // of the folder is taken by its name as a key's picture: the others (seen.txt, pending) are no key.
@@ -270,7 +273,9 @@ int playedShare(const fs::path& root){
   const auto folder=fightersFolder(root)/name;std::error_code failed;
   const auto written=fs::last_write_time(folder/L"seen.txt",failed);if(failed)continue;
   std::set<std::string> left,drawn;
-  for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))left.insert(file->path().stem().string());
+  const bool blocks=sceneryOn();
+  for(fs::directory_iterator file(folder/L"pending",failed),end;!failed&&file!=end;file.increment(failed))
+   if(blocks||file->path().extension()!=L".piece")left.insert(file->path().stem().string());
   auto& kept=drawable[folder];const bool fresh=kept.first!=written;
   if(fresh){
    kept={written,0};

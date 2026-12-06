@@ -66,7 +66,10 @@ def queue(folder, shown=False):
     A layer without a line (a session that did not write seen.txt) is drawn."""
     frames = seen(folder)
     pending = Path(folder) / 'pending'
-    blocks = (p for p in pending.glob('*.piece') if not shown or frames.get(p.stem))
+    # The games draw the blocks only with the 8x scenery on (mk5_window.cpp, off unless TRIUNIT_SCENERY_8X=1): without it they
+    # wait (option A, the user's choice on 06/12/2026; launcher_backend.cpp's pendingPoses counts the same).
+    scenery = os.environ.get('TRIUNIT_SCENERY_8X') == '1'
+    blocks = (p for p in pending.glob('*.piece') if not shown or (scenery and frames.get(p.stem)))
     layers = (p for p in pending.glob('*.layer') if not shown or frames.get(p.stem, RARE) >= RARE)
     return sorted([*layers, *blocks], key=lambda p: (-frames.get(p.stem, 0), p.name))
 

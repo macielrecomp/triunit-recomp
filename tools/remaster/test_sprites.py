@@ -2,7 +2,8 @@
 
     python -B -m unittest tools.remaster.test_sprites
 """
-import tempfile, unittest
+import os, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -69,7 +70,10 @@ class Exchange(unittest.TestCase):
             for name in ('a.layer', 'b.piece', 'c.piece'): (pending / name).write_bytes(b'')
             self.assertEqual([p.name for p in sprites.queue(folder, True)], ['a.layer'])            # no seen.txt: only the layers
             (Path(folder) / 'seen.txt').write_text('c 7\n')
-            self.assertEqual([p.name for p in sprites.queue(folder, True)], ['c.piece', 'a.layer'])
+            with mock.patch.dict(os.environ, {'TRIUNIT_SCENERY_8X': '0'}):
+                self.assertEqual([p.name for p in sprites.queue(folder, True)], ['a.layer'])        # 8x scenery off: blocks wait
+            with mock.patch.dict(os.environ, {'TRIUNIT_SCENERY_8X': '1'}):
+                self.assertEqual([p.name for p in sprites.queue(folder, True)], ['c.piece', 'a.layer'])
             self.assertEqual(len(sprites.queue(folder)), 3)                                          # the harness draws them all
             self.assertEqual(sprites.convert(folder, shown=True), 0)                                 # (empty files: nothing drawn)
             self.assertTrue((pending / 'b.piece').exists())                                          # and nothing is deleted
