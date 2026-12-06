@@ -217,7 +217,7 @@ struct App {
     bool settingsEnabled()const{return !closing&&!backend.running();}
     bool ready(int game)const{return game==0?mk1Available:game==1?mk2Available:game==2&&mk3Available;}
     // MK3 card: the two editions of the native package (Original / Remastered video layer); UMK3 is not integrated.
-    const wchar_t* mk3Edition()const{return backend.mk3Engine()==2?L"NATIVE  /  REMASTERED":L"NATIVE  /  ORIGINAL";}
+    const wchar_t* mk3Edition()const{return backend.mk3Engine()==2?L"REMASTERED":L"ORIGINAL ARCADE";}
     bool gameSelected()const{return settingsEnabled()&&chosen==selected&&ready(selected);}
     void rememberEdition(int game){if(game==0)mk1Remastered=backend.config.remastered;else if(game==1)mk2Remastered=backend.config.remastered;}
     bool tabEnabled(int tab)const{return tab==launcherTab||tab==controlsTab||editingGame;}
@@ -1126,7 +1126,7 @@ struct App {
             center(ready(i)?L"READY TO PLAY":backend.setupFinished(i)?L"INSTALL PENDING":L"SETUP PENDING",screen.x+screen.w/2,screen.y+screen.h/2-8,9,ready(i)?gold:muted,1.4f);
             if(glow>.01f){g.line(r.x+20,831-lift,r.x+r.w-15,831-lift,2,{hue.r,hue.g,hue.b,glow*.8f});}
             if(!settings&&!details){controls.push_back({i+1,{r.x,r.y+15,r.w,680},!backend.running()});if(chosen==i)g.line(r.x+20,831-lift,r.x+r.w-15,831-lift,3,gold);}
-            Rect badgeRect{r.x+30,848,r.w-60,28};g.fill(badgeRect,{.006f,.009f,.022f,.85f});center(i==0?(mk1Available?(mk1Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(0)):i==1?(mk2Available?(mk2Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(1)):ready(2)?mk3Edition():missing(2),badgeRect.x+badgeRect.w/2,badgeRect.y+6,10,gold,1.3f);
+            Rect badgeRect{r.x+30,848,r.w-60,28};g.fill(badgeRect,{.006f,.009f,.022f,.85f});center(i==0?(mk1Available?(mk1Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(0)):i==1?(mk2Available?(mk2Remastered?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(1)):ready(2)?(backend.mk3Engine()==2?L"REMASTERED  /  AVAILABLE":L"ORIGINAL ARCADE  /  AVAILABLE"):missing(2),badgeRect.x+badgeRect.w/2,badgeRect.y+6,10,gold,1.3f);
         }
         fightersPanel();
         if(!deterministic&&!launcher.reducedMotion){float fade=1-t/.65f;if(fade>0&&!receivedInput)g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,std::clamp(fade,0.f,1.f)});}
