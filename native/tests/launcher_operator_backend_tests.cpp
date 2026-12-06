@@ -1,4 +1,5 @@
 #include "launcher_backend.hpp"
+#include "launcher_setup.hpp"
 #include "mk5_program.hpp"
 #include "mk2_program.hpp"
 #include "../mk2/mk2_factory_seed.hpp"
@@ -51,6 +52,11 @@ void mk2Case(const fs::path& source,const fs::path& root,const fs::path& self,co
  fields["executable"]=fs::absolute(self).u8string();fields["executable_sha256"]=Sha256(read(self));
  fields["rom_directory"]=(source/L"roms/mk2").u8string();fields["factory_seed"]=(mk2::FactorySeedPath(source)).u8string();
  fields["profile_directory"]="profiles/player";
+ // The launcher offers MK2 only with the local setup record of that executable (generated/mk2/<sha>/setup.json).
+ const std::string folder="generated/mk2/"+std::string(64,'a');fs::create_directories(root/folder);
+ if(!fs::exists(root/folder/"mk2-native.exe"))fs::create_hard_link(self,root/folder/"mk2-native.exe");
+ {std::ofstream record(root/folder/"setup.json");record<<"{\"game\":\"mk2\",\"setup_version\":\""<<mklauncher::kSetupVersion<<"\",\"compile\":{\"executable\":\""
+  <<folder<<"/mk2-native.exe\",\"sha256\":\""<<fields["executable_sha256"]<<"\"}}";need(bool(record),"MK2 fixture setup record");}
  auto writeManifest=[&]{std::ofstream file(manifest,std::ios::binary);for(const auto& field:fields)file<<field.first<<'='<<field.second<<'\n';need(bool(file),"MK2 fixture manifest write");};
  writeManifest();
  auto image=seed;for(size_t n=1;n<image.size();n+=2)image[n]=uint8_t(n*109+(n>>2));

@@ -12,6 +12,7 @@ void realPricing(const fs::path& source,const fs::path& base){
   auto image=seed;for(size_t n=1;n<image.size();n+=2)image[n]=uint8_t(n*97+(n>>3));
   const bool cycle=std::wstring(mode)==L"cycle";mkoperator::ApplyMk1Coinage(image,program.bytes,cycle?1:3,!cycle);
   mkoperator::WriteParameter(image,14,4);mkoperator::UpdateSettingsChecksum(image);
+  if(std::wstring(mode)==L"confirm")for(size_t n=0x1800;n<=0x1910;n+=2)image[n]^=0x5a;   // a ranking that is not the factory one
   const auto profile=root/L"build/native/manual-temporary-8-20261025/profile";fs::create_directories(profile);
   const auto cmos=profile/L"cmos.bin";writeImage(cmos,image);{std::ofstream ini(profile/L"launcher.ini");ini<<"[MK1]\nCmosCoinage=0\n";need(bool(ini),"fixture physical DIP preference");}
   App app(root);app.mk1Available=true;app.selectMachine(0);app.openGame();app.key('4');
@@ -26,6 +27,7 @@ void realPricing(const fs::path& source,const fs::path& base){
    need(app.pending==271&&readImage(cmos)==image,"arrows on Confirm cannot reset or silently accept destructive action");
    app.key(VK_RETURN);need(!app.pending&&readImage(cmos)!=image,"Enter explicitly confirms real native ranking reset");
    const auto after=readImage(cmos);for(size_t n=0;n<after.size();++n)if(n%2||n<0x1800||n>0x1910)need(after[n]==image[n],"confirmed ranking reset preserves adjustments and opaque high bytes");
+   else need(after[n]==seed[n],"confirmed ranking reset writes the factory ranking");
   }else{
    auto expected=image;
    if(std::wstring(mode)==L"coinage"){

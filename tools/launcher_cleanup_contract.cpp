@@ -4,7 +4,11 @@
 int main(int argc,char** argv){
     if(argc!=2&&argc!=3)return 2;
     auto root=fs::u8path(argv[1]);
-    if(argc==3){App app(root);app.key(VK_RETURN);if(app.mk1Available||app.notice.find(L"ROMs")==std::wstring::npos)return 5;app.act(20);if(app.backend.running())return 6;std::cout<<"{\"passed\":true,\"missing_rom_visible_error\":true,\"missing_rom_cannot_start\":true}\n";return 0;}
+    if(argc==3){   // a ROM removed after the setup: PLAY does not start the game and the notice sends to Build
+        App app(root);app.selectMachine(0);app.act(20);if(app.backend.running())return 6;
+        std::string why;for(wchar_t c:app.notice)why+=c<128&&c!='"'&&c!='\\'?char(c):'?';
+        if(why.find("Game unavailable")==std::string::npos){std::cerr<<"notice: "<<why<<"\n";return 5;}
+        std::cout<<"{\"passed\":true,\"missing_rom_cannot_start\":true,\"notice\":\""<<why<<"\"}\n";return 0;}
     try{
         App app(root);app.focus=0;app.key(VK_RETURN);
         if(app.chosen!=0||app.details||app.backend.running())throw std::runtime_error("selection must remain separate from Play");

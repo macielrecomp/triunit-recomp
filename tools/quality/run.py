@@ -529,11 +529,11 @@ def fast(cc, sanitizer, scratch, graphics=False):
         row = {"name": name, "build": compact(build), "passed": False,
                "sources": {path: sha(ROOT / path) for path in sources}}
         if build["passed"]:
-            run = command([exe, *arguments], scratch, timeout=90 if name=="scalefx-window" else 30, env=env)
+            run = command([exe, *arguments], scratch, timeout={"scalefx-window": 90, "fighter-bicubic-window": 90}.get(name, 30), env=env)   # hang guards, about 2x the runs measured idle on 06/12 (fighter 41 s)
             row.update(run=compact(run), passed=run["passed"])
             if name == "scalefx-window":
                 # Use a fresh process for the remaining DX12 queues.
-                crt = command([exe, "crt"], scratch, timeout=90, env=env)
+                crt = command([exe, "crt"], scratch, timeout=240, env=env)   # 107 s measured idle on 06/12
                 row.update(crt_run=compact(crt), passed=row["passed"] and crt["passed"])
         rows.append(row)
         print(f"{'PASS' if row['passed'] else 'FAIL'} {name}", flush=True)

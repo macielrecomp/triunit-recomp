@@ -114,7 +114,7 @@ int main(){
                 receipt['cases'].append(row)
                 print(('PASS ' if row['passed'] else 'FAIL ')+name,flush=True)
             receipt['changed_sources']=[name for name,digest in receipt['source_sha256'].items() if q.sha(q.ROOT/name)!=digest]
-            receipt['changed_inputs']=[name for name,digest in receipt['input_sha256'].items() if q.sha(q.ROOT/name)!=digest]
+            receipt['changed_inputs']=[name for name,digest in receipt['input_sha256'].items() if q.sha(setup_mk2.source(name))!=digest]
         receipt['passed']=bool(receipt['cases']) and all(row['passed'] for row in receipt['cases']) and cleanup.get('exists_after') is False and not receipt['changed_sources'] and not receipt['changed_inputs']
     except Exception as error:
         receipt['error']=repr(error)

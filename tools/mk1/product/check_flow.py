@@ -33,7 +33,7 @@ def main():
     def play():
         # Returning fullscreen can put the physical pointer over another cabinet.
         # Explicitly select MK1 instead of depending on stale hover/keyboard state.
-        click(250,500,48);time.sleep(.15);click(1359,914,1024*16/9-1536)   # PLAY: {1256,888,244,52} since the quick rows
+        click(415,500,48);time.sleep(.15);click(1359,914,1024*16/9-1536)   # PLAY: {1256,888,244,52} since the quick rows
     def wait(predicate,seconds=25):
         end=time.monotonic()+seconds
         while time.monotonic()<end:
@@ -50,6 +50,9 @@ def main():
             if p.is_file():linked(p,p.relative_to(ROOT))
         manifest=json.loads((STAGE/'product/manifest.json').read_text())
         for rom in manifest['roms_required']:linked(ROOT/'roms'/rom['path'],Path('roms')/rom['path'])
+        # The launcher offers MK1 only with this machine's setup record (generated/mk1/<sha>/setup.json) and its executable.
+        record=max(ROOT.glob('generated/mk1/*/setup.json'),key=lambda p:p.stat().st_mtime)
+        for p in (record,ROOT/json.loads(record.read_text())['compile']['executable']):linked(p,p.relative_to(ROOT))
         profile=root/'build/native/manual-temporary-8-20261025/profile';profile.mkdir()
         (profile/'cmos.bin').write_bytes((STAGE/'product/factory-default-control-input.bin').read_bytes())
         (profile/'launcher.ini').write_text('[Launcher]\nUIVolume=0\nReducedMotion=1\n[MK1]\nScanlines=4\nFilter=1\n')
@@ -98,7 +101,7 @@ def main():
         final=json.loads(Path(json.loads((logroot/'latest.json').read_text(encoding='utf-8-sig'))['summary']).read_text(encoding='utf-8-sig'));assert final['exit_code']==0 and final['cmos_committed']
         rec['exception_cleanup']={**json.loads(scope_stdout),'cmos_committed':True,'session_exit_code':final['exit_code']}
         (root/'roms'/manifest['roms_required'][0]['path']).unlink()
-        missing=subprocess.run([str(exe),str(root),'--missing'],cwd=ROOT,env=env,capture_output=True,timeout=15);assert missing.returncode==0,missing.stderr.decode(errors='replace')
+        missing=subprocess.run([str(exe),str(root),'--missing'],cwd=ROOT,env=env,capture_output=True,timeout=15);assert missing.returncode==0,(missing.returncode,missing.stderr.decode(errors='replace'))
         rec['missing_rom']=json.loads(missing.stdout)
         rec.update(passed=True,storage='product/ROM/assets immutable hardlinks; isolated mutable profile and logs',no_video_pcm_or_memory_dumps=True)
     except BaseException as e:
