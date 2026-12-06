@@ -215,7 +215,8 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
             if(whole){if(const int at=int(margin+x)-shift;at>=0&&at<int(W))run.shifted_differ+=p[y*W+unsigned(at)]!=arcade;continue;}   // past a limit the arcade's last columns are off the wide picture (mk5wide::kOvershoot)
             if(screen.wide_soft()&&!(arcade&0xffffff)&&(x<unsigned(mk5wide::kSoftSkip)||x>=X-unsigned(mk5wide::kSoftSkip))){run.joined+=p[y*W+margin+x]!=arcade;continue;}
             raw+=wide[y*W+margin+x]!=arcade;presented+=p[y*W+margin+x]!=arcade;
-            if(!screen.backdrop_pixels().empty())presented+=b[y*W+margin+x]!=screen.backdrop_pixels()[y*X+x];
+            // The backdrop of the centre's first and last 2 columns is the 4x seam's own (mk5wide::SeamBackdrop).
+            if(!screen.backdrop_pixels().empty()&&x>=2&&x<X-2)presented+=b[y*W+margin+x]!=screen.backdrop_pixels()[y*X+x];
         }
         if(!whole){run.filled+=filled;run.centre+=raw>filled?raw-filled:0;run.presented+=presented>2*filled?presented-2*filled:0;}
         if(std::getenv("WIDE_TRACE")&&!whole&&(filled||raw)){static uint64_t was=0;if(filled!=was){was=filled;std::cerr<<"filled frame "<<before<<" "<<filled<<" raw "<<raw<<" presented "<<presented<<char(10);}}
