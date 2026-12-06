@@ -84,7 +84,8 @@ int main(){
                 ('operator-ui',['native/tests/launcher_operator_ui_tests.cpp','native/launcher/launcher_renderer.cpp','native/launcher/launcher_backend.cpp'],
                  ['-municode',*backend,*ui_libs],[[scratch/'ui-root',q.ROOT]],backend_sources),
                 ('operator-backend',['native/tests/launcher_operator_backend_tests.cpp','native/launcher/launcher_backend.cpp'],
-                 ['-municode',*backend,'-luser32'],[[q.ROOT,scratch/'backend-mk1','core'],[q.ROOT,scratch/'backend-mk2','mk2-core']],backend_sources),
+                 ['-municode',*backend,'-luser32'],[[q.ROOT,scratch/'backend-mk1','core'],[q.ROOT,scratch/'backend-mk2','mk2-core'],
+                  [q.ROOT,scratch/'backend-mk2-presence','mk2-presence']],backend_sources),
             ]
             project_sources=[]
             for _,sources,_,_,extra_sources in cases:

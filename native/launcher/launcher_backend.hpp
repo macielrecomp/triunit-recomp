@@ -92,7 +92,6 @@ public:
  bool saveAll(const Config&,const GameAdjustments&);bool resetHighScores();
  bool selectGame(int index,bool adjustments=true);
  bool available(int index) const;
- bool nativeMk2Installed() const;
  // MK3 edition of the native package (D1, 14/11/2026: no temporary core): 1 native Original, 2 native Remastered (video layers
  // 1 and 2; arcade audio in both, D7). chooseMk3Engine saves the choice as [MK3] Engine and load() restores it; available(2) is
  // the native package. A refused launch (manifest, executable or ROM check) reports the error and leaves MK3 unavailable;
@@ -177,7 +176,7 @@ private:
  ULONGLONG nextDiscovery_=0;
  bool stopping_=false,nativeExperiment_=false,nativeLiveExperiment_=false,nativePlayable_=false;
  int gameIndex_=0;
- bool adjustmentsAvailable_=false,selectedNative_=false;
+ bool adjustmentsAvailable_=false;
  std::filesystem::path adjustmentsPath_;
  std::vector<uint8_t> adjustmentsImage_,adjustmentsProgram_;
  std::vector<std::wstring> coinageLabels_;

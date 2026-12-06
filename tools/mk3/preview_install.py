@@ -35,9 +35,9 @@ LAUNCHER=ROOT/'triunit.exe'
 LIBS=['d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid','gdi32','user32','shell32','xinput9_1_0']
 arguments=runpy.run_path(str(ROOT/'tools/launcher_backend_build.py'))['arguments']
 # Hashed before and after --install: the MK1/MK2 profiles and packages.
-PRESERVED=['build/native/manual-temporary-8-20261025/profile','build/native/mk2-arcade-v1/profile','build/native/mk2-native-v1/product/profiles',
-           'build/native/mk2-native-v1/product/native-package.ini','build/native/mk2-native-v1/product/mk2-native.exe','build/native/mk2-arcade-v1/product/manifest.json']
-KEPT=['triunit.exe','build/native/mk2-native-v1/product','build/native/mk2-arcade-v1/product','build/native/manual-temporary-8-20261025/profile']
+PRESERVED=['build/native/manual-temporary-8-20261025/profile','build/native/mk2-native-v1/profile','build/native/mk2-native-v1/product/profiles',
+           'build/native/mk2-native-v1/product/native-package.ini','build/native/mk2-native-v1/product/mk2-native.exe']
+KEPT=['triunit.exe','build/native/mk2-native-v1/product','build/native/manual-temporary-8-20261025/profile']
 IDENTITY='package-identity.json'
 
 

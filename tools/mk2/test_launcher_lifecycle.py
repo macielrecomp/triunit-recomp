@@ -28,7 +28,7 @@ class LauncherLifecycleTests(unittest.TestCase):
             self.assertTrue(result['passed'],result)
         self.assertFalse(cleanup['exists_after'])
 
-    def test_running_session_closes_after_mk2_identity_metadata_disappears(self):
+    def test_mk2_needs_its_native_package_and_mk1_session_recovers(self):
         with quality.scratch_tree() as (scratch,cleanup):
             executable=scratch/'launcher-lifecycle.exe'
             env={'PATH':str(quality.DEFAULT_CC.parent)+os.pathsep+os.environ.get('PATH','')}

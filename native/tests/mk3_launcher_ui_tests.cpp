@@ -82,7 +82,7 @@ int wmain(int argc,wchar_t** argv){
   // GAME: the video, display and volume controls are enabled for MK3, the page opens on the switch's edition, and every
   // change is saved at once.
   {Session s(root);need(s.engine()==1,"Original chosen");s.app.openGame();
-   need(s.app.settings&&s.app.editingGame&&s.app.nativeVideo()&&s.app.gameVolumeEnabled()&&!s.app.videoRemastered,"MK3 GAME opens on the Original video profile");
+   need(s.app.settings&&s.app.editingGame&&!s.app.videoRemastered,"MK3 GAME opens on the Original video profile");
    s.app.hitTargets();
    for(int id:{App::part(videoProfile,0),App::part(videoProfile,1),App::part(videoScale,29),App::part(201,29),App::part(200,29),App::part(207,0),208}){
     const auto c=std::find_if(s.app.controls.begin(),s.app.controls.end(),[&](const Control& v){return v.id==id;});

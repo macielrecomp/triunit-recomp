@@ -37,7 +37,7 @@ int wmain(int argc,wchar_t** argv){
   }
   check(b.load(),"default MK1 config");b.config.video().brightness=90;check(b.save(),"save MK1 fixture");
   check(b.selectGame(1),"select MK2");b.config.video().brightness=110;check(b.save(),"save MK2 fixture");
-  const auto mk1=root/L"build/native/manual-temporary-8-20261025/profile/launcher.ini",mk2=root/L"build/native/mk2-arcade-v1/profile/launcher.ini";
+  const auto mk1=root/L"build/native/manual-temporary-8-20261025/profile/launcher.ini",mk2=root/L"build/native/mk2-native-v1/profile/launcher.ini";
   const auto before1=read(mk1),before2=read(mk2);
   check(b.selectGame(2),"select MK3");check(b.config.video().brightness==100,"MK3 independent defaults");
   // Edition defaults: the Original without effect, the Remastered on BVM / 1080p (preset 4) and ScaleFX 100.

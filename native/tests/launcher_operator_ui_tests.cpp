@@ -106,7 +106,7 @@ void launcherFromHome(const fs::path& root){
  need(reopened.menuMusicLevel()==100&&reopened.launcher.fps==60&&reopened.backend.loadLauncherPreferences(Config{}).fps==60,"CONFIRM restores and saves the launcher defaults");
  reopened.closeSettings();reopened.padActions(XINPUT_GAMEPAD_Y);need(reopened.settings&&reopened.category==launcherTab,"gamepad opens Home Settings");
  need(!fs::exists(root/L"build/native/manual-temporary-8-20261025/profile/launcher.ini")&&
-      !fs::exists(root/L"build/native/mk2-arcade-v1/profile/launcher.ini"),"Home save does not create a game profile");
+      !fs::exists(root/L"build/native/mk2-native-v1/profile/launcher.ini"),"Home save does not create a game profile");
 
  const auto legacy=root/L"legacy";
  const auto ini=legacy/L"build/native/manual-temporary-8-20261025/profile/launcher.ini";
@@ -146,10 +146,11 @@ int wmain(int argc,wchar_t** argv){try{
  app.act(212);need(!app.settings&&app.backend.config.gameVolume==32&&app.draft.gameVolume==32,"BACK keeps the saved volume");
  app.selectMachine(1);need(app.backend.config.gameVolume==100,"MK2 independent volume");
  app.mk2Available=true;app.openGame();app.key('3');app.hitTargets();
- const auto legacyVolume=std::find_if(app.controls.begin(),app.controls.end(),[](const Control& value){return value.id==270;});
- need(legacyVolume!=app.controls.end()&&!legacyVolume->enabled,"historical MK2 without native gain must disable software volume control");
- drag(app,270,volume.x);need(app.draft.gameVolume==100,"disabled historical volume must reject pointer slider mutation");
- const auto legacyActions=app.actions();need(std::find(legacyActions.begin(),legacyActions.end(),270)==legacyActions.end(),"historical MK2 keyboard navigation must omit unavailable software volume");
+ const auto mk2Volume=std::find_if(app.controls.begin(),app.controls.end(),[](const Control& value){return value.id==270;});
+ need(mk2Volume!=app.controls.end()&&mk2Volume->enabled,"MK2 offers its software volume, as MK1 and MK3");
+ const auto mk2Actions=app.actions();need(std::find(mk2Actions.begin(),mk2Actions.end(),270)!=mk2Actions.end(),"MK2 keyboard navigation reaches the volume");
+ drag(app,270,volume.x+volume.w*.37f);need(app.backend.config.gameVolume==37,"MK2 volume saved when let go");
+ drag(app,270,volume.x+volume.w+10);need(app.backend.config.gameVolume==100,"MK2 volume back at 100");
  app.act(212);app.selectMachine(0);need(app.backend.config.gameVolume==32,"MK1 volume reload");
  app.openGame();app.key('4');app.act(271);need(!app.pending,"missing ranking cannot request destructive action");
  menuAudio(app);

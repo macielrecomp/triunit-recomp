@@ -54,12 +54,10 @@ int wmain(int argc,wchar_t** argv){
   check(!b.launch(),"missing installed game rejects launch");check(!b.running()&&!b.status().empty(),"failure remains visible and non-running");
   check(!b.launch(500001),"out of bounds test duration rejected");
   b.poll();b.requestStop();check(!b.running(),"idle stop safe");
-  mklauncher::Backend changed(root/L"installation-change");check(changed.selectGame(1)&&changed.save(),"legacy profile selection fixture");
-  const auto legacy=root/L"installation-change/build/native/mk2-arcade-v1/profile/launcher.ini";const auto legacyBefore=[&]{std::ifstream f(legacy,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),{});}();
+  mklauncher::Backend changed(root/L"installation-change");
   const auto newManifest=root/L"installation-change/build/native/mk2-native-v1/product/native-package.ini";fs::create_directories(newManifest.parent_path());{std::ofstream f(newManifest);f<<"invalid package";}
-  changed.config.gameVolume=37;check(!changed.save(),"installation change while selected must reject save");
-  check(!fs::exists(newManifest.parent_path().parent_path()/L"profile/launcher.ini"),"stale selection must not create preferences for another installation");
-  {std::ifstream f(legacy,std::ios::binary);check(std::string(std::istreambuf_iterator<char>(f),{})==legacyBefore,"legacy profile preserved after installation change");}
+  check(changed.selectGame(1)&&!changed.available(1)&&!changed.launch()&&!changed.running(),"an invalid MK2 native package is not offered nor started");
+  check(!fs::exists(root/L"installation-change/build/native/mk2-arcade-v1"),"MK2 has no other installation");
   std::cout<<"PASS: defaults, persistence, ranges, binary corruption, duplicates, size limit, reset, disabled games, missing product, frame bounds, idle stop\n";return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

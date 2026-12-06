@@ -168,7 +168,7 @@ int wmain(int argc,wchar_t** argv){
   app.act(App::quickId(0,0));verify(!enabled(App::quickId(0,4))&&!enabled(App::quickId(0,5))&&enabled(App::quickId(0,2)),"WIDE and HI-RES are Remastered only");
   app.act(App::quickId(0,4));verify(app.backend.config.video(true).widescreen,"a Remastered toggle does not act on the Original");
   app.act(App::quickId(0,3));verify(app.backend.config.video(false).sync==0&&app.backend.config.video(true).sync==0,"VRR off in the Original too");
-  verify(!enabled(App::quickId(1,2))&&!enabled(App::quickId(1,3))&&enabled(App::quickId(1,0)),"MK2 without the native package offers no HDR or VRR");
+  verify(enabled(App::quickId(1,2))&&enabled(App::quickId(1,3))&&enabled(App::quickId(1,0)),"MK2 offers HDR and VRR as the other games");
   app.act(App::quickId(0,3));app.act(App::quickId(0,1));for(int k:{2,3,4,5})app.act(App::quickId(0,k));
   {Backend check(root);verify(check.load()&&check.config.remastered&&check.config.video(true).hdr==1&&check.config.video(true).sync==1&&!check.config.video(true).widescreen&&
    !check.config.video(true).fighters8x&&check.config.video(false).sync==1,"the toggles switch back");}
@@ -233,7 +233,6 @@ int wmain(int argc,wchar_t** argv){
   }
   verify(minutesLeft(10,0,600000)==0&&minutesLeft(0,5,600000)==0,"no pace seen, or nothing left: no time is said");
   verify(minutesLeft(120,60,60000)==3,"the time left follows the pace seen (2 min, rounded up)");
-  {const int chosen=app.selected;app.selected=2;verify(app.fightersAvailable(),"MK3 offers the 8x fighters");app.selected=chosen;}
   app.openGame();app.draft.video(false).fighters8x=true;app.backend.config=app.draft;
   verify(app.backend.save()&&app.backend.load()&&app.backend.config.video(true).fighters8x&&!app.backend.config.video(false).fighters8x,
          "8x fighters are saved in the Remastered profile and refused in the Original one");

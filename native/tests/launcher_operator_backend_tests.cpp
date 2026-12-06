@@ -93,13 +93,11 @@ void mk2Case(const fs::path& source,const fs::path& root,const fs::path& self,co
   need(read(player/L"cmos.bin")==before&&read(other/L"cmos.bin")==otherBefore&&read(ini)==beforeIni,"neither cached nor newly advertised profile/INI may change after metadata replacement");
   std::cout<<"PASS MK2 changed profile identity rejects "<<(mode==L"mk2-metadata-save"?"save":"reset")<<" with both complete profiles/INI unchanged\n";
  }else if(mode==L"mk2-presence"){
-  const auto beforeIni=read(ini);const auto hidden=product/L"native-package.hidden";const auto legacyIni=root/L"build/native/mk2-arcade-v1/profile/launcher.ini";
-  fs::rename(manifest,hidden);backend.config.gameVolume=23;
-  need(!backend.save()&&read(ini)==beforeIni&&!fs::exists(legacyIni),"removed MK2 native installation cannot redirect cached preferences into legacy profile");
-  Backend legacy(root);need(legacy.selectGame(1)&&legacy.save(),"legacy preferences fixture while native manifest absent");const auto beforeLegacy=read(legacyIni);
-  fs::rename(hidden,manifest);legacy.config.gameVolume=41;
-  need(!legacy.save()&&read(legacyIni)==beforeLegacy&&read(ini)==beforeIni,"new native installation cannot redirect cached legacy preferences into native profile");
-  std::cout<<"PASS MK2 native-presence changes reject preference writes in both directions\n";
+  const auto hidden=product/L"native-package.hidden";fs::rename(manifest,hidden);backend.config.gameVolume=23;
+  need(!backend.available(1)&&!backend.launch()&&!backend.running(),"MK2 without its native package is unavailable and does not start");
+  need(backend.save()&&fs::exists(ini)&&!fs::exists(root/L"build/native/mk2-arcade-v1"),"MK2 preferences stay in the native profile");
+  fs::rename(hidden,manifest);Backend back(root);need(back.selectGame(1)&&back.config.gameVolume==23&&back.available(1),"restored package keeps the preferences");
+  std::cout<<"PASS MK2 is offered only from its native package\n";
  }else throw std::runtime_error("unknown MK2 backend case");
  need(read(mk2::FactorySeedPath(source))==seed&&read(source/L"roms/mk2/uj12.l31")==even&&read(source/L"roms/mk2/ug12.l31")==odd,"MK2 source seed and both ROM lanes unchanged");
 }

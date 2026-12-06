@@ -22,13 +22,11 @@
 namespace fs=std::filesystem;
 namespace {
 const fs::path stage=L"build/native/manual-temporary-8-20261025";
-const fs::path mk2Stage=L"build/native/mk2-arcade-v1";
 const fs::path mk2NativeStage=L"build/native/mk2-native-v1";
 // MK3 native package (tools/mk3/preview_install.py) and its launcher profile, as mk2-native-v1.
 const fs::path mk3Stage=L"build/native/mk3-native";
-// Profile stage of MK2 v1 (authenticated core) and MK3 (native package).
-const fs::path& coreStage(int game){return game==2?mk3Stage:mk2Stage;}
-const wchar_t* coreLogs(int game){return game==2?L"logs/mk3-native":L"logs/mk2-v1";}
+// Launcher profile folder of each game: MK1 package, native MK2, MK3 native package.
+const fs::path& profileStage(int game){return game==2?mk3Stage:game?mk2NativeStage:stage;}
 const fs::path menuAudioFile=L"build/native/launcher-profile/menu-audio.cfg";
 const fs::path launcherPreferencesFile=L"build/native/launcher-profile/launcher.cfg";
 const fs::path controlsFile=L"build/native/launcher-profile/controls.cfg";
@@ -106,16 +104,13 @@ void validate(mklauncher::Config& c,int game=0){
  c.videos[0].widescreen=c.videos[0].fill=c.videos[0].fighters8x=false; // and the arcade's 4:3 and fighters
  if(c.audioLatency<1||c.audioLatency>2)c.audioLatency=1;
  c.uiVolume=0; // Legacy key; coin feedback follows the Windows output volume.
- // MK2 v1 (authenticated core) has neither the remastered music nor the native presenter options; MK3 has the native
- // presenter (all options, as native MK2) and no remastered music (D7: its Remastered edition is video only).
- if(game==1||game==2)c.remastered=false;
- if(game==1)c.videoEffects=false;
+ // MK3 has no remastered music (D7: its Remastered edition is video only).
+ if(game==2)c.remastered=false;
  if(game!=2||c.mk3Engine!=2)c.mk3Engine=1; // 0 (the removed temporary core) and invalid values migrate to the native Original
  const auto defaults=factory(game).videos;
  for(size_t i=0;i<c.videos.size();++i){auto& video=c.videos[i];
   for(const auto& field:videoNumbers)
    if(!validVideoNumber(field,video.*field.member))video.*field.member=defaults[i].*field.member;
-  if(game==1){video.scalefx=false;video.highRefresh=false;video.scanlines=0;if(video.filter>1)video.filter=0;if(video.sync==1)video.sync=2;}
  }
 }
 std::wstring quote(const std::wstring& s){std::wstring out=L"\"";unsigned slashes=0;
@@ -753,9 +748,9 @@ fs::path Backend::operatorRoms()const{
  if(gameIndex_==0)return root_/L"roms/mk";
  return nativeSpec(root_,publicNativeManifest(root_),false).roms;
 }
-bool Backend::readProfile(int game){const bool native=game==1&&publicNativePresent(root_);
- return readSettings(root_/(native?mk2NativeStage:game?coreStage(game):stage)/L"profile/launcher.ini",std::array<const char*,3>{"mk1","mk2","mk3"}[size_t(game)],native?0:game);}
-bool Backend::load(bool adjustments){selectedNative_=gameIndex_==1&&publicNativePresent(root_);
+bool Backend::readProfile(int game){
+ return readSettings(root_/profileStage(game)/L"profile/launcher.ini",std::array<const char*,3>{"mk1","mk2","mk3"}[size_t(game)],game);}
+bool Backend::load(bool adjustments){
  const bool valid=readProfile(gameIndex_);refreshAdjustments(adjustments);
  if(gameIndex_==2&&!running())mk3Engine_=config.mk3Engine;
  return valid;}
@@ -863,8 +858,8 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
    else{ok=ok&&n>=minimum&&n<=maximum;if(key=="fps")ok=ok&&validFps(n);*target=ok?n:fallback;}
    if(!ok)valid=false;
   }
-  // Only native MK2 used the launcher fullscreen preference for its game window.
-  if(gameSection=="mk2"&&capabilities==0)legacy.fullscreen=parsed.fullscreen;
+  // MK2 used the launcher fullscreen preference for its game window.
+  if(gameSection=="mk2")legacy.fullscreen=parsed.fullscreen;
   const bool mk3=gameSection=="mk3";
   if(!mk3)parsed.videos.fill(legacy);
   else if(mk3Legacy){
@@ -882,9 +877,7 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
 bool Backend::save(){
  if(running()){status_=L"Close the game before saving preferences.";return false;}
  try{
-  const bool native=gameIndex_==1&&publicNativePresent(root_);
-  if(native!=selectedNative_)throw std::runtime_error("selected installation changed; reload Settings");
-  validate(config,native?0:gameIndex_);const auto path=root_/(native?mk2NativeStage:gameIndex_?coreStage(gameIndex_):stage)/L"profile/launcher.ini";
+  validate(config,gameIndex_);const auto path=root_/profileStage(gameIndex_)/L"profile/launcher.ini";
   std::ostringstream text;text<<"[Launcher]\r\nFPS="<<config.fps<<"\r\nVSync="<<int(config.vsync)<<"\r\nReducedMotion="<<int(config.reducedMotion)<<"\r\nUIVolume="<<config.uiVolume<<"\r\nFullscreen="<<int(config.fullscreen)<<"\r\nVideoEffects="<<int(config.videoEffects)<<"\r\n["<<std::array<const char*,3>{"MK1","MK2","MK3"}[size_t(gameIndex_)]<<"]\r\n";
   text<<"Remastered="<<int(config.remastered)<<"\r\n";
   if(gameIndex_==2)text<<"Engine="<<config.mk3Engine<<"\r\n";
@@ -905,19 +898,8 @@ bool Backend::available(int index)const{
  if(!setupFinished(index))return false;
  if(index==1||index==2){
   try{
-   if(index==1&&publicNativePresent(root_))return nativeSpec(root_,publicNativeManifest(root_)).playable;
-   if(index==2){mk3Spec(root_,true);return true;}
-   const auto product=root_/mk2Stage/L"product";
-   for(const auto* name:{L"session.ps1",L"manifest.json",L"engine-path.txt"})if(!ordinary(product/name))return false;
-   const auto core=fs::u8path(trim(smallFile(product/L"engine-path.txt",4096)));if(!core.is_absolute()||!ordinary(core))return false;
-   const auto manifest=smallFile(product/L"manifest.json",65536);
-   static const std::regex rom("\"path\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"size\"\\s*:\\s*([0-9]+)");
-   size_t count=0;
-   for(auto it=std::sregex_iterator(manifest.begin(),manifest.end(),rom);it!=std::sregex_iterator();++it){
-    const fs::path rel=(*it)[1].str();if(rel.is_absolute())return false;for(const auto& part:rel)if(part==L"..")return false;
-    const auto file=product/L"roms"/rel;if(!ordinary(file)||fs::file_size(file)!=std::stoull((*it)[2].str()))return false;++count;
-   }
-   return count==20;
+   if(index==1)return publicNativePresent(root_)&&nativeSpec(root_,publicNativeManifest(root_)).playable;
+   mk3Spec(root_,true);return true;
   }catch(...){return false;}
  }
  if(index!=0)return false;
@@ -934,7 +916,6 @@ bool Backend::available(int index)const{
   return count==17;
  }catch(...){return false;}
 }
-bool Backend::nativeMk2Installed()const{return publicNativePresent(root_);}
 bool Backend::setMk3Engine(int engine){
  if(running()||engine<1||engine>2)return false;
  mk3Engine_=engine;return true;
@@ -962,7 +943,7 @@ bool Backend::launchMk3(){
   fighters_=remastered&&selected.video(remastered).fighters8x?fightersFolder(root_)/L"mk3":fs::path{};
   auto environment=nativeEnvironment(selected,selected.video(remastered),{},true,false,customBezel(root_,2),loadControls(),remastered&&selected.video(remastered).widescreen?L"MK3_WIDESCREEN":nullptr,fighters_);auto expectedPath=spec.executable;expectedPath.make_preferred();
   fs::create_directories(spec.profile);unlinked(spec.profile);
-  const auto log=root_/coreLogs(2)/L"launcher-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
+  const auto log=root_/L"logs/mk3-native/launcher-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;
   output.h=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
   input.h=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&security,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -1027,7 +1008,6 @@ bool Backend::launch(unsigned frames){
  forgetFileHashes();
  poll();if(process_){status_=L"A game is still running.";return false;}
  if(setupRunning()){status_=L"Wait for the build to finish before playing.";return false;}
- if(gameIndex_==1&&publicNativePresent(root_)!=selectedNative_){status_=L"The installation changed. Reopen Settings before playing.";return false;}
  gameExecutable_.clear();nativeExperiment_=false;nativeLiveExperiment_=false;nativePlayable_=false;mk3Native_=false;fighters_.clear();
  stopFighters();   // the game has the GPU to itself
  if(frames>500000){status_=L"Invalid diagnostic frame limit.";return false;}
@@ -1035,34 +1015,35 @@ bool Backend::launch(unsigned frames){
   if(frames){status_=L"Close MK3 from its own window.";return false;}
   return launchMk3();
  }
- if(gameIndex_==1&&publicNativePresent(root_)){
+ if(gameIndex_==1){
+  if(!publicNativePresent(root_)){status_=L"Game unavailable: build it again on the Build page.";exitCode_=ERROR_FILE_NOT_FOUND;return false;}
   if(frames){status_=L"Close the game from its own window.";return false;}
   return launchNative(publicNativeManifest(root_),{},false);
  }
  if(!available(gameIndex_)){status_=L"Game unavailable: build it again on the Build page.";exitCode_=ERROR_FILE_NOT_FOUND;return false;}
  if(config.remastered&&!remasteredAvailable()){status_=L"The Remastered edition is not available for this game.";exitCode_=ERROR_FILE_NOT_FOUND;return false;}
  try{
-  validate(config,gameIndex_);unlinked(root_);const auto script=root_/(gameIndex_?coreStage(gameIndex_):stage)/L"product/session.ps1";unlinked(script);
-  auto expectedPath=(gameIndex_?fs::u8path(trim(smallFile(root_/coreStage(gameIndex_)/L"product/engine-path.txt",4096))):root_/stage/L"product/mk5-native-audio.exe").lexically_normal();
+  validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.ps1";unlinked(script);
+  auto expectedPath=(root_/stage/L"product/mk5-native-audio.exe").lexically_normal();
   if(!expectedPath.is_absolute()||!ordinary(expectedPath))throw std::runtime_error("game executable");
   expectedPath.make_preferred();
   wchar_t system[32768];const UINT n=GetSystemDirectoryW(system,32768);if(!n||n>=32768)throw std::runtime_error("system directory");
   const auto powershell=fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe";
   const auto& v=config.video();const auto& preset=mk5video::presets[size_t(v.scanlines)];
   static const std::regex videoProfiles("\"video_profiles\"\\s*:\\s*1\\s*[,}]");
-  const bool modernVideo=gameIndex_==0&&std::regex_search(smallFile(script.parent_path()/L"manifest.json",65536),videoProfiles);
-  if(gameIndex_==0&&!modernVideo&&(needsModernVideo(v)||!v.fullscreen)){
+  const bool modernVideo=std::regex_search(smallFile(script.parent_path()/L"manifest.json",65536),videoProfiles);
+  if(!modernVideo&&(needsModernVideo(v)||!v.fullscreen)){
    status_=L"Build MK1 again to use this video profile.";exitCode_=ERROR_INVALID_DATA;return false;
   }
   const bool presentation=v.scanlines!=0||v.filter!=0||(v.scalefx&&v.scalefxAmount)||needsModernVideo(v);
   std::vector<std::wstring> args={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"vivid",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
-  if(gameIndex_==0)args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
+  args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
    L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0"});
   if(modernVideo)args.insert(args.end(),{
    L"-ScaleMode",std::to_wstring(v.scaleMode),L"-Cas",std::to_wstring(v.cas),L"-Bilateral",std::to_wstring(v.bilateral),
    L"-Smaa",v.smaa?L"1":L"0",L"-GameFullscreen",v.fullscreen?L"1":L"0"});
   std::wstring command;for(const auto& arg:args){if(!command.empty())command+=L' ';command+=quote(arg);}
-  const auto log=root_/(gameIndex_?fs::path(coreLogs(gameIndex_))/L"launcher-latest.log":fs::path(L"logs/temporaria-8/launcher-latest.log"));unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
+  const auto log=root_/L"logs/temporaria-8/launcher-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;
   output.h=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
   input.h=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&security,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -1070,16 +1051,15 @@ bool Backend::launch(unsigned frames){
   STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;si.wShowWindow=SW_HIDE;si.hStdInput=input.h;si.hStdOutput=output.h;si.hStdError=output.h;
   PROCESS_INFORMATION pi{};
   // MK1: session.ps1 sets the other MK1_* values itself; HDR and the custom frame reach the game only through this environment.
-  fighters_=gameIndex_==0&&config.remastered&&v.fighters8x?fightersFolder(root_)/L"mk1":fs::path{};
-  auto environment=gameIndex_==0?nativeEnvironment(config,v,{},modernVideo,false,customBezel(root_,0),loadControls(),
-                                                   config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr,
-                                                   fighters_):std::vector<wchar_t>{};
+  fighters_=config.remastered&&v.fighters8x?fightersFolder(root_)/L"mk1":fs::path{};
+  auto environment=nativeEnvironment(config,v,{},modernVideo,false,customBezel(root_,0),loadControls(),
+                                     config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr,fighters_);
   if(!CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|(environment.empty()?0:CREATE_UNICODE_ENVIRONMENT),
                      environment.empty()?nullptr:environment.data(),root_.c_str(),&si,&pi))throw std::runtime_error("start session");
   CloseHandle(pi.hThread);process_=pi.hProcess;processId_=pi.dwProcessId;exitCode_=STILL_ACTIVE;stopping_=false;gameWindow_=nullptr;gamePid_=0;nextDiscovery_=0;
   gameExecutable_=std::move(expectedPath);
   status_=L"Starting the game; checking its files...";return true;
- }catch(...){exitCode_=GetLastError();if(!exitCode_)exitCode_=ERROR_GEN_FAILURE;status_=gameIndex_?L"The game could not start; details in "+std::wstring(coreLogs(gameIndex_))+L"/launcher-latest.log.":std::wstring(L"The game could not start; the Logs button opens its log.");return false;}
+ }catch(...){exitCode_=GetLastError();if(!exitCode_)exitCode_=ERROR_GEN_FAILURE;status_=L"The game could not start; the Logs button opens its log.";return false;}
 }
 void Backend::inspectGame(){
  if(!process_)return;
@@ -1113,7 +1093,7 @@ void Backend::poll(){
  if(!process_)return;
  const DWORD wait=WaitForSingleObject(process_,0);
  if(wait==WAIT_OBJECT_0){DWORD code=ERROR_GEN_FAILURE;if(!GetExitCodeProcess(process_,&code))code=ERROR_GEN_FAILURE;CloseHandle(process_);process_=nullptr;processId_=0;gameWindow_=nullptr;gameExecutable_.clear();stopping_=false;exitCode_=code;
-  status_=mk3Native_?(code==0?L"MK3 closed.":L"MK3 closed with an error; the Logs button opens its log."):nativePlayable_?(code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log."):nativeExperiment_?(code==0?(nativeLiveExperiment_?L"Native live test closed.":L"Native test closed."):L"Native test closed with an error; see logs/native-experiment-latest.log."):code==0?L"Game closed.":gameIndex_?L"The game closed with an error; details in "+std::wstring(coreLogs(gameIndex_))+L"/launcher-latest.log.":std::wstring(L"The game closed with an error; the Logs button opens its log.");
+  status_=mk3Native_?(code==0?L"MK3 closed.":L"MK3 closed with an error; the Logs button opens its log."):nativePlayable_?(code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log."):nativeExperiment_?(code==0?(nativeLiveExperiment_?L"Native live test closed.":L"Native test closed."):L"Native test closed with an error; see logs/native-experiment-latest.log."):code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log.";
   fightersEnd_={};drawFighters();   // the session may have left new poses
   if(fightersProcess_)status_+=L" Building "+std::wstring(artName)+L" for "+std::to_wstring(fightersPoses_)+L" new poses in the background.";
   return;}
