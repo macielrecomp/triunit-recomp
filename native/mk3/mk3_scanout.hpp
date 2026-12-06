@@ -190,34 +190,8 @@ struct Scanout {
             soft |= code != wide_pens[i];
             wide_frame[i] = 0xff000000u | (code < 0x8000 ? colours[code] : (code & 0xf0000) == kWideColour ? Rgb(faded(code & 0x7fff)) : code == kWideSentinel ? 0xff00ffu : 0u);
         }
-        // A far backdrop's soft sides (mk3::Wide::SoftBackdrop): per margin and line the average colour of its soft
-        // pixels (the line's last columns), blurred over kSoftRows lines up and down among the lines that have them, and
-        // dimmed from the line's innermost soft pixel (all of it) to 45% a margin's width further out.
-        if (soft) for (int side = 0; side < 2; ++side) {
-            const int first = side ? mk5wide::kWideMargin + mk5wide::kVisible : 0, last = first + mk5wide::kWideMargin;
-            std::vector<std::array<unsigned, 4>> line(size_t(kFrameHeight), std::array<unsigned, 4>{});   // r, g, b sums and count
-            std::vector<int> inner(size_t(kFrameHeight), -1);
-            for (int y = 0; y < kFrameHeight; ++y)
-                for (int x = first; x < last; ++x) if (const size_t i = size_t(y) * kWideWidth + size_t(x); wide_pens[i] & kWideSoftFlag) {
-                    const uint32_t p = wide_frame[i];
-                    line[size_t(y)][0] += p >> 16 & 255; line[size_t(y)][1] += p >> 8 & 255; line[size_t(y)][2] += p & 255; ++line[size_t(y)][3];
-                    if (side ? inner[size_t(y)] < 0 : true) inner[size_t(y)] = x;   // nearest the arcade's columns
-                }
-            for (int y = 0; y < kFrameHeight; ++y) {
-                if (!line[size_t(y)][3]) continue;
-                std::array<unsigned, 3> sum{};
-                unsigned n = 0;
-                for (int dy = -mk5wide::kSoftRows; dy <= mk5wide::kSoftRows; ++dy)
-                    if (const int at = y + dy; at >= 0 && at < kFrameHeight && line[size_t(at)][3]) {
-                        for (size_t c = 0; c < 3; ++c) sum[c] += line[size_t(at)][c] / line[size_t(at)][3];
-                        ++n;
-                    }
-                for (int x = first; x < last; ++x) if (const size_t i = size_t(y) * kWideWidth + size_t(x); wide_pens[i] & kWideSoftFlag) {
-                    const unsigned away = unsigned(std::abs(x - inner[size_t(y)])), light = 256 - 141 * std::min(away, unsigned(mk5wide::kWideMargin)) / unsigned(mk5wide::kWideMargin);
-                    wide_frame[i] = 0xff000000u | (sum[0] / n * light >> 8) << 16 | (sum[1] / n * light >> 8) << 8 | (sum[2] / n * light >> 8);
-                }
-            }
-        }
+        // A far backdrop's soft sides (mk3::Wide::SoftBackdrop): the plane's own columns, mirrored, shown out of focus.
+        if (soft) mk5wide::SoftBackdropSides(wide_frame.data(), unsigned(kFrameHeight), [&](size_t i) { return (wide_pens[i] & kWideSoftFlag) != 0; });
         // A page with soft sides whose margins already hold what each arcade line ends in (the game filled it whole: a
         // finisher's white flash, a wipe, black) is shown as it is.
         bool filled = wide_soft_work;

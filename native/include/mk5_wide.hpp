@@ -173,6 +173,31 @@ template<class Touched> void SoftMargins(uint32_t* frame,unsigned height,bool jo
         }
     }
 }
+// A far backdrop's soft sides (MK3: mk3::Wide::SoftBackdrop marks the margin pixels past the plane's edge and gives them
+// the plane's own columns, mirrored about that edge), shown out of focus: the sky goes on with the picture's own outline
+// and colours, and no object can be read twice. Each soft pixel is the mean of the soft pixels in a square around it (1
+// pixel each way beside the arcade's columns, one more every 3 columns out, kSoftRows at the most), dimmed from all of
+// it beside the picture to 45% at the screen's edge. soft(index): the pixel is one. frame: as SoftMargins'.
+template<class Soft> void SoftBackdropSides(uint32_t* frame,unsigned height,Soft&& soft){
+    constexpr int M=kWideMargin;const int H=int(height);
+    std::vector<std::array<uint32_t,4>> sum(size_t(M+1)*size_t(H+1));   // r, g, b and count of the soft pixels above and to the left
+    const auto at=[&](int y,int x)->std::array<uint32_t,4>&{return sum[size_t(y)*size_t(M+1)+size_t(x)];};
+    for(int side=0;side<2;++side){
+        const int first=side?M+kVisible:0;
+        for(int y=0;y<H;++y)for(int x=0;x<M;++x){
+            const size_t i=size_t(y)*kLayerWidth+size_t(first+x);const bool s=soft(i);const uint32_t p=s?frame[i]:0,v[4]={p>>16&255,p>>8&255,p&255,s};
+            for(size_t c=0;c<4;++c)at(y+1,x+1)[c]=v[c]+at(y,x+1)[c]+at(y+1,x)[c]-at(y,x)[c];
+        }
+        if(!at(H,M)[3])continue;
+        for(int y=0;y<H;++y)for(int x=0;x<M;++x)if(const size_t i=size_t(y)*kLayerWidth+size_t(first+x);soft(i)){
+            const int k=side?x:M-1-x,r=std::min(kSoftRows,1+k/3);   // k: columns from the arcade's edge
+            const int x0=std::max(x-r,0),x1=std::min(x+r+1,M),y0=std::max(y-r,0),y1=std::min(y+r+1,H);
+            const auto box=[&](size_t c){return at(y1,x1)[c]-at(y0,x1)[c]-at(y1,x0)[c]+at(y0,x0)[c];};
+            const uint32_t n=box(3),light=256-141u*unsigned(k)/unsigned(M);
+            frame[i]=0xff000000u|(box(0)/n*light>>8)<<16|(box(1)/n*light>>8)<<8|(box(2)/n*light>>8);
+        }
+    }
+}
 // A picture that stops up to short_most columns short of the arcade's edge on a straight edge, on either side: kStraight
 // lines or more end short, 9 in 10 of them at one column (a picture narrower than the screen: the power-on advisory's
 // bars in MK3, a story picture in MK2). Its soft side starts where it ends (SoftMargins, join). Dark ragged ends (doors

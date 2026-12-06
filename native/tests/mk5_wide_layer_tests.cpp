@@ -10,6 +10,8 @@
 // A build the game drops (mk5wide::Layer::StartFrame): its margins stay only beside the picture it drew.
 // A picture that ends short of the arcade's edge on a straight edge (mk5wide::StraightEnd) has its soft side start where
 // it ends (SoftMargins, join); art with ragged dark ends does not.
+// A far backdrop's soft sides (mk5wide::SoftBackdropSides): out of focus among themselves only, dimmed towards the
+// screen's edge; every other pixel stays.
 // The acceptance's flash advisory (mk5wide::Flash): a block that shows in a margin for one frame of a standing picture is
 // listed; a texture that scrolls and a block that flashes in the arcade's columns too are not.
 #include "../include/mk5_wide.hpp"
@@ -121,6 +123,21 @@ void straight(){
     for(unsigned y=0;y<H;++y)for(int x=kWideMargin+kVisible-kShortBy;x<W;++x)
         need(picture[size_t(y)*W+size_t(x)]&0xffffffu,"no black column between a short picture and its soft side");
 }
+void backdrop(){
+    constexpr unsigned H=40;constexpr uint32_t kGrey=0xff808080u,kArt=0xffffffffu;
+    std::vector<uint32_t> f(size_t(W)*H,kArt);   // the left margin soft and grey, but for one pixel of a nearer layer and a bright soft spot
+    const size_t nearer=size_t(20)*W+size_t(kWideMargin-2);
+    const auto soft=[&](size_t i){return int(i%W)<kWideMargin&&i!=nearer;};
+    for(size_t i=0;i<f.size();++i)if(soft(i))f[i]=kGrey;
+    for(int y=18;y<23;++y)for(int x=28;x<33;++x)f[size_t(y)*W+size_t(x)]=0xffff8080u;
+    const auto before=f;SoftBackdropSides(f.data(),H,soft);
+    for(size_t i=0;i<f.size();++i)if(!soft(i))need(f[i]==before[i],"a soft side leaves every other pixel as it was");
+    need(f[size_t(20)*W+size_t(kWideMargin-1)]==kGrey,"beside the picture a soft pixel keeps its colour: a nearer layer's pixel is not mixed in");
+    need(f[size_t(5)*W]==0xff3b3b3bu,"a soft side is dimmed to 45% at the screen's edge");
+    const auto red=[&](int y,int x){return f[size_t(y)*W+size_t(x)]>>16&255;};
+    const auto dim=[](int x){return 128u*(256-141u*unsigned(kWideMargin-1-x)/unsigned(kWideMargin))>>8;};   // the grey there
+    need(red(20,30)>dim(30)&&red(20,30)<dim(30)*3/2&&red(20,38)>dim(38),"a soft side is out of focus: a bright spot is spread over the pixels around it");
+}
 void flash(){
     constexpr unsigned H=254;
     const auto frame=[&](int scroll,bool margin_block,bool centre_block){
@@ -158,10 +175,10 @@ void record(){
 }
 
 int main(){
-    try{check(false);check(true);texture();offset();dropped();straight();flash();record();}
+    try{check(false);check(true);texture();offset();dropped();straight();backdrop();flash();record();}
     catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("wide layer: a line goes on from its own art, flat and dithered, with and without a nearer layer over its ends; "
-                "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; a short picture's soft side starts where it ends; "
+                "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; a short picture's soft side starts where it ends; a far backdrop's soft side is out of focus and dimmed; "
                 "a margin that flashes alone is listed; the draw record survives a load of its own moment only\n");
     return 0;
 }

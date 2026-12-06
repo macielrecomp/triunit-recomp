@@ -653,16 +653,21 @@ private:
     }
     // A far backdrop narrower than the wide screen (a skyline, a sky: a picture the size of the arcade's screen that
     // hardly scrolls): where its lines end on one straight edge in a margin, the margin past it has no art of the
-    // plane. Those lines go on soft: each margin pixel past the edge is marked kSoft, in the plane's own place in the
-    // draw order (anything nearer is drawn over it), holding the line's last four columns' pens; the scanout shows them
-    // as their average colour, blurred over the lines around and dimmed towards the screen's edge
-    // (Scanout::PresentWide). Nothing of the picture is copied: no object can appear twice.
+    // plane. There the plane goes on soft: each margin pixel past the edge is marked kSoft, in the plane's own place in
+    // the draw order (anything nearer is drawn over it), and holds the pen of the plane's own pixel as far inside the
+    // edge as it is outside (the picture mirrored about its edge; where that is no pixel of the plane, the margin pixel
+    // stays as it was). The scanout shows them out of focus and dimmed towards the screen's edge (mk5wide::SoftBackdropSides): the
+    // sky keeps the picture's own outline and colours and no object can be read twice. (Up to v0.20.0 a line went on in
+    // its end's colour: a red block with a straight top beside the rooftop's cloud; the user chose this on comparison
+    // sheets, 06/12/2026.)
     // A line counts when the plane's own pixels cover three quarters of the arcade's columns or more (a backdrop's
     // line, not an object's) and none of its draws reaches past the measured canvas on that side; a side counts with
     // kPicture such lines or more, 9 in 10 of them on a straight edge: a column, give or take one, where kPicture
     // lines or more end (a backdrop made of two pictures, one above the other, has two).
     // On a side that counts, every line of the plane that ends on that straight edge goes on, whatever it covers: a
     // picture's top can be a cloud over half the screen (the rooftop's red sky), cut by the same edge as the rest.
+    // A line of the plane that does not end on such an edge (the cloud's stepped top, further in) takes the mirror too,
+    // about the edge most lines end on; a pixel of the plane's own in the margin stays.
     // before: the layer's serial before the plane's draws (a later one: the plane's own pixel).
     void SoftBackdrop(uint32_t before) {
         constexpr int kOrigin = mk5wide::kReach, W = mk5wide::kLayerWidth, kFirst = mk5wide::kWideMargin, kLast = mk5wide::kWideMargin + mk5wide::kVisible - 1;
@@ -687,14 +692,16 @@ private:
                 continue;
             }
             layer.Draw(mk5wide::Kind::continued, side ? kLast + 1 : 0, side ? W : kFirst);
+            int most = 0;   // the edge most lines end on
+            for (int c = 1; c < W - 1; ++c) if (ends[size_t(c)] > ends[size_t(most)]) most = c;
             for (size_t y = page; y < page + 256; ++y) {
-                const int e = edge(y, false);
                 const size_t row = y * size_t(W);
-                if (e < 0 || !straight(e) || layer.written[row + size_t(e)] <= before) continue;
-                for (int L = side ? std::max(e + 1, kLast + 1) : std::min(e - 1, kFirst - 1), k = 0; L >= 0 && L < W; L += side ? 1 : -1, ++k) {
-                    int from = side ? e - (k & 3) : e + (k & 3);
-                    if (layer.written[row + size_t(from)] <= before) from = e;
+                int about = edge(y, false);   // the line's own edge when it ends on one
+                if (about < 0 || !straight(about) || layer.written[row + size_t(about)] <= before) about = most;
+                for (int L = side ? std::max(about + 1, kLast + 1) : std::min(about - 1, kFirst - 1); L >= 0 && L < W; L += side ? 1 : -1) {
+                    const int from = 2 * about - L;
                     const size_t to = row + size_t(L);
+                    if (from < 0 || from >= W || layer.written[row + size_t(from)] <= before || layer.written[to] > before) continue;
                     layer.pens[to] = layer.pens[row + size_t(from)]; layer.fixed[to] = kSoft;
                     if (!layer.blood.empty()) layer.blood[to] = 0;
                     layer.Stamp(to);

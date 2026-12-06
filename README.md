@@ -187,14 +187,15 @@ keeps its whole-line raster and is not stretched.
 - **Drawn by the game itself.** The picture gains 67 columns on each side,
   filled with what the game draws there: scenery, fighters, projectiles and
   blood, each layer with its own parallax. Nothing is stretched, mirrored or
-  repeated, and the pixel's shape does not change.
+  repeated (the soft sides below apart), and the pixel's shape does not change.
 - **The game does not change.** Frames, RAM, cycles and audio are identical
   with widescreen on and off, and the 400 centre columns are the arcade's
   picture away from an arena's ends.
 - **Full to the edges.** At an arena's end the wide picture stops with the
   arena's art, so the sides stay full; far backdrops stop at their own ends.
   In Mortal Kombat 3 a far backdrop the size of the 4:3 screen (a skyline, a
-  sky) gets soft sides in the colours of its own edge.
+  sky) goes on soft to the edges: its own picture mirrored about its end and
+  shown out of focus and dimmed, so no object can be read twice.
 - **Narrow layers go on to the edges.** A far layer whose art is narrower than
   the wide picture (a sky, a wall) has each of its lines continued to the
   screen's edge in the line's own colours, under whatever passes in front of
