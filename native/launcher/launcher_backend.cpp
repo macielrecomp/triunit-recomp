@@ -461,7 +461,7 @@ std::wstring Backend::fightersNote()const{
  }
  if(fightersHeld_)return L"Paused: RESUME on the Play page builds the "+std::to_wstring(fightersProgress().left)+L" poses left in "+artName+L".";
  if(fightersFailed_)return L"New poses were not drawn; see logs/fighters-8x.log (PREPARE "+artTitle()+L" below?).";
- return fightersEnd_[size_t(gameIndex_)]==2?L"This game's "+std::wstring(artName)+L" reached 2 GB: new poses stay at 4x.":L"";
+ return fightersEnd_[size_t(gameIndex_)]==2?std::wstring(artName)+L" keeps 10 GB of this disk free: until there is more room, new poses stay at 4x.":L"";
 }
 // shortcut: the queue's total restarts with each launcher and after each game, so done counts only since then.
 Backend::FightersProgress Backend::fightersProgress()const{

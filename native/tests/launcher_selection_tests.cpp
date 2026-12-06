@@ -247,7 +247,7 @@ int wmain(int argc,wchar_t** argv){
     verify(!app.backend.drawingFighters()&&fs::is_empty(root/L"fighters_8x/mk1/pending")&&fs::is_empty(root/L"fighters_8x/mk2/pending"),"both folders were drawn, one run after the other");
     verify(app.backend.fightersNote().empty(),"MK1's note has nothing to say");
     {const auto p=app.backend.fightersProgress();verify(p.state==P::ready&&p.done==2&&p.total==2&&p.full&&p.shown==100,"the Play page says the poses are ready and a folder is full");}
-    app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(L"2 GB")!=std::wstring::npos,"MK2's note says its folder is full");app.backend.selectGame(0,false);
+    app.backend.selectGame(1,false);verify(app.backend.fightersNote().find(L"10 GB")!=std::wstring::npos,"MK2's note says the disk is at its reserve");app.backend.selectGame(0,false);
     {for(const auto* game:{L"mk1",L"mk3"}){fs::create_directories(root/L"fighters_8x"/game/L"pending");std::ofstream(root/L"fighters_8x"/game/L"pending/a.layer")<<"x";}
      Backend other(root);other.selectGame(2,false);other.drawFighters();
      verify(other.drawingFighters()&&other.fightersProgress().game==2,"the queue starts with the selected game's folder, not always MK1's");}

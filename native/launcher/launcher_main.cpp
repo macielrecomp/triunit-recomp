@@ -1096,7 +1096,7 @@ struct App {
                 +L"  /  "+(p.minutes?L"about "+time+L" left":std::wstring(L"timing the first pose..."))+(p.shown<0?L"  /  PLAY pauses it until the game closes.":L"  /  PLAY pauses it.")
             :p.state==P::paused?played+std::to_wstring(p.left)+L" poses left: drawing resumes when the game closes."
             :p.state==P::held?played+std::to_wstring(p.left)+L" poses left, shown at 4x until drawn  /  RESUME draws them."
-            :p.state==P::ready?std::to_wstring(p.done)+L" new poses in "+artName+L"."+(p.full?L" A game's "+std::wstring(artName)+L" reached 2 GB: its new poses stay at 4x.":L"")
+            :p.state==P::ready?std::to_wstring(p.done)+L" new poses in "+artName+L"."+(p.full?L" Less than 10 GB free on this disk: the other new poses stay at 4x.":L"")
             :fightersNote;
         const float split=r.w*.56f,fraction=p.shown>=0?float(p.shown)/100.f:p.total?float(p.done)/float(p.total):0;
         g.text(fit(title,13,split-30),r.x+18,r.y+9,13,gold,1);

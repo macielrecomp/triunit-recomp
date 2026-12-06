@@ -288,9 +288,9 @@ not change.
   shortly after the last pose is drawn. Closing the app while poses are being
   drawn asks whether to finish them first: the app then waits minimized and
   closes by itself.
-- **Disk and memory are bounded.** Each game's pictures take at most 2 GB
-  (about 200 KB a pose); at that limit no more are drawn and nothing is
-  deleted. A game keeps at most 512 MB of pictures in memory.
+- **Disk and memory are bounded.** The pictures (about 200 KB a pose) grow
+  while the disk has more than 10 GB free; below that no more are drawn and
+  nothing is deleted. A game keeps at most 512 MB of pictures in memory.
 - **It needs files that are not part of this project.** **PREPARE HI-RES ART**
   on *Settings > Utilities* (or, in a terminal,
   `python tools/setup/setup.py --fighters-8x`) needs Python 3.12 or 3.13 (the

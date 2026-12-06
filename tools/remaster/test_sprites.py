@@ -26,10 +26,11 @@ class Exchange(unittest.TestCase):
             self.assertEqual(sprites.convert(folder), 1)                              # no networks: plain bicubic, same size
             self.assertEqual(np.asarray(Image.open(Path(folder) / '00000000000000ab.png')).shape, rgba.shape)
             (pending / '00000000000000cd.layer').write_bytes(np.array([sprites.MAGIC, w, h], '<u4').tobytes() + argb.tobytes())
-            self.assertEqual(sprites.convert(folder, limit=sprites.used(folder)), 0)   # a full folder: nothing drawn, nothing deleted
+            self.assertEqual(sprites.convert(folder, reserve=1 << 62), 0)             # a disk at its reserve: nothing drawn, nothing deleted
+            self.assertFalse(sprites.room(folder, 1 << 62))
             self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ['00000000000000ab.png', 'pending'])
             self.assertEqual(len(list(pending.iterdir())), 2)
-            self.assertEqual(sprites.convert(folder, limit=sprites.used(folder) + 1), 1)   # room for one: it is drawn, then the folder is full
+            self.assertEqual(sprites.convert(folder, reserve=0), 1)                   # room again: it is drawn
         k = sprites.KEEP
         self.assertEqual(rgba.shape, ((h + 2 * k) * 8, (w + 2 * k) * 8, 4))
         self.assertTrue((rgba[:, :, :3] <= rgba[:, :, 3:]).all())                    # colour times coverage
