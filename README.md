@@ -577,7 +577,10 @@ point of its program where it stopped.
 |---------|--------|
 | **Linux and macOS versions** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). Today the video, input and build are Windows-only. |
 
-Already shipped, most recent first: the light behind the Dead Pool's air
+Already shipped, most recent first: Hi-Res Art prepared from the launcher
+(**PREPARE HI-RES ART**) with a queue that starts at the selected game, Mortal
+Kombat 3's widescreen sky margins drawn from the sky itself, out of focus, no
+dark line at the margin seams under the 4x filter, the light behind the Dead Pool's air
 vents (Mortal Kombat II Remastered) and a widescreen floor that stays on its
 wall in Mortal Kombat 3, two more causes of a Mortal Kombat
 session that closed on its own fixed (the joystick read that lands on the
