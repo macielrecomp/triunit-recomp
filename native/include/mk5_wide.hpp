@@ -539,13 +539,18 @@ struct Layer {
     // covers kPicture whole lines by itself (a bridge over a sky of clouds). arena: the build before had one. It tells
     // an attract demo's fight from the attract's other screens (the game's mode word is the same).
     bool scene=false,wider=false,arena=false;std::array<bool,2> page_soft{};int wide_lines=0;   // wide_lines: this build's, not state
+    // Set by the game before each build (MK2; this build's, not state). screen: the game's camera limits are a screen's: no
+    // far plane makes it an arena (scene), and its sides are soft (a tower's sky only the size of the arcade screen).
+    // stage: a stage's finishing move, the arena's own scenes outside the fight's modes: its sides are never soft, and the
+    // page's background shows in its margins as in its own columns (open).
+    bool screen=false,stage=false;
     int arena_lines=kSliver;   // the lines that make an arena (the game's configuration; MK3 counts kPicture by itself)
     // A scenery layer's band, measured from its staged draws; slot: its far plane's scroll slot (-1: none).
     void Measured(int slot,int camera,Band&& band){
         int narrow=0;
         for(const auto& r:band.rows)narrow+=r.left>kWideMargin-kSliver&&r.right<kWideMargin+kVisible+kSliver;
         wide_lines+=std::max(int(band.full)-narrow,0);wider|=wide_lines>=arena_lines;
-        if(slot>=0){scene|=band.full>=kPicture;Learn(unsigned(slot),camera,band);}
+        if(slot>=0){scene|=!screen&&band.full>=kPicture;Learn(unsigned(slot),camera,band);}
         if(!band.rows.empty())bands.push_back(std::move(band));
     }
     std::array<uint32_t,2> page_cleared_at{};   // the serial of each page's last clear (Mirror): a later pixel is art
@@ -899,7 +904,7 @@ struct Layer {
         if(!(start&511)&&count&&!(count&511)){
             Draw(Kind::clear,0,kLayerWidth);
             for(size_t row=start>>9;row<(start+count)>>9;++row){
-                const size_t p=(row>>8)&1;page_cleared_at[p]=serial;page_shift[p]=0;page_whole[p]=false;page_soft[p]=true;
+                const size_t p=(row>>8)&1;page_cleared_at[p]=serial;page_shift[p]=0;page_whole[p]=false;page_soft[p]=!stage;
                 clear_pen[row]=vram[row*512];PlainRow(row,vram);
                 for(size_t L=row*kLayerWidth;L<(row+1)*kLayerWidth;++L)Stamp(L);
             }
@@ -993,10 +998,10 @@ struct Layer {
         if(builds!=ended){ended=builds;idle=0;released=false;}
         else if(!idle++)idle_serial=serial;
         else if(idle>=kIdle&&serial!=idle_serial&&!released){
-            released=true;page_shift={};page_whole={};page_soft={true,true};shift=0;whole=fight=arena=wider=false;
+            released=true;page_shift={};page_whole={};page_soft.fill(!stage);shift=0;whole=fight=arena=wider=false;
         }
         if(released)return;
-        Open();MaskBands();
+        Open();open|=stage;MaskBands();   // a stage's finish: the page's background is its scenes' own (the pit's floor growing over it)
         const uint32_t start=page_start[page];
         for(size_t row=size_t(page)*256;row<size_t(page)*256+256;++row){
             const size_t base=row*kLayerWidth;bool full=true;
@@ -1015,7 +1020,7 @@ struct Layer {
                 filled=Shown(at)&&(written[at]>page_cleared_at[page]||pens[at]==pens[edge]);
             }
         }
-        page_soft[page]=!fight&&!scene&&!filled;
+        page_soft[page]=!fight&&!scene&&!stage&&!filled;
     }
     // Save-state fields (W5): the layer and the pages' facts.
     template<class A> void LayerFields(A& a){a(pens,blood,fixed,written,serial,page_start,cleared,page,bands,clear_pen,booked,rom_palette,shift,page_shift,held,limits,ratio,ratio_limits,whole,page_whole,bound,want,span,fight,scene,page_soft,page_cleared_at,arena,wider,released);

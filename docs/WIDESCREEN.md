@@ -148,6 +148,11 @@ centre does, and only there:
   margins are masked with the build they belonged to (a build of the wide window's own picture cannot be compared:
   it is taken as dropped when no display interrupt ended it).
 - **Free-camera arenas.** An arena without camera limits from its start stays centred.
+- **A stage's finishing move (MK2).** The Pit's finishing move has a mode of its own (9): the fall from the bridge
+  beside a pillar, a white flash, then the pit's floor growing from a box to the whole screen over the page's
+  background. Those are the arena's own scenes: the window stays the arcade's, the margins show what the game drew
+  there, and the page's background shows in them as in the arcade's columns. Up to v0.23.0 the mode was taken for a
+  screen without an arena and its sides were soft for about two seconds (the blur reported on 07/12/2026).
 - **Attract demos.** The attract has one mode word for its demo fights and its other screens. A demo fight is told by
   two things: its camera limits are an arena's (not the ones the game gives a screen without an arena), and the last
   frame's scenery went on past the 4:3 screen (24 columns or more of a margin, on 24 lines or more, counted over all
@@ -192,6 +197,12 @@ MK3's far backdrops go on from their own picture mirrored and out of focus, *A f
   whole.
 
 ## Screens without an arena
+
+In MK2 a screen is also told by the game's camera limits (the pair it gives every screen without an arena): the Battle
+Plan tower runs in one of the fight's modes (7) under them, with a sky and the tower as far planes no wider than the
+arcade's screen. Under those limits nothing is a fight or an arena (no window offset, not even the one a fight that
+ended at camera 0 leaves held; no line continued or masked as an arena's), so the tower gets soft sides. Up to v0.23.0 it was taken for a fight, and its margins showed black blocks and
+streaks of sky while it scrolled.
 
 Menus, story and biography screens, the select screen and the like often draw nothing past the 400 columns: their
 backgrounds are single pictures the size of the 4:3 screen, or a little wider. When such a screen leaves its margins
@@ -415,8 +426,10 @@ wall, both fighters), and with `--all` `campaign-prefix`, `bonus` (five versus w
 lost match, then the attract's demo fights; both made by `tools/widescreen/mk1_tapes.py`); MK2 `finisher_replays/case00`, `case05`,
 `natural-f01-stage-a`, `lost-left` (one player loses the first match walking left: the continue and game over
 screens and the attract's arena shots after them) and `walk-red-sky` (the second match of `natural-f01-stage-a`, where both players walk together
-from wall to wall of the red-sky arena six times while its dragons fly across; inputs only,
-`tools/widescreen/mk2_tapes.py`); MK3 `fight-route` (the attract, the select screen, the tower and a first fight), `jumps-N`
+from wall to wall of the red-sky arena six times while its dragons fly across) and `tower` (the 1P campaign's start: the Battle Plan
+tower and the first round of its first fight; both inputs only, `tools/widescreen/mk2_tapes.py`). MK2 also fails when a frame of
+a stage's finishing move (mode 9, the Pit's fall in `natural-f01-stage-a`) has soft sides, or when fewer than half of the
+tower's frames have them (none of 402 in v0.23.0). MK3 replays: `fight-route` (the attract, the select screen, the tower and a first fight), `jumps-N`
 (a versus match on arena N of the game's order: both fighters walk to a wall, jump diagonally from wall to wall and
 back, then P1 punches until the round ends; inputs only, `tools/widescreen/mk3_tapes.py`), `finisher-NAME` (a
 legal finishing-move route of `tools/mk3/r1_finishes.json` from reset; `r1fin01` scrolls the arena away),

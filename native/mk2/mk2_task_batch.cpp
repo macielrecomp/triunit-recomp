@@ -233,7 +233,8 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
                     namespace w=mk2::wide;auto& layer=o.out.video.wide;
                     const auto word=[&](uint32_t bit){return int16_t(o.out.main_ram[(bit-0x01000000)/16]);};
                     const unsigned mode=uint16_t(word(w::kMode));
-                    layer.Offset(w::Shifting(mode)||w::Demo(mode,word(w::kCameraMin),word(w::kCameraMax),layer.arena,layer.fight,word(w::kCameraX)==layer.held[0]),word(w::kCameraX),word(w::kCameraMin),word(w::kCameraMax),mode!=w::kAttractMode&&!layer.Paused());
+                    layer.screen=w::Screen(word(w::kCameraMin),word(w::kCameraMax));layer.stage=mode==w::kStageFinishMode;
+                    layer.Offset((w::Shifting(mode)&&!layer.screen)||w::Demo(mode,word(w::kCameraMin),word(w::kCameraMax),layer.arena,layer.fight,word(w::kCameraX)==layer.held[0]),word(w::kCameraX),word(w::kCameraMin),word(w::kCameraMax),mode!=w::kAttractMode&&!layer.Paused()&&!layer.screen);
                     for(unsigned slot=0;slot<w::kScrollSlots;++slot)
                         layer.Velocity(slot,int32_t(ram_long(w::kScrollFirst+slot*0x20-w::kScrollVelocityGap)),int32_t(ram_long(w::kScrollFirst+w::kWorldSlot*0x20-w::kScrollVelocityGap)));
                 }

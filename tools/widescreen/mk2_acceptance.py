@@ -11,10 +11,12 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from tools.quality import run as q
 
-REPLAYS=os.environ.get('ACCEPT_REPLAYS','finisher_replays/case00,finisher_replays/case05,finisher_replays/natural-f01-stage-a,walk-red-sky,lost-left').split(',')
+REPLAYS=os.environ.get('ACCEPT_REPLAYS','finisher_replays/case00,finisher_replays/case05,finisher_replays/natural-f01-stage-a,walk-red-sky,lost-left,tower').split(',')
 ALL=['flow_replays/campaign-f10-very-easy-ending-return']
-# The mode word's fight values: 2 the fight, 6 the round's start, 7 (shifts with the fight), 3 the finisher, 5 the round's end.
-FIGHT_MODES={2,3,5,6,7}
+# The mode word's fight values: 2 the fight, 6 the round's start, 7 (shifts with the fight), 3 the finisher, 5 the round's end,
+# 9 a stage's finishing move (the Pit's fall). Under the game's screen limits (SCREEN: the Battle Plan tower, in mode 7) no
+# frame is a fight's.
+FIGHT_MODES={2,3,5,6,7,9};SCREEN=(-1280,1280)
 
 HEADER=r'''#include <algorithm>
 #include <cstring>
@@ -128,7 +130,7 @@ FRAME=r'''
                 }
                 accept_log<<"F\t"<<scanout.frames()<<"\t"<<fnv(fnv(basis,video.vram),video.palette_ram)<<"\t"<<fnv(basis,scanout.pixels())<<"\t"<<centre
                           <<"\t"<<a.shown<<"\t"<<a.sentinel<<"\t"<<a.masked<<"\t"<<a.outside<<"/"<<a.outside_real<<"\t"<<a.generated<<"\t"<<a.stale
-                          <<"\t"<<checked<<"\t"<<differ<<"\t"<<video.margin_faults<<"\t"<<floor<<"\t"<<scanout.wide_shift()<<"\t"<<floor_pairs<<"\t"<<video.wide_flown<<"\t"<<flight_cut<<"\t"<<flights<<"\t"<<(accept_wide?layer.bands_done.size():0);
+                          <<"\t"<<checked<<"\t"<<differ<<"\t"<<video.margin_faults<<"\t"<<floor<<"\t"<<scanout.wide_shift()<<"\t"<<floor_pairs<<"\t"<<video.wide_flown<<"\t"<<flight_cut<<"\t"<<flights<<"\t"<<scanout.wide_soft()<<"\t"<<(accept_wide?layer.bands_done.size():0);
                 if(accept_wide)for(const auto& b:layer.bands_done){int left=mk5wide::kWideMargin,right=mk5wide::kWideMargin;
                     for(const auto& r:b.rows){left=std::min(left,std::max(0,mk5wide::kWideMargin-std::max<int>(r.left,0)));
                         right=std::min(right,std::max(0,std::min<int>(r.right,mk5wide::kLayerWidth)-(mk5wide::kWideMargin+mk5wide::kVisible)));}
@@ -339,11 +341,18 @@ def run(all_replays,table):
                 for x in frames:
                     while limits and k<len(limits)-1 and limits[k][0]<int(x[1]):k+=1
                     yield x,(limits[k] if limits else None)
-            total=defaultdict(int);arena=defaultdict(int)
+            total=defaultdict(int);arena=defaultdict(int);before={c[0]:b for b,c in zip(limits,limits[1:])}
             for x,c in chunk(fw):
                 outside,outside_real=x[8].split('/');x=x[:8]+[outside]+x[9:];total['outside_real']+=int(outside_real)
-                fight=c is not None and c[4] in FIGHT_MODES
-                arena['frames']+=fight;arena['measured']+=fight and int(x[20])>0;arena['flight_cut']+=int(x[18]) if c is not None and c[4]==2 else 0;arena['flights']+=int(x[19])>0;total['floor']+=int(x[14]);total['shifted']+=int(x[15])!=0;total['floor_pairs']+=int(x[16])
+                fight=c is not None and c[4] in FIGHT_MODES and (c[1],c[2])!=SCREEN
+                # inside: the chunks before and after the frame are both under SCREEN (a frame takes the next chunk's state).
+                inside=c is not None and (c[1],c[2])==SCREEN and (before.get(c[0]) or c)[1:3]==SCREEN
+                total['screen_shifted']+=inside and int(x[15])!=0
+                # Soft sides (x[20]): never in a stage's finishing move (mode 9); the tower (mode 7 under SCREEN) has them.
+                tower=inside and c[4]==7
+                total['stage_frames']+=c is not None and c[4]==9;total['stage_soft']+=c is not None and c[4]==9 and x[20]=='1'
+                total['tower_frames']+=tower;total['tower_soft']+=tower and x[20]=='1'
+                arena['frames']+=fight;arena['measured']+=fight and int(x[21])>0;arena['flight_cut']+=int(x[18]) if c is not None and c[4]==2 else 0;arena['flights']+=int(x[19])>0;total['floor']+=int(x[14]);total['shifted']+=int(x[15])!=0;total['floor_pairs']+=int(x[16])
                 for k,v in zip(('centre','shown','sentinel','masked','outside','generated','stale','checked','differ'),x[4:13]):
                     total[k]+=int(v)
                     if fight:arena[k]+=int(v)
@@ -352,6 +361,9 @@ def run(all_replays,table):
             if arena['sentinel']:bad.append(f"3: a fight frame shows {arena['sentinel']} margin pixels no draw wrote")
             if total['outside'] or total['generated'] or arena['stale']:bad.append('4: a margin pixel does not belong to a draw meant to cover its column')
             if total['differ'] or not total['checked']:bad.append(f"5: parallax checked {total['checked']}, differ {total['differ']}")
+            if total['screen_shifted']:bad.append(f"a frame under the screen limits has an offset window ({total['screen_shifted']})")
+            if total['stage_soft']:bad.append(f"a stage's finishing move (mode 9) has soft sides ({total['stage_soft']} of {total['stage_frames']} frames)")
+            if total['tower_soft']*2<total['tower_frames']:bad.append(f"the tower (mode 7 under the screen limits) has soft sides in {total['tower_soft']} of {total['tower_frames']} frames")
             if faults:bad.append(f'the shadow pass faulted {faults} times')
             if arena['flight_cut']:bad.append(f"15: a far object's flight started or ended inside the wide picture ({arena['flight_cut']} times)")
             if total['floor']:bad.append(f"13: the floor moved under a wide camera standing on its limit ({total['floor']} of {total['floor_pairs']} builds)")
@@ -360,7 +372,7 @@ def run(all_replays,table):
             for x,c in chunk(fw):
                 if c is None:break
                 _,low,high,camera,mode=c
-                for band in x[21:]:
+                for band in x[22:]:
                     layer,left,right=map(int,band.split(':'))
                     c=coverage.setdefault((low,high,layer),[low,high,layer,0,camera,camera,67,67])
                     c[3]+=1;c[4]=min(c[4],camera);c[5]=max(c[5],camera);c[6]=min(c[6],left);c[7]=min(c[7],right)
@@ -391,8 +403,8 @@ def run(all_replays,table):
             if bad:   # where: the first frames with a margin fault, with their live chunk's camera, limits and mode
                 shown=0
                 for x,c in chunk(fw):
-                    if c is not None and c[4] in FIGHT_MODES and (int(x[6]) or int(x[10])) and shown<12:
-                        shown+=1;print(f'  frame {x[1]}: sentinel {x[6]} stale {x[10]} layers {x[21:]} chunk {c[1:]}')
+                    if c is not None and c[4] in FIGHT_MODES and (c[1],c[2])!=SCREEN and (int(x[6]) or int(x[10])) and shown<12:
+                        shown+=1;print(f'  frame {x[1]}: sentinel {x[6]} stale {x[10]} layers {x[22:]} chunk {c[1:]}')
             print(f'MK2 {name}:','FAIL' if bad else 'PASS',{'frames':len(fw),'faults':faults,**total,'fight_frames':arena['frames'],'fight_measured':arena['measured'],
                    'fight_sentinel':arena['sentinel'],'fight_stale':arena['stale'],'flown':int(fw[-1][17]) if fw else 0,'flight_frames':arena['flights'],'flight_cut':arena['flight_cut'],**record})
             if coverage:table(f'MK2 {name}: edge coverage (camera from the live chunk)',list(coverage.values()))

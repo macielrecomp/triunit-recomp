@@ -73,6 +73,12 @@ constexpr unsigned kScrollSlots=9,kWorldSlot=7;constexpr uint32_t kScrollVelocit
 static_assert(kScrollFirst+kWorldSlot*0x20+16==kCameraX && kScrollFirst+(kScrollSlots-1)*0x20+16==kScrollLast,"MK2 scroll layout");
 constexpr unsigned kShiftModes=(1u<<2)|(1u<<6)|(1u<<7),kAttractMode=1;constexpr int kScreenMin=-1280,kScreenMax=1280;
 inline bool Shifting(unsigned mode){return mode<16&&(kShiftModes>>mode&1);}
+// The game's camera limits for a screen without an arena (the Battle Plan tower runs in the fight's mode 7 under them):
+// nothing under them is a fight or an arena, whatever the mode word says (mk5wide::Layer::screen).
+inline bool Screen(int low,int high){return low==kScreenMin&&high==kScreenMax;}
+// The mode of a stage's finishing move (seen in the Pit: the fall from the bridge, the white flash and the pit's floor
+// growing over the screen): the arena's own scenes, outside the fight's modes; never soft sides (mk5wide::Layer::stage).
+constexpr unsigned kStageFinishMode=9;
 constexpr unsigned kAfterModes=(1u<<3)|(1u<<5);
 inline bool Demo(unsigned mode,int low,int high,bool arena,bool fight,bool still){   // still: the camera stands where the fight left it
     return (mode==kAttractMode?arena||(fight&&still):mode<16&&(kAfterModes>>mode&1)&&(arena||fight))&&

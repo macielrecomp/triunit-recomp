@@ -35,4 +35,12 @@ def lost(source='finisher_replays/natural-f01-stage-a',start=660,end=7120):
     return {**{key:data[key] for key in IDENTITY},'request_rows':rows,'end_frame':end}
 
 
-MADE={'walk-red-sky':walk,'lost-left':lost}
+def tower(source='flow_replays/campaign-f10-very-easy-ending-return',end=1700):
+    """The campaign's start: player 1's choice, the Battle Plan tower (mode 7 under the game's screen limits, frames
+    484 to 903) and the first round of its first fight."""
+    data=json.loads((ROOT/'tools/mk2'/f'{source}.json').read_text())
+    return {**{k:v for k,v in data.items() if k not in('request_rows','snapshot_frames')},
+            'request_rows':[row for row in data['request_rows'] if row[0]<=end*FRAME],'end_frame':end}
+
+
+MADE={'walk-red-sky':walk,'lost-left':lost,'tower':tower}
