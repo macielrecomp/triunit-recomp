@@ -236,6 +236,7 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
                     if(!fighters.layers.empty())mk5presentation::ComposeFighterFrame4x(fighters,w,H,image);
                     else if(!backdrop.empty())mk5stage::Bicubic4x(pixels,backdrop,w,H,image);
                     else for(unsigned y=0;y<H*4;++y)for(unsigned x=0;x<w*4;++x)image.push_back(pixels[(y/4)*w+x/4]);
+                    mk5look::Stars4x(fighters.layers.empty()?backdrop:fighters.backdrop,w,H,image);
                     std::ofstream file(std::filesystem::path(std::getenv("WIDE_DUMP_DIR"))/(name+std::to_string(before)+".ppm"),std::ios::binary);
                     file<<"P6"<<char(10)<<w*4<<" "<<H*4<<char(10)<<255<<char(10);for(auto rgb:image){file.put(char(rgb>>16));file.put(char(rgb>>8));file.put(char(rgb));}
                 };

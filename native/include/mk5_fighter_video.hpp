@@ -168,6 +168,12 @@ public:
         }
     }
 
+    // A captured line's pixels a fighter covers: f(x, underlay, backdrop) may restyle the scenery under it (a look by place).
+    template<class F> void Covered(unsigned y,F&& f){
+        if(!valid_ || frame_.covered.empty())return;
+        const size_t d=size_t(y)*width_;
+        for(unsigned x=0;x<width_;++x)if(frame_.covered[d+x])f(x,frame_.underlay[d+x],frame_.backdrop[d+x]);
+    }
     void Complete(uint64_t serial,FighterFrame& output){
         if(!valid_ || rows_!=height_ || layers_.empty()){
             output.serial=0;

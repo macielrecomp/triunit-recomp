@@ -3,6 +3,7 @@
 #include "mk5_fighter_video.hpp"
 #include "mk5_blood_shade.hpp"
 #include "mk5_wide.hpp"
+#include "mk5_look.hpp"
 #include <algorithm>
 #include <array>
 #include <map>
@@ -70,6 +71,7 @@ class Mk5LiveVideo {
     // spans a ContinueMain call). A shadow draw in a slot the pass booked for another palette (the arcade has not built the
     // object, so its colours are not loaded) takes its colours from the ROM (mk5wide::Layer::Book).
     std::array<uint32_t,64> wide_palettes{};const std::vector<uint8_t>* wide_rom=nullptr;   // the program image (Layer::Book)
+    const VerifiedMk5Program* rom_program=nullptr;   // the Remastered presentation's program (RomWord)
     void WidePalettes(std::array<uint32_t,64>& to)const;
 public:
     unsigned WideDim()const;   // the game's fade right now, of 256 (mk5wide::Layer::Colour)
@@ -100,7 +102,7 @@ private:
     // Save states: gfx and blood_sprite come from the ROMs and stay with the live object.
     template<class A> friend void Fields(A& a,Mk5LiveVideo& v){
         a(v.regs,v.due,v.pending,v.data_bank,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,v.backdrop,v.fighters,v.fighter_objects,v.held_prop,
-          v.commands,v.completions,v.pixels_written,v.shift_loads,v.shift_stores);
+          v.commands,v.completions,v.pixels_written,v.shift_loads,v.shift_stores,v.look_boxes,v.look_wide_boxes);
         v.WideFields(a);
     }
     // Widescreen state (W4), with a presence mark: a session without the layer drops a file's, one with it starts over from
@@ -124,6 +126,16 @@ private:
     uint64_t FighterOwner(uint32_t caller)const;
 public:
     static constexpr uint16_t backdrop_owner=0x8000;
+    // The stage looks by place (mk5_look.hpp, Remastered): the boxes of their arts drawn on each page since its build began.
+    mk5look::Boxes look_boxes;
+    // The chains the widescreen shadow draws on its layer (WideOutside), in layer columns: with a window offset the wide
+    // frame shows them where VRAM has none (the lair's right end).
+    mk5look::Boxes look_wide_boxes;
+    void LookPage(unsigned page_row){if(!backdrop.empty()){look_boxes[(page_row>>8)&1].clear();look_wide_boxes[(page_row>>8)&1].clear();}}
+    // A word of the program ROM (the Remastered presentation's; 0 without it): the stage looks' ROM palettes (mk5_look.hpp).
+    uint16_t RomWord(uint32_t bit)const{
+        if(!rom_program || bit<0xff800000u || size_t(bit-0xff800000u)/8+1>=rom_program->bytes.size())return 0;
+        const size_t at=(bit-0xff800000u)/8;return uint16_t(rom_program->bytes[at]|rom_program->bytes[at+1]<<8);}
     std::vector<Mk5DmaCommand> commands;
     std::vector<uint64_t> completions;
     uint64_t pixels_written=0,shift_loads=0,shift_stores=0;

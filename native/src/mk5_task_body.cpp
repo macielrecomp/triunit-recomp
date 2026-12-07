@@ -67,6 +67,8 @@ bool Mk5TaskBodyRunner::pre_interrupt(uint32_t pc){
         if(video)video->BindHeldProp(s.a[8]);
         break;
     }
+    if(main_mode && video && pc==mk5widescreen::kBuilder){   // a page's build starts (after its clear): the looks' boxes
+        const auto at=(mk5widescreen::kPageOrigin-0x01000000)/16+1;video->LookPage(m.ram[at]&0x1ff);}
     if(main_mode && video && video->WideEnabled())wide_pre(pc);
     return false;
 }

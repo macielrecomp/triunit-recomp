@@ -443,7 +443,7 @@ def run(rom_directory,window=False,reference_frames=False,settings=None,audio=Fa
     files=list(dict.fromkeys(sources+foundation.HEADERS+
         [p for p in foundation.VERIFIERS if Path(p).suffix in ('.py','.json')]+[
         "native/mk2/mk2_live_host.hpp","native/mk2/mk2_live_limits.hpp","native/mk2/mk2_save_state.hpp","native/mk2/mk2_state_io.hpp","native/include/mk5_profile_presentation.hpp","native/mk2/mk2_scanout.hpp","native/include/mk5_window.hpp",
-        "native/include/mk5_crt.hpp","native/include/mk5_crt_shader.hpp","native/include/mk5_stage_bicubic.hpp", "native/include/mk5_draw_record.hpp","native/include/mk5_fighter_8x.hpp","native/include/mk5_pieces_8x.hpp","native/include/mk5_hud_8x.hpp",
+        "native/include/mk5_crt.hpp","native/include/mk5_crt_shader.hpp","native/include/mk5_stage_bicubic.hpp", "native/include/mk5_look.hpp", "native/include/mk5_draw_record.hpp","native/include/mk5_fighter_8x.hpp","native/include/mk5_pieces_8x.hpp","native/include/mk5_hud_8x.hpp",
         "native/include/mk5_scalefx.hpp","native/include/mk5_scalefx_shader.hpp",
         "native/include/mk5_video.hpp","native/include/mk5_smaa.hpp","native/include/mk5_smaa_shader.hpp",
         "native/include/mk5_smaa_upstream/AreaTex.h","native/include/mk5_smaa_upstream/SearchTex.h","native/include/mk5_smaa_upstream/SMAA.hlsl.h",

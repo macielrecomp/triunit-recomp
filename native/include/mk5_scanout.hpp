@@ -3,6 +3,7 @@
 #include "mk5_fighter_video.hpp"
 #include "mk5_blood_shade.hpp"
 #include "mk5_wide.hpp"
+#include "mk5_look.hpp"
 #include <filesystem>
 class Mk5LiveVideo;
 // RGB is sampled from live VRAM/palette at each raster edge, before DPYADR
@@ -21,6 +22,11 @@ class Mk5Scanout {
     // pixels whose actor underlay is a covered stain.
     mk5blood::Shade blood_shade,frame_shade;
     std::vector<unsigned> fighter_blood;
+    // The stage looks (mk5_look.hpp): the frame's, read at its first line (and again after a load); the arena of the last
+    // frame read and its sky at its brightest since the arena came (state: the sky's own fade has no other reference).
+    mk5look::Frame look;bool look_read=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
+    uint8_t look_arena=0;uint16_t look_sky=0;
+    void ReadLook();
     mk5presentation::FighterCapture fighter_work;
     mk5presentation::FighterFrame fighter_complete;
     // Widescreen: every VRAM column of each line, the visible ones at the centre, from the shadow pass's wide layer
@@ -38,6 +44,7 @@ class Mk5Scanout {
     bool wide_present=false;
     std::vector<int16_t> wide_source_work,wide_source;
     std::vector<uint32_t> wide_blood_work,wide_blood;
+    std::vector<uint32_t> wide_look_work,wide_look;   // a kRaw pixel's stage look (mk5_look.hpp): its colour | 0xff000000, 0: none
     // Composed when first asked for (wide_stale), so a frame nobody presents (run-ahead's held real frame, a run-ahead
     // snapshot's load) is never composed.
     mutable std::vector<uint32_t> wide_presentation_,wide_backdrop_;mutable mk5presentation::FighterFrame wide_fighters_;
@@ -52,7 +59,8 @@ class Mk5Scanout {
     template<class A> friend void Fields(A& a,Mk5Scanout& s){   // save states, the partial frame included
         a(s.width_,s.height_,s.rows_,s.frames_,s.last_frame_quanta_,s.collecting,s.scenery_visible,s.work,s.complete,
           s.backdrop_work,s.backdrop_complete,s.blood_cover,s.fighter_work,s.fighter_complete,s.blood_shade,s.frame_shade,
-          s.fighter_blood);
+          s.fighter_blood,s.look_arena,s.look_sky);
+        if constexpr(A::reading)s.look_read=false;
         s.WideFields(a);
     }
     // Widescreen state (W4) with a presence mark, kept when the session captures the wide layer: a session without it drops
@@ -60,17 +68,17 @@ class Mk5Scanout {
     template<class A> void WideFields(A& a){
         const bool enabled=wide_video!=nullptr;bool present=enabled;a(present);
         if(present)a(wide_work,wide_complete,wide_centre_work,wide_centre_,
-                     wide_source_work,wide_source,wide_blood_work,wide_blood,wide_shift_work,wide_shift_,wide_whole_work,wide_whole_);
+                     wide_source_work,wide_source,wide_blood_work,wide_blood,wide_look_work,wide_look,wide_shift_work,wide_shift_,wide_whole_work,wide_whole_);
         if constexpr(A::reading){
             draw_sampler.valid=false;
             const size_t n=size_t(kWideWidth)*height_;
-            if(!enabled){wide_work.clear();wide_complete.clear();wide_source_work.clear();wide_source.clear();wide_blood_work.clear();wide_blood.clear();}
+            if(!enabled){wide_work.clear();wide_complete.clear();wide_source_work.clear();wide_source.clear();wide_blood_work.clear();wide_blood.clear();wide_look_work.clear();wide_look.clear();}
             else if(!present){
                 wide_work.assign(n,0);wide_complete=wide_work;
                 wide_centre_work=wide_centre_=0;
-                if(wide_present){wide_source_work.assign(n,kBlank);wide_source=wide_source_work;wide_blood_work.assign(n,0);wide_blood=wide_blood_work;}
+                if(wide_present){wide_source_work.assign(n,kBlank);wide_source=wide_source_work;wide_blood_work.assign(n,0);wide_blood=wide_blood_work;wide_look_work=wide_blood_work;wide_look=wide_blood_work;}
             }
-            wide_stale=wide_present && wide_complete.size()==n && wide_source.size()==n && wide_blood.size()==n &&
+            wide_stale=wide_present && wide_complete.size()==n && wide_source.size()==n && wide_blood.size()==n && wide_look.size()==n &&
                        complete.size()==size_t(width_)*height_;
         }
     }
