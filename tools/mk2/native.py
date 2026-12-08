@@ -205,8 +205,8 @@ def read_settings(path):
     with Path(path).open('rb') as stream:raw=stream.read(8193)
     if len(raw)>8192 or b'\0' in raw:raise ValueError('Launcher Settings must be text of at most 8192 bytes')
     text=raw.decode('utf-8-sig')
-    legacy_video={'scalefx':0,'scalefxamount':100,'scanlines':0,'filter':0,'sync':1,'color':0,
-                  'brightness':100,'bezel':1,'highrefresh':0}
+    legacy_video={'scalefx':0,'scalefxamount':100,'scanlines':0,'filter':0,'sync':1,'color':1,
+                  'brightness':100,'bezel':1,'highrefresh':0,'arcade':1}
     video_defaults={**legacy_video,'fullscreen':1,'scalemode':0,'cas':0,'bilateral':0,'smaa':0}
     values={'launcher':{'fps':60,'vsync':1,'reducedmotion':0,'uivolume':0,'fullscreen':1,'videoeffects':0},
             'mk2':{**legacy_video,'audiolatency':1,'remastered':0,'gamevolume':100,'blood':1,'violence':1,'cmoscoinage':0}}
@@ -214,7 +214,7 @@ def read_settings(path):
     profiles={}
     allowed={'fps':(30,60,120,240),'vsync':(0,1),'reducedmotion':(0,1),'uivolume':range(101),'videoeffects':(0,1),
              'scalefx':(0,1),'scalefxamount':range(101),'fullscreen':(0,1),'scanlines':range(9),'filter':(0,1),'sync':range(3),
-             'color':range(3),'brightness':(80,90,100,110,120),'audiolatency':(1,2),
+             'color':range(3),'arcade':(1,),'brightness':(80,90,100,110,120),'audiolatency':(1,2),
              'remastered':(0,1),'bezel':(0,1),'highrefresh':(0,1),'gamevolume':range(101),'blood':(0,1),'violence':(0,1),'cmoscoinage':(0,1)}
     profile_allowed={**allowed,'scanlines':range(10),'filter':range(4),'scalemode':range(6),
                      'cas':range(101),'bilateral':range(101),'smaa':(0,1)}
@@ -243,6 +243,7 @@ def read_settings(path):
     game=values['mk2'];launcher=values['launcher']
     edition=profile_sections[game['remastered']]
     video={**video_defaults,**{key:game[key] for key in legacy_video},'fullscreen':launcher['fullscreen'],**profiles.get(edition,{})}
+    if all(key!='arcade' for _,key in seen) and video['color']==0:video['color']=1   # the launcher's one-time ARCADE migration
     scanlines=video['scanlines'];scalefx=video['scalefxamount'] if video['scalefx'] else 0
     filter_mode=('nearest','linear','sharp-bilinear','bicubic')[video['filter']]
     if not profiles and (scanlines>=4 or scalefx):filter_mode='nearest'
@@ -250,7 +251,7 @@ def read_settings(path):
          'MK1_FILTER':filter_mode,
          'MK1_CRT_PRESET':('off','off','off','off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor')[scanlines],
          'MK1_SYNC':('vsync','vrr','immediate')[video['sync']],
-         'MK1_COLOR':('original','vivid','warm')[video['color']],
+         'MK1_COLOR':('original','arcade','warm')[video['color']],
          'MK1_BRIGHTNESS':str(video['brightness']),'MK1_BEZEL':str(video['bezel']),
          'MK1_HIGH_REFRESH':str(video['highrefresh']),'MK1_FULLSCREEN':str(video['fullscreen']),'MK1_GAME_VOLUME':str(game['gamevolume'])}
     if profiles:

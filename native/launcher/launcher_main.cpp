@@ -1150,7 +1150,7 @@ struct App {
             r.push_back({201,L"UPSCALING FILTER",L"How the image is sampled to the output resolution.",rowList,filters,v.filter,true});
             const auto crt=crtIds();std::vector<std::wstring> crtText;for(int id:crt)crtText.push_back(mk5video::presets[size_t(id)].label);
             r.push_back({200,L"CRT AND SCANLINES",L"Beam, mask and lines of an arcade monitor.",rowList,crtText,indexOf(crt,v.scanlines),true});
-            r.push_back({207,L"COLORS",L"Optional output adjustment.",rowSegments,{L"ORIGINAL",L"VIVID",L"WARM"},v.color,true});
+            r.push_back({207,L"COLORS",L"ARCADE: the arcade monitor's curve and wider colour.",rowSegments,{L"ORIGINAL",L"ARCADE",L"WARM"},v.color,true});
             r.push_back({208,L"BRIGHTNESS",L"100% is the original output gain.",rowSlider,{},v.brightness,true,80,120,10});
             r.push_back({0,L"ADVANCED FILTERS"});
             r.push_back({255,L"SCALEFX",L"Edge reconstruction at 3x.",rowToggle,onOff(),v.scalefx,true});

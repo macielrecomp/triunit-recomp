@@ -71,14 +71,33 @@ int main(int argc,char** argv){try{
    throw std::runtime_error("HDR10 paper white or peak mapping differs");
   SetEnvironmentVariableA("MK1_HDR","force");SetEnvironmentVariableA("MK1_HDR_PAPER_WHITE","203");
   SetEnvironmentVariableA("MK1_HDR_PEAK","1000");SetEnvironmentVariableA("MK1_HDR_HIGHLIGHTS","60");
-  Mk5Window window;window.Present(image,400,254);
-  const auto deadline=GetTickCount64()+10000;std::string report;
-  do{window.Pump();report=window.presentation_json();Sleep(5);}
-  while(report.find("\"hdr_validation_frames\":1")==std::string::npos&&GetTickCount64()<deadline);
+  std::string report;
+  {
+   Mk5Window window;window.Present(image,400,254);
+   const auto deadline=GetTickCount64()+10000;
+   do{window.Pump();report=window.presentation_json();Sleep(5);}
+   while(report.find("\"hdr_validation_frames\":1")==std::string::npos&&GetTickCount64()<deadline);
+  }
   for(const auto* field:{"\"hdr\":\"hdr10\"","\"hdr_validation_frames\":1","\"hdr_validation_mismatches\":0",
                          "\"gpu_validation_mismatches\":0","\"hdr_paper_nits\":203","\"hdr_peak_nits\":1000","\"hdr_highlights\":0.6"})
    if(report.find(field)==std::string::npos)throw std::runtime_error("HDR10 presentation differs: "+report);
   std::cout<<"PASS DX12 HDR10 encode matches the CPU reference\n";
+  // ARCADE (08/12/2026): white stays at paper white even when paper = peak (a 240-nit monitor), black at 0; in SDR the
+  // 32 grays stay distinct and in order; the HDR pass of the game picture equals its CPU reference.
+  if(mk5hdr::encode(0xffffff,{203,1000,0,2.4f},true)!=gray(203)||mk5hdr::encode(0xffffff,{240,240,0,2.4f},true)!=gray(240)||
+     mk5hdr::encode(0,{203,1000,0,2.4f},true)!=3u<<30)throw std::runtime_error("ARCADE HDR10 paper white differs");
+  const auto level=[](unsigned i){const float c=float((i<<3)|(i>>2))/255;return std::lround(mk5color::apply({c,c,c},1,1)[0]*255);};
+  for(unsigned i=1;i<32;++i)if(level(i)<=level(i-1))throw std::runtime_error("ARCADE merges or reorders the grays");
+  SetEnvironmentVariableA("MK1_COLOR","arcade");SetEnvironmentVariableA("MK1_HDR_HIGHLIGHTS","0");
+  {
+   Mk5Window arcade;arcade.Present(image,400,254);
+   const auto until=GetTickCount64()+10000;
+   do{arcade.Pump();report=arcade.presentation_json();Sleep(5);}
+   while((report.find("\"hdr_validation_frames\":1")==std::string::npos||report.find("\"gpu_validation_frames\":1")==std::string::npos)&&GetTickCount64()<until);
+  }
+  for(const auto* field:{"\"hdr\":\"hdr10\"","\"hdr_validation_frames\":1","\"hdr_validation_mismatches\":0","\"gpu_validation_mismatches\":0","\"color_mode\":1"})
+   if(report.find(field)==std::string::npos)throw std::runtime_error("ARCADE HDR10 presentation differs: "+report);
+  std::cout<<"PASS DX12 ARCADE: HDR10 and SDR curve match the CPU reference, 32 grays distinct\n";
   return 0;
  }
  if(group=="wide"){

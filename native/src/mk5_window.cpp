@@ -335,7 +335,7 @@ struct Mk5Window::Impl {
     // in SDR, then one pass encodes it to HDR10 in the back buffer.
     // shortcut: decided when the window opens; turning Windows HDR on or off mid-game takes effect on the next start.
     unsigned hdr_mode=0,paper_setting=0,peak_setting=0,highlight_setting=0;
-    bool hdr=false;mk5hdr::Settings hdr_settings;
+    bool hdr=false;mk5hdr::Settings hdr_settings;std::array<int,4> hdr_picture{};
     std::atomic<int> hdr_state{0}; // 0 off, 1 HDR10, 2 Windows SDR, 3 unsupported
     ComPtr<ID3D12Resource> scene,hdr_readback;ComPtr<ID3D12PipelineState> hdr_pipeline;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT hdr_readback_layout{};
@@ -478,7 +478,7 @@ struct Mk5Window::Impl {
         smaa_enabled=boolean("MK1_SMAA",false);
         bezel=boolean("MK1_BEZEL",true);fullscreen=boolean("MK1_FULLSCREEN",true);fill=boolean("MK1_FILL",false);high_refresh=boolean("MK1_HIGH_REFRESH",false);
         legacy_pacing=boolean("MK1_DIAGNOSTIC_LEGACY_PACING",false);
-        const auto palette=option("MK1_COLOR","original");if(palette!="original"&&palette!="vivid"&&palette!="warm")throw std::runtime_error("MK1_COLOR must be original, vivid or warm");color_mode=palette=="vivid"?1:(palette=="warm"?2:0);
+        const auto palette=option("MK1_COLOR","original");if(palette!="original"&&palette!="arcade"&&palette!="warm")throw std::runtime_error("MK1_COLOR must be original, arcade or warm");color_mode=palette=="arcade"?1:(palette=="warm"?2:0);
         const auto light=option("MK1_BRIGHTNESS","100");if(light!="80"&&light!="90"&&light!="100"&&light!="110"&&light!="120")throw std::runtime_error("MK1_BRIGHTNESS must be 80, 90, 100, 110 or 120");brightness=std::stoi(light);
         const auto validation=read("MK1_GRAPHICS_VALIDATE");
         if(!validation.empty() && validation!="0" && validation!="1")throw std::runtime_error("MK1_GRAPHICS_VALIDATE must be 0 or 1");
@@ -674,7 +674,9 @@ struct Mk5Window::Impl {
         checked(device->CreateRootSignature(0,serialized->GetBufferPointer(),serialized->GetBufferSize(),IID_PPV_ARGS(&root)),"D3D12 root signature");
         ComPtr<ID3DBlob> vs,ps;
         const auto crt_define=std::to_string(int(crt.mode)),sample_define=std::to_string(int(filter));
-        const D3D_SHADER_MACRO shader_defines[]={{"MK5_CRT_MODE",crt_define.c_str()},{"MK5_SAMPLE_MODE",sample_define.c_str()},{nullptr,nullptr}};
+        // ARCADE: 1 in color() (SDR), 2 in the HDR pass, in float, where the scene's 8 bits would cut P3.
+        const auto arcade_define=std::to_string(color_mode==1?(hdr?2:1):0);
+        const D3D_SHADER_MACRO shader_defines[]={{"MK5_CRT_MODE",crt_define.c_str()},{"MK5_SAMPLE_MODE",sample_define.c_str()},{"MK5_ARCADE",arcade_define.c_str()},{nullptr,nullptr}};
         auto compile_pixel=[&](const char* source,size_t size,const char* entry){
             const HRESULT hr=D3DCompile(source,size,nullptr,shader_defines,nullptr,entry,"ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&ps,&errors);
             if(FAILED(hr)&&errors)throw std::runtime_error(std::string(static_cast<const char*>(errors->GetBufferPointer()),errors->GetBufferSize()));
@@ -747,6 +749,7 @@ struct Mk5Window::Impl {
         hdr_settings.paper=paper_setting?float(paper_setting):sdr_white(display?desc.Monitor:MonitorFromWindow(hwnd.load(),MONITOR_DEFAULTTONEAREST));
         hdr_settings.peak=peak_setting?float(peak_setting):(display&&desc.MaxLuminance>0?desc.MaxLuminance:1000.f);
         hdr_settings.highlights=float(highlight_setting)/100;
+        hdr_settings.decode=color_mode==1?mk5color::arcade_decode(crt.mode):0;
     }
     UINT scene_rtv()const{return UINT(targets.size())+prefilter_passes();}
     bool physical_pixels()const{return crt.phosphor()||scale_mode!=0;}
@@ -1268,6 +1271,8 @@ struct Mk5Window::Impl {
         return 0;
     }
     bool color_adjusted()const{return color_mode!=0||brightness!=100;}
+    // color() of the scene pass: with HDR, ARCADE is done in the HDR pass.
+    int scene_color()const{return hdr&&color_mode==1?0:color_mode;}
     // Copies a render target to a new readback buffer and leaves the target in `after`.
     ComPtr<ID3D12Resource> copy_back(ID3D12Resource* image,D3D12_RESOURCE_STATES after,D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout){
         auto desc=image->GetDesc();UINT64 bytes=0;device->GetCopyableFootprints(&desc,0,1,0,&layout,nullptr,nullptr,&bytes);
@@ -1283,15 +1288,21 @@ struct Mk5Window::Impl {
         void* sdr=nullptr;void* wide=nullptr;D3D12_RANGE none{0,0};
         D3D12_RANGE all{0,size_t(readback->GetDesc().Width)},all_wide{0,size_t(hdr_readback->GetDesc().Width)};
         checked(readback->Map(0,&all,&sdr),"D3D12 scene readback map");checked(hdr_readback->Map(0,&all_wide,&wide),"D3D12 HDR10 readback map");
-        uint64_t mismatches=0;std::ostringstream details;std::unordered_map<uint32_t,uint32_t> encoded; // a frame repeats colors
+        uint64_t mismatches=0;std::ostringstream details;std::unordered_map<uint32_t,std::array<uint32_t,2>> encoded; // a frame repeats colors
         for(UINT y=0;y<target_height;++y){
             const auto* in=reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(sdr)+readback_layout.Offset+size_t(y)*readback_layout.Footprint.RowPitch);
             const auto* out=reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(wide)+hdr_readback_layout.Offset+size_t(y)*hdr_readback_layout.Footprint.RowPitch);
             for(UINT x=0;x<target_width;++x){
-                const auto found=encoded.try_emplace(in[x]&0xffffff,0);
-                if(found.second)found.first->second=mk5hdr::encode(in[x]&0xffffff,hdr_settings);
-                const uint32_t want=found.first->second;bool wrong=false;
-                for(int c=0;c<3;++c)wrong|=std::abs(int((want>>(10*c))&1023)-int((out[x]>>(10*c))&1023))>1;
+                const bool picture=int(x)>=hdr_picture[0]&&int(y)>=hdr_picture[1]&&int(x)<hdr_picture[2]&&int(y)<hdr_picture[3]&&
+                    !(bezel&&bezel_pixels.size()==size_t(target_width)*target_height&&bezel_pixels[size_t(y)*target_width+x]>>24);
+                const auto found=encoded.try_emplace((in[x]&0xffffff)|uint32_t(picture)<<24);
+                if(found.second){   // ARCADE: the codes of the reference +- mk5color::search_slack, in nits
+                    const auto n=mk5hdr::nits(in[x]&0xffffff,hdr_settings,picture);auto low=n,high=n;
+                    if(picture&&hdr_settings.decode>0)for(int c=0;c<3;++c){const float e=mk5color::search_slack*hdr_settings.paper*mk5hdr::expansion(1,hdr_settings);low[c]-=e;high[c]+=e;}
+                    found.first->second={mk5hdr::pack(low),mk5hdr::pack(high)};
+                }
+                const auto [low,high]=found.first->second;const uint32_t want=low;bool wrong=false;
+                for(int c=0;c<3;++c){const int got=int((out[x]>>(10*c))&1023);wrong|=got<int((low>>(10*c))&1023)-1||got>int((high>>(10*c))&1023)+1;}
                 if(wrong&&mismatches++<8)details<<" ["<<x<<","<<y<<" got="<<std::hex<<out[x]<<" expected="<<want<<std::dec<<"]";
             }
         }
@@ -1423,6 +1434,15 @@ struct Mk5Window::Impl {
         // A fractional reference (a colour mode, a shadow's bilinear colours over a block) may round either way within the
         // conversion's 0.6 ULP; a whole one may not.
         const bool color_rounding=tolerance==0;
+        // ARCADE: within the gamut search's last step (mk5color::search_slack, linear) of the reference.
+        const bool arcade=scene_color()==1;
+        const auto arcade_bound=[](float encoded,float step){
+            return std::pow(std::clamp(std::pow(std::clamp(encoded,0.f,1.f),2.2f)+step,0.f,1.f),1/2.2f);
+        };
+        const auto arcade_near=[&](int actual,float expected,unsigned limit){
+            return arcade&&actual>=std::lround(255*arcade_bound(expected,-mk5color::search_slack))-long(limit)&&
+                actual<=std::lround(255*arcade_bound(expected,mk5color::search_slack))+long(limit);
+        };
         std::vector<std::array<float,3>> phosphor_row;
         for(UINT y=0;y<target_height;++y){auto* row=reinterpret_cast<const uint32_t*>(static_cast<const unsigned char*>(mapped)+readback_layout.Offset+size_t(y)*readback_layout.Footprint.RowPitch);
             if(crt.phosphor()&&y>=viewport.TopLeftY&&y<viewport.TopLeftY+viewport.Height){
@@ -1472,7 +1492,7 @@ struct Mk5Window::Impl {
                     }else{
                         if(!stage_sample(su,sv,rgb))rgb=sample(su,sv);
                     }
-                    rgb=mk5color::apply(rgb,color_mode,float(brightness)/100);
+                    rgb=mk5color::apply(rgb,scene_color(),float(brightness)/100,mk5color::arcade_decode(crt.mode));
                     if(!validation_overlay.empty()){   // the overlay pass: its point-sampled texel over the stored 8-bit colour
                         const unsigned ox=std::min(unsigned(std::max(u,0.f)*float(image_width)),image_width-1),oy=std::min(unsigned(std::max(v,0.f)*float(image_height)),image_height-1);
                         const uint32_t o=validation_overlay[size_t(oy)*image_width+ox];const float a=float(o>>24)/255;
@@ -1489,7 +1509,7 @@ struct Mk5Window::Impl {
                         worst=std::max(worst,error);
                         const unsigned limit=(crt.enabled()&&expected==0&&!prefilter_passes()&&!reconstruction?0u:tolerance)+(blended?1u:0u);
                         // Compare against the unrounded color so a whole-code error still fails.
-                        if(error>limit&&!(color_rounding&&std::abs(actual-expected)<=D3D12_FLOAT32_TO_INTEGER_TOLERANCE_IN_ULP))ok=false;
+                        if(error>limit&&!(color_rounding&&std::abs(actual-expected)<=D3D12_FLOAT32_TO_INTEGER_TOLERANCE_IN_ULP)&&!arcade_near(actual,expected/255,limit))ok=false;
                     }
                     return ok;
                 };
@@ -1524,9 +1544,10 @@ struct Mk5Window::Impl {
                         for(int k=0;k<3;++k)beams[i][k]=mk5crt::phosphor_beam(crt,bx,ry,w,h,image_width,image_height,linear_channel,linear_sample,linear_stage,float(k-1)*step);}
                     std::array<float,3> low{1.f,1.f,1.f},high{0.f,0.f,0.f};
                     for(int a=0;a<3;++a)for(int b=0;b<3;++b)for(int c=0;c<3;++c){
-                        const auto rgb=mk5color::apply(mk5crt::phosphor_mask(crt,{beams[0][a],beams[1][b],beams[2][c]},lane),color_mode,float(brightness)/100);
+                        const auto rgb=mk5color::apply(mk5crt::phosphor_mask(crt,{beams[0][a],beams[1][b],beams[2][c]},lane),scene_color(),float(brightness)/100,mk5color::arcade_decode(crt.mode));
                         for(unsigned ch=0;ch<3;++ch){low[ch]=std::min(low[ch],rgb[ch]);high[ch]=std::max(high[ch],rgb[ch]);}
                     }
+                    if(arcade)for(unsigned ch=0;ch<3;++ch){low[ch]=arcade_bound(low[ch],-mk5color::search_slack);high[ch]=arcade_bound(high[ch],mk5color::search_slack);}
                     bool inside=(row[x]>>24)==255;unsigned outside=0;
                     for(unsigned shift=0;shift<24;shift+=8){const unsigned ch=2-shift/8;const long actual=long((row[x]>>shift)&255);
                         const long lo=std::lround(low[ch]*255),hi=std::lround(high[ch]*255);
@@ -1641,8 +1662,12 @@ struct Mk5Window::Impl {
             const auto output=rtv_at(index);commands->OMSetRenderTargets(1,&output,FALSE,nullptr);
             const D3D12_VIEWPORT full{0,0,float(target_width),float(target_height),0,1};commands->RSSetViewports(1,&full);
             commands->SetPipelineState(hdr_pipeline.Get());commands->SetGraphicsRootDescriptorTable(0,srv_at(kSceneSrv));
-            const float levels[3]={hdr_settings.paper,hdr_settings.peak,hdr_settings.highlights};
-            commands->SetGraphicsRoot32BitConstants(1,3,levels,0);commands->DrawInstanced(3,1,0,0);
+            // The game picture's pixels, by the scissor rule validate_pixels uses, less the frame over its corners: ARCADE
+            // grades them, as color() does in SDR, and not the frame.
+            hdr_picture={int(std::ceil(viewport.TopLeftX-.5f)),int(std::ceil(viewport.TopLeftY-.5f)),int(std::floor(viewport.TopLeftX+viewport.Width)),int(std::floor(viewport.TopLeftY+viewport.Height))};
+            const float levels[9]={hdr_settings.paper,hdr_settings.peak,hdr_settings.highlights,hdr_settings.decode,float(hdr_picture[0]),float(hdr_picture[1]),float(hdr_picture[2]),float(hdr_picture[3]),float(bezel)};
+            if(bezel)commands->SetGraphicsRootDescriptorTable(2,srv_at(kBezelSrv));
+            commands->SetGraphicsRoot32BitConstants(1,9,levels,0);commands->DrawInstanced(3,1,0,0);
             if(validation)hdr_readback=copy_back(target,D3D12_RESOURCE_STATE_PRESENT,hdr_readback_layout);
             else barrier(target,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PRESENT);
         }

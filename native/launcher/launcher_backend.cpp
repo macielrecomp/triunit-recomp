@@ -63,7 +63,7 @@ constexpr VideoNumber videoNumbers[]={
  {"brightness",&VideoConfig::brightness,80,120},{"scalefxamount",&VideoConfig::scalefxAmount,0,100},
  {"scalemode",&VideoConfig::scaleMode,0,5},{"cas",&VideoConfig::cas,0,100},{"bilateral",&VideoConfig::bilateral,0,100},
  {"hdr",&VideoConfig::hdr,0,1},{"hdrpaperwhite",&VideoConfig::hdrPaper,0,480},{"hdrpeak",&VideoConfig::hdrPeak,0,10000},
- {"hdrhighlights",&VideoConfig::hdrHighlights,0,100}
+ {"hdrhighlights",&VideoConfig::hdrHighlights,0,100},{"arcade",&VideoConfig::arcade,1,1}
 };
 constexpr VideoToggle videoToggles[]={
  {"scalefx",&VideoConfig::scalefx},{"bezel",&VideoConfig::bezel},{"highrefresh",&VideoConfig::highRefresh},
@@ -302,7 +302,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
   values[L"MK1_BILATERAL"]=std::to_wstring(v.bilateral);values[L"MK1_SMAA"]=v.smaa?L"1":L"0";
  }
  values[L"MK1_GAME_VOLUME"]=std::to_wstring(c.gameVolume);
- values[L"MK1_SYNC"]=std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync];values[L"MK1_COLOR"]=std::array<const wchar_t*,3>{L"original",L"vivid",L"warm"}[v.color];
+ values[L"MK1_SYNC"]=std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync];values[L"MK1_COLOR"]=std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color];
  values[L"MK1_BRIGHTNESS"]=std::to_wstring(v.brightness);values[L"MK1_BEZEL"]=v.bezel?L"1":L"0";values[L"MK1_HIGH_REFRESH"]=v.highRefresh?L"1":L"0";values[L"MK1_FULLSCREEN"]=v.fullscreen?L"1":L"0";
  values[L"MK1_HDR"]=v.hdr?L"auto":L"off";values[L"MK1_HDR_PAPER_WHITE"]=v.hdrPaper?std::to_wstring(v.hdrPaper):L"auto";
  values[L"MK1_HDR_PEAK"]=v.hdrPeak?std::to_wstring(v.hdrPeak):L"auto";values[L"MK1_HDR_HIGHLIGHTS"]=std::to_wstring(v.hdrHighlights);
@@ -820,7 +820,7 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
   auto parsed=factory(capabilities);VideoConfig legacy;
   std::array<std::map<std::string,std::string>,2> overrides;
   // A bad MK3 value falls back to its default without blocking the MK3 card.
-  std::set<std::string> seen;std::string section,line;bool valid=true,mk3Defaults=false;
+  std::set<std::string> seen;std::string section,line;bool valid=true,mk3Defaults=false,arcadeSaved=false;
   std::map<std::string,std::string> mk3Preview; // [Video.Preview.Remastered], the MK3 Remastered profile until F3 (14/11/2026)
   std::istringstream lines(text);
   while(std::getline(lines,line)){
@@ -848,6 +848,7 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
    else if(section=="launcher"&&key=="fullscreen")boolean=&parsed.fullscreen;
    else if(section=="launcher"&&key=="videoeffects")boolean=&parsed.videoEffects;
    else{
+    arcadeSaved=arcadeSaved||key=="arcade";
     if(section==gameSection&&key!="fullscreen"&&!readVideo(legacy,key,value))valid=false;
     if(section=="video.original"||section=="video.remastered")overrides[section=="video.remastered"].emplace(key,value);
     if(gameSection=="mk3"&&section=="video.preview.remastered")mk3Preview.emplace(key,value);
@@ -870,6 +871,8 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
   const auto defaults=factory(capabilities).videos;
   for(size_t i=0;i<overrides.size();++i)for(const auto& [key,value]:overrides[i])
    if(!readVideo(parsed.videos[i],key,value,defaults[i])){if(mk3)mk3Defaults=true;else valid=false;}
+  // Written before ARCADE (08/12/2026): ORIGINAL was the default then, so it becomes ARCADE once; VIVID's index is ARCADE's.
+  if(!arcadeSaved)for(auto& v:parsed.videos)if(v.color==0)v.color=1;
   validate(parsed,capabilities);config=parsed;
   status_=!valid?L"Invalid values were replaced by the defaults.":mk3Defaults?L"Preferences loaded; invalid MK3 values were replaced by the defaults.":L"Preferences loaded.";return valid;
  }catch(...){config=factory(capabilities);validate(config,capabilities);status_=L"The settings file is invalid or unreadable; using safe defaults.";return false;}
@@ -1036,7 +1039,7 @@ bool Backend::launch(unsigned frames){
    status_=L"Build MK1 again to use this video profile.";exitCode_=ERROR_INVALID_DATA;return false;
   }
   const bool presentation=v.scanlines!=0||v.filter!=0||(v.scalefx&&v.scalefxAmount)||needsModernVideo(v);
-  std::vector<std::wstring> args={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"vivid",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
+  std::vector<std::wstring> args={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
   args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
    L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0"});
   if(modernVideo)args.insert(args.end(),{

@@ -33,7 +33,8 @@ inline constexpr unsigned rareFrames=3;
 constexpr size_t minutesLeft(size_t left,size_t done,unsigned long long ms){return done&&left?size_t(left*ms/done/60000+1):0;}
 struct SetupRequirements {bool checked=false,ok=false,windows64=false,pythonSupported=false;std::string python,compiler,validated;};
 struct VideoConfig {
- int scanlines=0,filter=0,sync=1,color=0,brightness=100,scalefxAmount=100,scaleMode=0,cas=0,bilateral=0;
+ // color: 0 ORIGINAL, 1 ARCADE (the default since 08/12/2026), 2 WARM; arcade: the INI marker of that change (always 1).
+ int scanlines=0,filter=0,sync=1,color=1,brightness=100,scalefxAmount=100,scaleMode=0,cas=0,bilateral=0,arcade=1;
  // HDR: 1 when Windows has HDR on; paper white and peak in nits (0 = from Windows); highlights only in [Video.Remastered].
  int hdr=1,hdrPaper=0,hdrPeak=0,hdrHighlights=0;
  bool scalefx=false,bezel=true,highRefresh=false,smaa=false,fullscreen=true;

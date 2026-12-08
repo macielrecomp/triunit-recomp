@@ -397,7 +397,7 @@ def video(game):
     latency = 'safe' if ini[game.upper()].get('AudioLatency') == '2' else 'balanced'
     return dict(MK1_CRT_PRESET=crt, MK1_FILTER=('nearest', 'linear', 'sharp-bilinear', 'bicubic')[int(g('filter'))],
                 MK1_SCALEFX=g('scalefxamount') if g('scalefx') == '1' else '0', MK1_SCALE_MODE=g('scalemode'), MK1_CAS=g('cas'), MK1_BILATERAL=g('bilateral'), MK1_SMAA=g('smaa'),
-                MK1_GAME_VOLUME='0', MK1_SYNC=('vsync', 'vrr', 'immediate')[int(g('sync'))], MK1_COLOR=('original', 'vivid', 'warm')[int(g('color'))], MK1_BRIGHTNESS=g('brightness'),
+                MK1_GAME_VOLUME='0', MK1_SYNC=('vsync', 'vrr', 'immediate')[int(g('sync'))], MK1_COLOR=('original', 'arcade', 'warm')[int(g('color'))], MK1_BRIGHTNESS=g('brightness'),
                 MK1_BEZEL=g('bezel'), MK1_HIGH_REFRESH=g('highrefresh'), MK1_FULLSCREEN=g('fullscreen'), MK1_HDR='auto' if g('hdr') == '1' else 'off', MK1_HDR_PAPER_WHITE='auto',
                 MK1_HDR_PEAK='auto', MK1_HDR_HIGHLIGHTS=g('hdrhighlights'), MK1_AUDIO_LATENCY=latency,
                 MK1_MUSIC_MODE='remastered' if ini[game.upper()].get('Remastered') == '1' else 'original', MK1_GRAPHICS_VALIDATE='0',

@@ -101,7 +101,7 @@ class NativeSettingsTests(unittest.TestCase):
         with patch.dict(os.environ,{'MK1_COLOR':'warm','MK1_CRT_GAIN':'1.3',
                                     'MK1_DIAGNOSTIC_LEGACY_PACING':'1','MK1_GRAPHICS_VALIDATE':'0'}):
             env=native.environment(settings)
-        self.assertEqual(env['MK1_COLOR'],'vivid')
+        self.assertEqual(env['MK1_COLOR'],'arcade')
         self.assertEqual(env['MK1_GRAPHICS_VALIDATE'],'1')
         self.assertNotIn('MK1_CRT_GAIN',env)
         self.assertNotIn('MK1_DIAGNOSTIC_LEGACY_PACING',env)

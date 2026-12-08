@@ -72,13 +72,13 @@ int wmain(int argc,wchar_t** argv){
    // MK1_* values are dropped and replaced by the launcher's.
    const auto remastered=s.launch(root);
    need(environment(remastered,{{"edition","remastered"},{"MK1_CRT_PRESET","bvm-1080"},{"MK1_SCANLINES","<unset>"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","100"},
-        {"MK1_SCALE_MODE","0"},{"MK1_CAS","0"},{"MK1_BILATERAL","0"},{"MK1_SMAA","0"},{"MK1_SYNC","vrr"},{"MK1_COLOR","original"},{"MK1_BRIGHTNESS","100"},
+        {"MK1_SCALE_MODE","0"},{"MK1_CAS","0"},{"MK1_BILATERAL","0"},{"MK1_SMAA","0"},{"MK1_SYNC","vrr"},{"MK1_COLOR","arcade"},{"MK1_BRIGHTNESS","100"},
         {"MK1_BEZEL","1"},{"MK1_HIGH_REFRESH","0"},{"MK1_FULLSCREEN","1"},{"MK1_GAME_VOLUME","100"},{"MK1_AUDIO_LATENCY","balanced"},
         {"MK1_MUSIC_MODE","original"},{"MK1_MUSIC_DIRECTORY","<unset>"},{"MK1_GRAPHICS_VALIDATE","0"},{"MK1_STRAY","<unset>"}}),"Remastered factory profile delivered");
    s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==1,"toggle to the Original");
    const auto original=s.launch(root);need(clean(s.app.notice),"start and exit notices");
    need(environment(original,{{"edition","original"},{"MK1_CRT_PRESET","off"},{"MK1_SCANLINES","<unset>"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","0"},
-        {"MK1_CAS","0"},{"MK1_BILATERAL","0"},{"MK1_SMAA","0"},{"MK1_COLOR","original"},{"MK1_BRIGHTNESS","100"},{"MK1_SYNC","vrr"}}),"Original factory profile without effect");}
+        {"MK1_CAS","0"},{"MK1_BILATERAL","0"},{"MK1_SMAA","0"},{"MK1_COLOR","arcade"},{"MK1_BRIGHTNESS","100"},{"MK1_SYNC","vrr"}}),"Original factory profile without effect");}
   // GAME: the video, display and volume controls are enabled for MK3, the page opens on the switch's edition, and every
   // change is saved at once.
   {Session s(root);need(s.engine()==1,"Original chosen");s.app.openGame();
@@ -152,7 +152,7 @@ int wmain(int argc,wchar_t** argv){
         "[Video.Preview.Remastered] migrated; the unused edition sections ignored but fullscreen");
    s.app.act(App::quickId(2,2-s.engine()));s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==2,"save through the card");
    const auto saved=text(ini);
-   need(has(saved,"[Video.Remastered]\r\nscanlines=4\r\nfilter=0\r\nsync=1\r\ncolor=0\r\nbrightness=100\r\nscalefxamount=60\r\n")&&has(saved,"[Video.Original]\r\nscanlines=0\r\n")&&
+   need(has(saved,"[Video.Remastered]\r\nscanlines=4\r\nfilter=0\r\nsync=1\r\ncolor=1\r\nbrightness=100\r\nscalefxamount=60\r\n")&&has(saved,"[Video.Original]\r\nscanlines=0\r\n")&&
         !has(saved,"Video.Preview"),"migrated profile saved in [Video.Remastered] only");}
   {Session s(root);need(s.video(true).scalefxAmount==60&&s.video(true).scanlines==4&&!s.video(true).fullscreen,"migrated profile reads back the same");}
   // Engine=0 (the removed temporary core) and invalid values read as the native Original.

@@ -313,7 +313,7 @@ not change.
 | Upscaling | Sharp pixels, bilinear, sharp bilinear, bicubic |
 | CRT presets | BVM 1080p, BVM 4K, BVM soft, CRT energy, PVM soft, CRT phosphor |
 | Post-processing | ScaleFX edge reconstruction (adjustable strength), CAS adaptive sharpening, SMAA 1x, bilateral filter |
-| Color | Original, vivid, warm; brightness |
+| Color | Arcade (the default: the arcade monitor's curve; wider colour in HDR), original, warm; brightness |
 | Frame | A CRT television frame drawn in code, or your own PNG in `custom_bezel/<mk1\|mk2\|mk3>/bezel.png` (transparent where the screen is; the game fills the largest 4:3 area inside it) |
 
 ### Display

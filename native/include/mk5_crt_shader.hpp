@@ -1,4 +1,5 @@
 #pragma once
+#include "mk5_color.hpp"
 // Embedded HLSL. The display pass can select the MK1 backdrop over the source.
 //
 // The CAS sharpening kernel is adapted from AMD FidelityFX CAS v1.0.1
@@ -166,7 +167,16 @@ float3 sourceRow(float u,float y,float fine_y){
  [unroll]for(int tap=-1;tap<=1;++tap){float d=delta-tap;float w=exp(-.5*d*d/(sigma*sigma));total+=fetch(int2(x+tap,y))*w;weight+=w;}
  return lerp(fetch(int2(x,y)),total/weight,horizontal_blend);
 }
-float3 color(float3 rgb){if(color_mode==1){float y=dot(rgb,float3(.2126,.7152,.0722));rgb=(lerp(y.xxx,rgb,1.15)-.5)*1.05+.5;}if(color_mode==2)rgb*=float3(1.025,1,.94);return saturate(rgb*brightness);}
+#if MK5_ARCADE==1
+static const float3x3 gamut=float3x3(1,0,0,0,1,0,0,0,1);
+)HLSL" MK5_OKLAB_HLSL R"HLSL(
+#endif
+// mk5color::apply. ARCADE in SDR: the arcade curve (2.4; bvm/pvm already carry 2.4 -> 2.2), chroma inside sRGB, out in 2.2.
+float3 color(float3 rgb){
+#if MK5_ARCADE==1
+ rgb=pow(saturate(wide(pow(saturate(rgb),crtMode==1||crtMode==2?2.2:2.4))),1/2.2);
+#endif
+ if(color_mode==2)rgb*=float3(1.025,1,.94);return saturate(rgb*brightness);}
 float3 phosphorSource(int2 p){
  float3 rgb=loadPixel(p,int2(sourceWidth,sourceHeight));
  return decode_phosphor!=0?decodeSrgb(rgb):rgb;

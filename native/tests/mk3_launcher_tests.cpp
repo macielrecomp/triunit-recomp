@@ -42,7 +42,7 @@ int wmain(int argc,wchar_t** argv){
   check(b.selectGame(2),"select MK3");check(b.config.video().brightness==100,"MK3 independent defaults");
   // Edition defaults: the Original without effect, the Remastered on BVM / 1080p (preset 4) and ScaleFX 100.
   const auto& o=b.config.video(false);const auto& r=b.config.video(true);
-  check(o.scanlines==0&&!o.scalefx&&o.filter==0&&!o.cas&&!o.bilateral&&!o.smaa&&o.color==0&&o.sync==1&&o.bezel&&o.fullscreen,"MK3 Original without effect");
+  check(o.scanlines==0&&!o.scalefx&&o.filter==0&&!o.cas&&!o.bilateral&&!o.smaa&&o.color==1&&o.sync==1&&o.bezel&&o.fullscreen,"MK3 Original without effect");
   check(r.scanlines==4&&r.scalefx&&r.scalefxAmount==100&&r.filter==0&&r.sync==1,"MK3 Remastered BVM and ScaleFX 100");
   b.config.video().brightness=120;b.config.video().scanlines=7;b.config.video().highRefresh=true;b.config.video().sync=1;b.config.video().filter=3;
   b.config.video(true).cas=50;b.config.gameVolume=40;b.config.audioLatency=2;b.config.remastered=true;check(b.save(),"save MK3");
