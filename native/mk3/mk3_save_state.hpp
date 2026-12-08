@@ -10,7 +10,7 @@
 #include "mk5_program.hpp"
 
 namespace mk3 {
-inline constexpr uint32_t kSaveStateVersion = 9;   // 9: widescreen far planes at an even pace (their anchors); 8: studio master DC blocker; 7: Remastered studio master; 6: Remastered sinc reconstruction stream; 2: the Remastered floor blood; 3: its floor pens (fades); 4: widescreen; 5: its hand-moved scenery mark
+inline constexpr uint32_t kSaveStateVersion = 10;   // 10: the Remastered stage looks (the scanout's arena and sky); 9:widescreen far planes at an even pace (their anchors); 8: studio master DC blocker; 7: Remastered studio master; 6: Remastered sinc reconstruction stream; 2: the Remastered floor blood; 3: its floor pens (fades); 4: widescreen; 5: its hand-moved scenery mark
 inline constexpr const char* kSaveStateRevision = "mk3 2.1";
 inline constexpr const char* kSaveStateMagic = "TRIUNIT-MK3-STATE";
 static_assert(mk2::state::kBlock<Board::As> && mk2::state::kBlock<VideoTiming::Atto>, "128-bit times are copied as blocks");
@@ -37,7 +37,7 @@ template<class A> void Fields(A& a, HostEvent& e) { a(e.kind, e.write_ns, e.end_
 template<class A> void Fields(A& a, DacBlock& d) { a(d.ns, d.boot, d.cycle, d.address, d.step, d.first, d.count, d.sample_ns, d.arm); }
 template<class A> void Fields(A& a, Scanout& s) {
     a(s.pens, s.frame, s.last_partial_scan, s.frames, s.lines, s.fighter_work, s.fighters, s.backdrop_pens, s.backdrop,
-      s.presentation_pens, s.presentation_floor_pen, s.presentation_floor, s.presentation);
+      s.presentation_pens, s.presentation_floor_pen, s.presentation_floor, s.presentation, s.look_arena, s.look_sky);
     s.WideFields(a);
 }
 template<class A> void Fields(A& a, DmaSource& s) { a(s.producer, s.list, s.scroll, s.routine, s.object, s.appender, s.bound); }

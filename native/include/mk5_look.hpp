@@ -145,14 +145,14 @@ struct Frame {
     // Pit B2: the halo on the sky and the clouds lit near the moon; Lair B: the blood on the runs, the eyes' glow on the
     // tunnel's black. Each constant follows the fade of the pen it lands on (or the eye's).
     template <class PenAt>
-    uint32_t Place(uint16_t pen, uint32_t rgb, unsigned column, unsigned line, const std::vector<Box>& near, PenAt&& pen_at) const {
+    uint32_t Place(uint16_t pen, uint32_t rgb, unsigned column, unsigned line, const std::vector<Box>& boxes, PenAt&& pen_at) const {   // not `near`: <windows.h> defines it empty
         const Class c = Of(pen);
         const auto mix = [&](uint32_t to, float a) {
             const auto m = [&](unsigned s) { const float f = float(rgb >> s & 255); return f + (float(to >> s & 255) - f) * a; };
             return Pack(m(16), m(8), m(0));
         };
-        if (arena == Arena::pit && (c == kSky || c == kCloud) && !near.empty()) {
-            const Box& b = near.front();   // one moon box per page (the probe's record lookboxes)
+        if (arena == Arena::pit && (c == kSky || c == kCloud) && !boxes.empty()) {
+            const Box& b = boxes.front();   // one moon box per page (the probe's record lookboxes)
             constexpr float kMoon = 37.5f, kReach = 105;
             const float dx = float(b.Dx(column)) - float(b.width - 1) / 2, dy = float(b.Dy(line)) - float(b.height - 1) / 2;
             const float d = std::sqrt(dx * dx + dy * dy), f = Fade(pen);
@@ -166,7 +166,7 @@ struct Frame {
         const float r = float(rgb >> 16 & 255), g = float(rgb >> 8 & 255), b = float(rgb & 255);
         if (c == kChain) {   // a run under a shackle: the art's dark pens inside its rectangle (as the sheet's colours, unfaded)
             const float f = Fade(pen);
-            for (const Box& x : near) {
+            for (const Box& x : boxes) {
                 if (x.kind != kChainArt) continue;
                 const int ax = x.Col(column), ay = x.Row(line);
                 if (ax < 7 || ax > 21 || ay < 16 || ay > 50 || f <= 0 || r + g + b >= 175 * f || r < g) continue;
@@ -177,7 +177,7 @@ struct Frame {
         }
         if (c != kTunnel || r + g + b >= 12) return rgb;   // the glow lies on the tunnel's black only
         float glow = 0;
-        for (const Box& x : near) {
+        for (const Box& x : boxes) {
             if (x.kind != kEyeArt) continue;
             for (int dy = -kGlowReach; dy <= kGlowReach; ++dy) for (int dx = -kGlowReach; dx <= kGlowReach; ++dx) {
                 const unsigned at = unsigned(int(column) + dx) & 511, on = unsigned(int(line) + dy) & 511;

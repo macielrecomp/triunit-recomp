@@ -49,7 +49,7 @@ public:
     BootOps(const Program& p, DcsBootMachine& m, BootContinuation& result)
         : fill_remaining_(result.execution.fill_remaining),fill_b_(result.execution.fill_b),
           last_instruction_pc_(result.execution.last_instruction_pc),last_instruction_cycles_(result.execution.last_instruction_cycles),
-          shift_loaded_(result.execution.shift_loaded),program(p), machine(m), out(result), s(result.ready) {out.video.wide_rom=&program.bytes;}   // the palettes' fades (BootVideo::PaletteFade)
+          shift_loaded_(result.execution.shift_loaded),program(p), machine(m), out(result), s(result.ready) {out.video.wide_rom=&program.bytes;out.video.slot_ram=&out.main_ram;out.video.look_graphics=&program.graphics;}   // the palettes' fades (BootVideo::PaletteFade), the looks' slots
     void ObservePresentation() {
         if(out.video.BackdropEnabled()) {
             if(s.next_pc==0xff805020) {

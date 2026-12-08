@@ -21,6 +21,12 @@
 
 namespace mk3 {
 
+// The ROM pointer of the palette a slot holds (0: none; the draw record's palette key, the stage looks' slots).
+inline uint32_t SlotPalette(const std::vector<uint16_t>& ram, const Program& program, unsigned slot) {
+    const uint32_t pointer = slot < wide::kPaletteSlots ? RamLong(ram, wide::kPaletteTable + slot * wide::kPaletteEntry) : 0;
+    return pointer < kProgramBaseBit || size_t(pointer - kProgramBaseBit) / 8 + 2 * 257 > program.bytes.size() ? 0 : pointer;
+}
+
 struct Wide : DmaObserver, CpuVramObserver {
     using Layer = mk5wide::Layer<uint16_t>;   // the floor stains as FloorBlood::layer keeps them (RGB555 | 8000h)
     // A layer pixel of a draw the arcade has not made yet (an object only the shadow's updater built): in the arcade's
@@ -92,10 +98,7 @@ struct Wide : DmaObserver, CpuVramObserver {
         return slots[slots.size() / 2];
     }
     // The ROM pointer of the palette a slot holds (0: none; the draw record's palette key).
-    uint32_t RomPalette(unsigned slot) const {
-        const uint32_t pointer = slot < wide::kPaletteSlots ? Long(wide::kPaletteTable + slot * wide::kPaletteEntry) : 0;
-        return pointer < kProgramBaseBit || size_t(pointer - kProgramBaseBit) / 8 + 2 * 257 > board->o.program.bytes.size() ? 0 : pointer;
-    }
+    uint32_t RomPalette(unsigned slot) const { return SlotPalette(board->o.ram, board->o.program, slot); }
     // One slot's fade (mk5draw::SlotFade) against the ROM palette it holds; kNoFade without one.
     uint16_t Fade(unsigned slot) const {
         const auto& o = board->o;

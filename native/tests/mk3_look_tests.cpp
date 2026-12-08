@@ -1,0 +1,154 @@
+// MK3's Remastered stage looks (mk5_look23.hpp) in the scanout: a frame's arena from the palette slots, the looks on what
+// the window shows only (the arcade frame and the Original edition untouched), per frame row, the graveyard's lift and its
+// sky following its brightest pen, the fighters' underlay, the wide frame's margins (soft ones mixed after the look).
+// Invented colours on the remaster tests' rig, no ROM byte.
+#include "../mk3/mk3_remaster_tests.hpp"
+#include <cstdlib>
+#include <map>
+
+namespace {
+using namespace mk3remaster_tests;
+using namespace mk5look23;
+
+// The slots' ROM palettes as the look reads them: a palette at `pointer` (count, then its colours) held by `slot`, with the
+// palette RAM at full light.
+struct Book {
+    std::map<uint32_t, uint16_t> rom;
+    std::array<uint32_t, 128> slots{};
+    void Palette(Rig& r, unsigned slot, uint32_t pointer, const std::vector<uint16_t>& colours) {
+        rom[pointer] = uint16_t(colours.size());
+        for (size_t k = 0; k < colours.size(); ++k) { rom[pointer + 16 + 16 * uint32_t(k)] = colours[k]; r.palette[slot * 256 + k] = colours[k]; }
+        slots[slot] = pointer;
+    }
+    void Attach(Scanout& s) {
+        s.look_slot = [this](unsigned slot) { return slot < slots.size() ? slots[slot] : 0u; };
+        s.look_rom = [this](uint32_t bit) { const auto it = rom.find(bit); return it == rom.end() ? uint16_t(0) : it->second; };
+    }
+};
+std::vector<uint16_t> Clear(uint16_t sky) { std::vector<uint16_t> c(64, 0x0421); c[63] = sky; return c; }   // slot 0: index 63 is the flat sky
+constexpr unsigned kH = Scanout::kFrameHeight;
+
+// A scenery plane of pen 003f over the visible area, its ground (pen 0001, rows kGround..) unless blank, a fighter (slot 2)
+// over part of it.
+constexpr int kGround = 180;
+void Sky(Rig& r, bool fighter, bool blank = false) {
+    std::fill(r.gfx.begin(), r.gfx.end(), uint8_t(63));
+    if (!blank) std::fill(r.gfx.begin() + kGround * Scanout::kFrameWidth, r.gfx.begin() + Scanout::kFrameHeight * Scanout::kFrameWidth, uint8_t(1));
+    r.Slot(0, kFighter);
+    r.Queued(0x0105db70, kPlaneScroll); r.Draw(0, 0, Scanout::kFrameWidth, Scanout::kFrameHeight, 0x0000, 0);
+    if (fighter) { r.Queued(kWorld, kWorldScroll, kFighter); r.Draw(100, 60, 40, 80, 0x0200, 0x40000); }
+}
+bool Row(const std::vector<uint32_t>& v, int y, uint32_t rgb) {
+    for (int x = 0; x < Scanout::kFrameWidth; ++x) if ((v[At(x, y)] & 0xffffff) != rgb) return false;
+    return true;
+}
+uint64_t Flagged(const Scanout& s) {   // flagged backdrop pixels whose colour is not the shown one (the preview's `mismatched`)
+    uint64_t n = 0;
+    for (size_t i = 0; i < s.frame.size(); ++i) n += (s.backdrop[i] & Scanout::kSceneryRgb) && (s.backdrop[i] & 0xffffff) != s.presentation[i];
+    return n;
+}
+
+void Street() {
+    Rig r; Book k; Sky(r, true);
+    k.Palette(r, 0, kClear3, Clear(0)); k.Palette(r, 1, 0xffc3a030, {0x7fff});
+    Scanout plain, looked; plain.layers = &r.layers; looked.layers = &r.layers;
+    k.Attach(looked); r.Render(looked);
+    Rig r2; Sky(r2, true); r2.palette = r.palette; plain.layers = &r2.layers; r2.Render(plain);
+    Check(plain.frame == looked.frame && plain.pens == looked.pens, "street: the arcade frame and pens are the same with the look");
+    Check(plain.presentation == plain.frame, "street: no look without its hooks (the Original's colours)");
+    bool rows = true;   // rows clear of the fighter (60..139)
+    for (const int y : {0, 40, 150, kGround - 1}) rows &= Row(looked.presentation, y, mk5look::Gradient(kCrimson, unsigned(y), kH, 1));
+    Check(rows && looked.presentation[At(0, 0)] != looked.presentation[At(0, kGround - 1)] && Row(looked.presentation, 200, Scanout::Rgb(0x0421)),
+          "street: the black sky is the crimson gradient, row by row; the ground is the arcade's");
+    Check(looked.look_arena == uint8_t(Look::street) && Flagged(looked) == 0 && (looked.backdrop[At(5, 5)] & Scanout::kSceneryRgb),
+          "street: the flagged backdrop shows the look");
+    Check(looked.fighters.serial && looked.FighterMismatched() == 0 && (looked.fighters.underlay[At(110, 70)] & 0xffffff) == mk5look::Gradient(kCrimson, 70, kH, 1),
+          "street: the fighters' underlay takes the look; layers over it rebuild the shown frame");
+    auto bad = looked; for (size_t i = 0; i < bad.fighters.underlay.size(); ++i) bad.fighters.underlay[i] = bad.frame[i];
+    Negative(bad.FighterMismatched() != 0, "street: an underlay without the look");
+    // The key palette faded: the black sky follows it, down to black.
+    for (const uint16_t live : {uint16_t(0x3def), uint16_t(0)}) {
+        r.palette[0x100] = live; r.Render(looked);
+        const float f = float(mk5look::Sum(live)) / float(mk5look::Sum(0x7fff));
+        Check(Row(looked.presentation, 10, mk5look::Gradient(kCrimson, 10, kH, f)), live ? "street: the sky dims with the key" : "street: the sky goes black with the key");
+    }
+    // No key palette in any slot: no look.
+    Rig n; Book none; Sky(n, false); none.Palette(n, 0, kClear3, Clear(0)); Scanout s; s.layers = &n.layers; none.Attach(s); n.Render(s);
+    Check(s.presentation == s.frame && s.look_arena == 0, "no key palette: the arcade's colours");
+}
+
+void Graveyard() {
+    Rig r; Book k; Sky(r, false);
+    std::vector<uint16_t> moon(64, 0x0004); moon[1] = 0x5294; moon[57] = 0x0008;
+    k.Palette(r, 0, kClear3, Clear(0x0004)); k.Palette(r, 1, 0xffcc9710, moon);
+    r.dma.vram[size_t(20) * 512 + 10] = 0x0101; r.dma.vram[size_t(20) * 512 + 11] = 0x0139;
+    Scanout s; s.layers = &r.layers; k.Attach(s); r.Render(s);
+    const float blue = 33;   // the flat sky's full blue
+    Check(s.presentation[At(10, 20)] == mk5look::Apply(kBloodMoon, Scanout::Rgb(0x5294), 1), "graveyard: the moon tinted");
+    Check(s.presentation[At(11, 20)] == Lift(kGraveWine, Scanout::Rgb(0x0008), 1, blue, 20, kH), "graveyard: the halo lifted over the wine sky");
+    Check(Row(s.presentation, 100, mk5look::Gradient(kGraveWine, 100, kH, 1)), "graveyard: the flat sky is the wine gradient");
+    // The sky dimmed: it follows its brightest pen since the arena came (state); a scanout that never saw it lit does not.
+    r.palette[0x003f] = 0x0002; r.Render(s);
+    const uint32_t dim = Lift(kGraveWine, Scanout::Rgb(0x0002), .5f, blue, 100, kH);
+    Check(s.look_sky == 0x0004 && Row(s.presentation, 100, dim), "graveyard: the dimmed sky follows its brightest pen");
+    Scanout fresh; fresh.layers = &r.layers; k.Attach(fresh); r.Render(fresh);
+    Negative(!Row(fresh.presentation, 100, dim), "graveyard: the dimmed sky without the brightest pen kept");
+}
+
+// A round's opening: the whole screen pen 003f in the sky's full colour, the key palette lit. It shows the arcade's
+// colours (the street's would be crimson) but keeps the sky's full colour for the fade-in that follows.
+void Opening() {
+    Rig r; Book k; Sky(r, false, true);
+    k.Palette(r, 0, kClear3, Clear(0)); k.Palette(r, 1, 0xffc3a030, {0x7fff});
+    Scanout s; s.layers = &r.layers; k.Attach(s); r.Render(s);
+    Check(s.presentation == s.frame && s.look_arena == uint8_t(Look::street), "opening: the street's blank screen in the arcade's black");
+    Rig g; Book gk; Sky(g, false, true);
+    gk.Palette(g, 0, kClear3, Clear(0x0004)); gk.Palette(g, 1, 0xffcc9710, std::vector<uint16_t>(64, 0x0004));
+    Scanout t; t.layers = &g.layers; gk.Attach(t); g.Render(t);
+    Check(t.presentation == t.frame && t.look_sky == 0x0004, "opening: the graveyard's blank screen as the arcade's, its full sky kept");
+    Rig f; Sky(f, false); f.palette = g.palette; f.palette[0x003f] = 0x0002; t.layers = &f.layers; f.Render(t);
+    Check(Row(t.presentation, 100, Lift(kGraveWine, Scanout::Rgb(0x0002), .5f, 33, 100, kH)), "opening: the fade-in follows the sky the blank screen kept");
+    Rig b; Book bk; Sky(b, false, true);   // a quarter of the screen not 003f: the look is on
+    std::fill(b.gfx.begin() + 190 * Scanout::kFrameWidth, b.gfx.begin() + Scanout::kFrameHeight * Scanout::kFrameWidth, uint8_t(1));
+    bk.Palette(b, 0, kClear3, Clear(0)); bk.Palette(b, 1, 0xffc3a030, {0x7fff});
+    Scanout u; u.layers = &b.layers; bk.Attach(u); b.Render(u);
+    Negative(u.presentation == u.frame, "opening: a screen with 25% scenery is not blank");
+}
+
+// The wide frame: an arcade column shows the presentation's pixel; a margin only the layer shows takes the look; soft
+// margins mix the looked colours (the street's raw sky is black).
+void Wide() {
+    constexpr int W = Scanout::kWideWidth, M = mk5wide::kWideMargin;
+    const uint32_t want = mk5look::Gradient(kCrimson, 100, kH, 1);
+    // The street with a hard right margin and a soft left one of pen 003f; the soft pixel at the arcade's edge, row 100.
+    const auto run = [&](bool look, bool& centre, bool& margin) {
+        Rig r; Book k; Sky(r, false);
+        k.Palette(r, 0, kClear3, Clear(0)); k.Palette(r, 1, 0xffc3a030, {0x7fff});
+        mk5wide::Layer<uint16_t> layer;
+        Scanout s; s.layers = &r.layers; if (look) k.Attach(s);
+        s.EnableWide(&layer, true); r.Render(s);
+        for (int y = 0; y < Scanout::kFrameHeight; ++y) for (int x = 0; x < M; ++x) {
+            const size_t left = size_t(y) * W + size_t(x), right = size_t(y) * W + size_t(M + Scanout::kFrameWidth + x);
+            s.wide_pens[left] = 0x003f | Scanout::kWideSoftFlag; s.wide_pens[right] = 0x003f; s.wide_source[left] = s.wide_source[right] = Scanout::kRaw;
+        }
+        s.Present(r.palette);
+        const auto at = [&](int x, int y) { return s.wide_presentation[size_t(y) * W + size_t(x)] & 0xffffff; };
+        centre = at(M + 5, 100) == s.presentation[At(5, 100)] && at(M + 5, 100) == want;
+        margin = at(M + Scanout::kFrameWidth + 5, 100) == want;
+        return at(M - 1, 100);
+    };
+    const auto near = [&](uint32_t c) { bool n = c != 0; for (const int sh : {16, 8, 0}) n &= std::abs(int(c >> sh & 255) - int(want >> sh & 255)) <= 3; return n; };
+    bool centre = false, margin = false;
+    const uint32_t soft = run(true, centre, margin);
+    Check(centre, "wide: an arcade column keeps the presentation's look");
+    Check(margin, "wide: a margin only the layer shows takes the look");
+    Check(near(soft), "wide: the soft margin mixes the looked sky");
+    Negative(!near(run(false, centre, margin)), "wide: a soft margin of the raw black sky");
+}
+}
+
+int main() {
+    Street(); Graveyard(); Opening(); Wide();
+    std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
+    return failures || detected != negatives;
+}

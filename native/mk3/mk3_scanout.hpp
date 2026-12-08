@@ -22,9 +22,12 @@
 // Present dims the frame's stains by their FloorBlood floor pens through the VBLANK palette against those pens'
 // brightness then (mk5blood::Shade, as MK1/MK2), so the program's palette fades take them along and nothing drawn
 // under a stain later (a shadow) does.
+// Stage looks (mk5_look23.hpp, the user's sheets of 07/12/2026): the street, sunset and graveyard arenas' pens take their
+// look in `presentation`, `backdrop`, `fighters` and the wide frame, by pen and frame row (ReadLook, at Present).
 #pragma once
 #include "mk3_dma_observer.hpp"
 #include "mk3_video.hpp"
+#include "../include/mk5_look23.hpp"
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <array>
@@ -70,6 +73,30 @@ struct Scanout {
         }
         return colours.data();
     }
+    // The stage looks (mk5_look23.hpp, Remastered, with the layers): look_slot(s), the ROM palette a slot holds
+    // (mk3::SlotPalette), and look_rom(bit), a program ROM word; none: no look. The frame's look is read at Present with
+    // the VBLANK palette and applied per pixel and row to what the window shows; `frame`, `pens` and `colours` stay the
+    // arcade's. look_arena, look_sky: the last frame's arena and its flat sky's brightest pen since it came (state).
+    // A round's opening fills the screen with pen 003f in the sky's full colour, the key palette still lit (07/12 probe:
+    // arenas 1, 5, 9, 4 frames): it sets look_sky, which the fade-in then follows, but shows the arcade's colour (the
+    // street's sky look would paint the blank screen crimson). flat: the frame's pixels of pen 003f.
+    std::function<uint32_t(unsigned)> look_slot;
+    std::function<uint16_t(uint32_t)> look_rom;
+    mk5look23::Frame look_;
+    mutable mk5look23::Memo look_memo_;   // a cache of look_'s pen colours (not state)
+    uint8_t look_arena = 0; uint16_t look_sky = 0;
+    void ReadLook(const std::vector<uint16_t>& palette, size_t flat) {
+        look_ = {}; look_memo_.Begin();
+        if (!look_slot || !look_rom) return;
+        look_ = mk5look23::Read(mk5look23::kKeys3, mk5look23::kRules3, look_slot, look_rom, [&](unsigned pen) { return palette[pen]; }, unsigned(kFrameHeight));
+        const uint16_t sky = palette[0x003f];
+        if (uint8_t(look_.look) != look_arena || mk5look::Sum(sky) > mk5look::Sum(look_sky)) { look_arena = uint8_t(look_.look); look_sky = sky; }
+        look_.Sky(sky, look_sky);
+        // shortcut: 3/4 of the frame (a fight shows at most 28%) so a HUD over a blank screen counts too; a second round's
+        // opening was never recorded.
+        if (flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3) look_ = {};
+    }
+    uint32_t Look(uint16_t pen, uint32_t rgb, unsigned row) const { return look_ ? look_memo_.Pen(look_, pen, rgb, row) : rgb; }
 
     // Widescreen (mk3_wide.hpp, Remastered presentation): each visible line also takes its line of the 16:9 layer, the
     // arcade's 400 columns at its centre, as pen codes resolved through the VBLANK palette like the frame. A line whose
@@ -187,10 +214,11 @@ struct Scanout {
             if (!dim) dim = wide_dim ? std::max(1u, wide_dim()) : 256u;
             return dim >= 256 ? uint16_t(c) : uint16_t(((c >> 10 & 31) * dim >> 8) << 10 | ((c >> 5 & 31) * dim >> 8) << 5 | ((c & 31) * dim >> 8));
         };
-        for (size_t i = 0; i < wide_pens.size(); ++i) {
+        // The stage look here, before the soft sides mix the layer's colours (a booked ROM colour takes none).
+        for (size_t i = 0, y = 0; y < size_t(kFrameHeight); ++y) for (size_t x = 0; x < size_t(kWideWidth); ++x, ++i) {
             const uint32_t code = wide_pens[i] & ~kWideSoftFlag;
             soft |= code != wide_pens[i];
-            wide_frame[i] = 0xff000000u | (code < 0x8000 ? colours[code] : (code & 0xf0000) == kWideColour ? Rgb(faded(code & 0x7fff)) : code == kWideSentinel ? 0xff00ffu : 0u);
+            wide_frame[i] = 0xff000000u | (code < 0x8000 ? Look(uint16_t(code), colours[code], unsigned(y)) : (code & 0xf0000) == kWideColour ? Rgb(faded(code & 0x7fff)) : code == kWideSentinel ? 0xff00ffu : 0u);
         }
         // A far backdrop's soft sides (mk3::Wide::SoftBackdrop): the plane's own columns, mirrored, shown out of focus.
         if (soft) mk5wide::SoftBackdropSides(wide_frame.data(), unsigned(kFrameHeight), [&](size_t i) { return (wide_pens[i] & kWideSoftFlag) != 0; });
@@ -328,9 +356,14 @@ struct Scanout {
     // vblank_begin -> frame_update: the visible area through the palette (xRGB_555, pal5bit expansion).
     void Present(const std::vector<uint16_t>& palette) {
         const uint32_t* colour = Colours(palette);   // a pen is a palette entry or kBlackPen
+        size_t flat = 0;
         for (int y = 0; y < kFrameHeight; ++y)
-            for (int x = 0; x < kFrameWidth; ++x) frame[size_t(y) * kFrameWidth + x] = colour[pens[size_t(y + kTop) * kWidth + size_t(x + kLeft)]];
+            for (int x = 0; x < kFrameWidth; ++x) {
+                const uint16_t pen = pens[size_t(y + kTop) * kWidth + size_t(x + kLeft)];
+                frame[size_t(y) * kFrameWidth + x] = colour[pen]; flat += pen == 0x003f;
+            }
         mk5blood::Shade shade;
+        if (layers) ReadLook(palette, flat); else look_ = {};
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
             if (presentation_pens.empty()) presentation_pens.assign(frame.size(), kBlackPen);
@@ -338,23 +371,25 @@ struct Scanout {
             // this frame's stains: their floor pens through the VBLANK palette and then
             for (size_t i = 0; i < frame.size(); ++i)
                 if (presentation_pens[i] & FloorBlood::kMark) shade.Cover(presentation_floor_pen[i], presentation_floor[i], palette.data());
-            const auto rgb = [&](uint32_t pen) {
+            // A pen's colour at a frame row: a stain's, black, or the palette's with the stage look.
+            const auto rgb = [&](uint32_t pen, size_t row) {
                 return pen & FloorBlood::kMark ? Rgb(mk5blood::Dim(uint16_t(pen & 0x7fff), shade.now, shade.then))
-                                               : (pen & 0xffff) == kBlackPen ? 0 : colour[pen & 0x7fff];
+                                               : (pen & 0xffff) == kBlackPen ? 0 : Look(uint16_t(pen & 0x7fff), colour[pen & 0x7fff], unsigned(row));
             };
             presentation.resize(frame.size());
-            for (size_t i = 0; i < frame.size(); ++i) presentation[i] = rgb(presentation_pens[i]);
+            for (size_t i = 0; i < frame.size(); ++i) presentation[i] = rgb(presentation_pens[i], i / kFrameWidth);
             backdrop.resize(frame.size());
             for (int y = 0; y < kFrameHeight; ++y)
                 for (int x = 0; x < kFrameWidth; ++x) {
                     const uint32_t pen = backdrop_pens[size_t(y + kTop) * kWidth + size_t(x + kLeft)];
-                    backdrop[size_t(y) * kFrameWidth + x] = rgb(pen) | (pen & DmaLayers::kScenery ? kSceneryRgb : 0);
+                    backdrop[size_t(y) * kFrameWidth + x] = rgb(pen, size_t(y)) | (pen & DmaLayers::kScenery ? kSceneryRgb : 0);
                 }
             fighter_work.Complete(frames + 1, fighters);
             if (fighters.serial) {
-                for (auto& v : fighters.underlay) v = rgb(v);
-                for (auto& v : fighters.backdrop) v = rgb(v) | (v & kSceneryRgb);
-                for (auto& l : fighters.layers) for (auto& v : l.pixels) if (v >> 24) v = 0xff000000u | rgb(v);
+                for (size_t i = 0; i < fighters.underlay.size(); ++i) fighters.underlay[i] = rgb(fighters.underlay[i], i / kFrameWidth);
+                for (size_t i = 0; i < fighters.backdrop.size(); ++i) fighters.backdrop[i] = rgb(fighters.backdrop[i], i / kFrameWidth) | (fighters.backdrop[i] & kSceneryRgb);
+                for (auto& l : fighters.layers)
+                    for (size_t i = 0; i < l.pixels.size(); ++i) if (auto& v = l.pixels[i]; v >> 24) v = 0xff000000u | rgb(v, size_t(std::max(0, l.y + int(i / l.width))));
             }
         }
         if (wide) PresentWide(shade);

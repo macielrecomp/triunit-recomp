@@ -334,6 +334,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             mk3::EnableFloorBlood(layers->blood, program, b.o.blitter.gfx);
             b.o.blitter.observer = layers.get(); scanout.layers = layers.get();
             cpu_tap.layers = layers.get(); b.o.vram_observer = &cpu_tap;
+            scanout.look_slot = [&b](unsigned slot) { return mk3::SlotPalette(b.o.ram, b.o.program, slot); };   // the stage looks (mk5_look23.hpp)
+            scanout.look_rom = [&b](uint32_t bit) { return b.o.program.Word(bit); };
         }
         // Widescreen (MK3_WIDESCREEN=1 from the launcher, Remastered window; --wide headless): the shadow pass's 16:9 frame.
         if (const char* flag = std::getenv("MK3_WIDESCREEN"); window_on && flag && std::string(flag) == "1") wide_on = true;
@@ -529,11 +531,11 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             if (b.dcs.pcm.size() > (run_ahead ? 0u : 1u << 20)) { trimmed_samples += b.dcs.pcm.size(); b.dcs.pcm.clear(); b.dcs.dac_blocks.clear(); consumed = blocks_seen = 0; }
 
             const uint64_t frame = s.frames;
-            // Every flagged backdrop pixel is the canonical pixel's own colour (same pen, same palette): counted, must be 0.
+            // Every flagged backdrop pixel is the shown pixel's own colour (same pen, same palette, same stage look): counted, must be 0.
             uint64_t flagged = 0;
             if (layer2) {
                 for (size_t i = 0; i < s.frame.size(); ++i)
-                    if (s.backdrop[i] & mk3::Scanout::kSceneryRgb) { ++flagged; mismatched += (s.backdrop[i] & 0xffffff) != s.frame[i]; }
+                    if (s.backdrop[i] & mk3::Scanout::kSceneryRgb) { ++flagged; mismatched += (s.backdrop[i] & 0xffffff) != s.presentation[i]; }
                 scenery_pixels += flagged; scenery_frames += flagged != 0;
                 if (s.fighters.serial) { ++fighter_frames; fighter_layers += s.fighters.layers.size(); fighter_mismatched += s.FighterMismatched(); }
             }

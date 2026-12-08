@@ -3,6 +3,7 @@
 #include "mk2_program.hpp"
 #include "mk2_widescreen.hpp"
 #include "mk2_vents.hpp"
+#include "../include/mk5_look23.hpp"
 #include "../include/mk5_fighter_video.hpp"
 #include "../include/mk5_blood_shade.hpp"
 #include <algorithm>
@@ -401,6 +402,7 @@ struct BootVideo {
             Vent(vents,art,dma_registers,command,0,slot,palette);
             if(wide_mirror)Vent(wide_vents,art,dma_registers,command,mirror_extra,slot,palette);
         }
+        if(BackdropEnabled())if(const int art=MoonArt(dma_registers,command);art>=0){Moon(moons,art,dma_registers,command,0);if(wide_mirror)Moon(wide_moons,art,dma_registers,command,mirror_extra);}
         // The draw record: VRAM's writer, and the layer's when mirrored (at its own column offset; ROM colours when booked).
         uint32_t vram_author=mk5draw::kUnknown;
         if(wide.book.On()){
@@ -483,7 +485,25 @@ struct BootVideo {
     // and the pen of each VRAM page's last clear (the layer keeps its own, line by line). Recorded with the backdrop (the
     // Remastered presentation).
     mk2::vents::Pages vents,wide_vents;std::array<uint16_t,2> vent_pen{};
-    void StartVents(unsigned page_row){const unsigned page=(page_row>>8)&1;vents[page].clear();wide_vents[page].clear();}
+    void StartVents(unsigned page_row){const unsigned page=(page_row>>8)&1;vents[page].clear();wide_vents[page].clear();moons[page].clear();wide_moons[page].clear();}
+    // The moons' anchors (mk5_look23.hpp, Remastered): their boxes on each page of VRAM and of the layer, kept as the vents'.
+    mk5look23::MoonPages moons,wide_moons;
+    static int MoonArt(const std::array<uint16_t,18>& r,uint16_t command){
+        if((command&15)==12)return -1;
+        uint32_t source=r[2]|(uint32_t(r[3])<<16);if(source>=0xf8000000)source-=0xf8000000;
+        return mk5look23::FindMoon(source,r[6]&0x3ff,r[7]&0x3ff,(command&0x10)!=0);
+    }
+    static void Moon(mk5look23::MoonPages& to,int art,const std::array<uint16_t,18>& r,uint16_t command,int dx){
+        const auto& a=mk5look23::kMoonArts[art];
+        const auto corner=mk5draw::ArtCorner(command,r[4],r[5],mk5draw::Art{a.source,0,a.width,a.height,0},r[0]);
+        const mk5look23::MoonBox box{int16_t(corner.first+dx),uint16_t(corner.second),uint8_t(art),(command&0x10)!=0,(command&0x20)!=0};
+        auto& page=to[(r[12]>>8)&1];
+        if(page.size()<mk2::vents::kMost&&std::find(page.begin(),page.end(),box)==page.end())page.push_back(box);
+    }
+    // The main RAM, for the Remastered scanout's stage looks (the palette slots' table, mk2::wide::kPaletteTable); set with
+    // wide_rom by BootOps; not state.
+    const std::vector<uint16_t>* slot_ram=nullptr;
+    const std::vector<uint8_t>* look_graphics=nullptr;   // the graphics ROM, for the looks' moons (set with slot_ram)
     static int VentArt(const std::array<uint16_t,18>& r,uint16_t command){
         if((command&15)==12)return -1;   // a fill reads no art
         uint32_t source=r[2]|(uint32_t(r[3])<<16);if(source>=0xf8000000)source-=0xf8000000;
@@ -728,6 +748,7 @@ struct BootVideo {
     bool RenderLayer(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& graphics,bool fixed=false,const WideDraw* draw=nullptr){
         if(BackdropEnabled())if(const int art=VentArt(r,r[1]);art>=0){const unsigned slot=(r[8]>>8)&0x7f;   // a grate (mk2_vents.hpp): its box in the layer
             Vent(wide_vents,art,r,r[1],0,slot,slot<wide_palettes.size()&&!wide.booked[slot]?wide_palettes[slot]:0);}
+        if(BackdropEnabled())if(const int art=MoonArt(r,r[1]);art>=0)Moon(wide_moons,art,r,r[1],0);
         if(wide.book.On()){
             const unsigned slot=(r[8]>>8)&0x7f;const bool held=draw&&draw->fixed;
             const auto cls=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5draw::Class::shadow:held?mk5draw::Class::fixed:draw&&draw->layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;
@@ -810,7 +831,7 @@ private:
     template<class A> friend void Fields(A& a,BootVideo& v){
         a(v.palette_ram,v.vram,v.shift_register,v.dma_palette,v.dma_registers,v.backdrop_list,v.world_object_list,
           v.backdrop,v.fighters,v.fighter_objects,v.draw_queue,v.blood_draw,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,
-          v.vents,v.wide_vents,v.vent_pen);
+          v.vents,v.wide_vents,v.vent_pen,v.moons,v.wide_moons);
         v.WideFields(a);
     }
     // Widescreen state (W4), kept when the session has the wide layer: a session without it drops a file's, and one with
