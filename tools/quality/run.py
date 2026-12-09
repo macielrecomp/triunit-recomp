@@ -480,6 +480,8 @@ def fast(cc, sanitizer, scratch, graphics=False):
          ["-municode", *["-l"+name for name in ("d3d12","dxgi","d3dcompiler","dxguid","windowscodecs","ole32","uuid","gdi32","user32","shell32","xinput9_1_0")]]+backend_arguments(ROOT), [str(ROOT), str(scratch / "art-root")]),
         ("operator-ui", ["native/tests/launcher_operator_ui_tests.cpp", "native/launcher/launcher_renderer.cpp", "native/launcher/launcher_backend.cpp"],
          ["-municode", *["-l"+name for name in ("d3d12","dxgi","d3dcompiler","dxguid","windowscodecs","ole32","uuid","gdi32","user32","shell32","xinput9_1_0")]]+backend_arguments(ROOT), [str(scratch / "operator-ui-root")]),
+        ("mk3-operator", ["native/tests/mk3_operator_tests.cpp", "native/mk2/mk2_profile.cpp", "native/mk3/mk3_program.cpp", "native/src/mk5_program.cpp"],
+         ["-I" + str(ROOT / "native/mk2"), "-I" + str(ROOT / "native/mk3"), "-lbcrypt"], [str(ROOT), str(scratch)]),
     ]
     if graphics:
         cases = [

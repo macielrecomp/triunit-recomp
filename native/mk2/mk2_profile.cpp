@@ -67,20 +67,20 @@ struct Directory {
         }
     }
 };
-std::vector<uint8_t> ReadHandle(HANDLE h) {
+std::vector<uint8_t> ReadHandle(HANDLE h,size_t size=kSize) {
     Info(h,false);LARGE_INTEGER length{};
-    if(!GetFileSizeEx(h,&length) || length.QuadPart!=kSize)Fail("MK2 CMOS image must contain exactly 16384 bytes");
-    std::vector<uint8_t> bytes(kSize);DWORD read=0;
+    if(!GetFileSizeEx(h,&length) || uint64_t(length.QuadPart)!=size)Fail("CMOS image size differs");
+    std::vector<uint8_t> bytes(size);DWORD read=0;
     if(!ReadFile(h,bytes.data(),DWORD(bytes.size()),&read,nullptr) || read!=bytes.size())Fail("MK2 CMOS read failed");
     return bytes;
 }
-std::vector<uint8_t> Read(const fs::path& requested,bool factory=false) {
+std::vector<uint8_t> Read(const fs::path& requested,bool factory=false,size_t size=kSize) {
     const auto absolute=fs::absolute(requested);
     Directory parent(absolute.parent_path(),false);
     const auto path=parent.path/absolute.filename();
     Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
         OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
-    auto bytes=ReadHandle(file.h);
+    auto bytes=ReadHandle(file.h,size);
     if(factory && Sha256(bytes)!=kFactorySha)Fail("MK2 factory CMOS seed SHA-256 differs");
     return bytes;
 }
@@ -144,18 +144,19 @@ CmosProfileSnapshot Load(const fs::path& directory) {
     return {std::move(bytes),std::move(sha)};
 }
 }
-CmosProfileSnapshot LoadCmosFile(const fs::path& file) {
-    auto bytes=Read(file);auto sha=Sha256(bytes);return {std::move(bytes),std::move(sha)};
+CmosProfileSnapshot LoadCmosFile(const fs::path& file,size_t size) {
+    auto bytes=Read(file,false,size);auto sha=Sha256(bytes);return {std::move(bytes),std::move(sha)};
 }
 std::string CompareAndSwapCmosFile(const fs::path& file,const std::vector<uint8_t>& image,
         const std::string& expected_sha256,CmosLock mode,const std::function<void()>& commit) {
     if(file.filename()!=L"cmos.bin")Fail("CMOS edit may only replace an existing cmos.bin profile");
-    if(image.size()!=kSize)Fail("CMOS edit requires exactly 16384 bytes");
-    if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk2Profile)Fail("Unknown CMOS writer lock");
+    if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk2Profile&&mode!=CmosLock::Mk3Profile)Fail("Unknown CMOS writer lock");
+    const size_t size=mode==CmosLock::Mk3Profile?0xc000:kSize;
+    if(image.size()!=size)Fail("CMOS edit image size differs from its board");
     const auto sha=Sha256(image);Directory pinned(fs::absolute(file).parent_path(),false);
     const auto target=pinned.path/file.filename();
     auto swap=[&] {
-        const auto previous=LoadCmosFile(target);
+        const auto previous=LoadCmosFile(target,size);
         if(previous.sha256!=expected_sha256)Fail("CMOS profile changed since load; edit rejected");
         const bool changed=image!=previous.image;
         if(changed)Atomic(target,image,true);

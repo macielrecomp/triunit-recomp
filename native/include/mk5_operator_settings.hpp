@@ -4,13 +4,19 @@
 #include <stdexcept>
 
 namespace mkoperator {
-enum class Game { Mk1, Mk2 };
-inline void RequireImage(const std::vector<uint8_t>& image){
-    if(image.size()!=16384)throw std::runtime_error("Operator CMOS must contain exactly 16384 bytes");
+enum class Game { Mk1, Mk2, Mk3 };
+// The adjustment bank at CMOS word 800h, one byte per word: T-Unit (MK1, MK2) 16384-byte image, 42 adjustments, checksum
+// at word 8A8h; Wolf Unit (MK3, MAME LE-word image) 49152 bytes, 44 adjustments, checksum at word 8B0h (FFADB2A0 writes
+// it to 1408B00h). The two image sizes differ, so the image names its board.
+struct Bank {unsigned count;size_t checksum;};
+inline Bank RequireImage(const std::vector<uint8_t>& image){
+    if(image.size()==16384)return {42,0x1150};
+    if(image.size()==49152)return {44,0x1160};
+    throw std::runtime_error("Operator CMOS must contain exactly 16384 or 49152 bytes");
 }
 inline size_t ParameterOffset(const std::vector<uint8_t>& image,unsigned index,size_t base){
-    RequireImage(image);
-    if(index>=42 || (base&1) || base>image.size()-336)throw std::runtime_error("Operator CMOS parameter outside adjustment bank");
+    const auto bank=RequireImage(image);
+    if(index>=bank.count || (base&1) || base>image.size()-bank.count*8)throw std::runtime_error("Operator CMOS parameter outside adjustment bank");
     return base+size_t(index)*8;
 }
 // The arcade stores a big-endian dword in the low bytes of four 16-bit CMOS words.
@@ -22,20 +28,22 @@ inline void WriteParameter(std::vector<uint8_t>& image,unsigned index,uint32_t v
     const auto at=ParameterOffset(image,index,base);
     for(unsigned i=0;i<4;++i)image[at+i*2]=uint8_t(value>>(24-i*8));
 }
-inline void UpdateSettingsChecksum(std::vector<uint8_t>& image,size_t base=0x1000,size_t count=168,size_t checksumOffset=0x1150){
-    RequireImage(image);
-    if(!count || (base&1) || (checksumOffset&1) || count>image.size()/2 || base>image.size()-count*2 || checksumOffset>image.size()-3)
-        throw std::runtime_error("Operator CMOS checksum outside image");
-    uint32_t sum=0;for(size_t i=0;i<count;++i)sum+=image[base+i*2];
-    const auto checksum=uint16_t(~sum);image[checksumOffset]=uint8_t(checksum>>8);image[checksumOffset+2]=uint8_t(checksum);
+inline uint16_t SettingsChecksum(const std::vector<uint8_t>& image){
+    const auto bank=RequireImage(image);uint32_t sum=0;for(size_t i=0;i<bank.count*4;++i)sum+=image[0x1000+i*2];
+    return uint16_t(~sum);
+}
+inline void UpdateSettingsChecksum(std::vector<uint8_t>& image){
+    const auto at=RequireImage(image).checksum;const auto checksum=SettingsChecksum(image);
+    image[at]=uint8_t(checksum>>8);image[at+2]=uint8_t(checksum);
 }
 inline bool SettingsChecksumValid(const std::vector<uint8_t>& image){
-    RequireImage(image);uint32_t sum=0;for(size_t i=0;i<168;++i)sum+=image[0x1000+i*2];
-    return uint16_t(~sum)==uint16_t((unsigned(image[0x1150])<<8)|image[0x1152]);
+    const auto at=RequireImage(image).checksum;
+    return SettingsChecksum(image)==uint16_t((unsigned(image[at])<<8)|image[at+2]);
 }
 inline void RequireProgram(const std::vector<uint8_t>& program,Game game){
     const auto* expected=game==Game::Mk1?kMk5ProgramSha256:
-        game==Game::Mk2?"45b3285496db555efaf4a3608a4f59845dd47a82e4a0593607e0592f47b36f23":nullptr;
+        game==Game::Mk2?"45b3285496db555efaf4a3608a4f59845dd47a82e4a0593607e0592f47b36f23":
+        "1bc7a53a023f15b20f01398f87e38478a27c670df27ea320e36125d0957ee651";   // mk3::kProgramSha256
     if(!expected || program.size()!=1048576 || Sha256(program)!=expected)
         throw std::runtime_error("Operator adjustment ROM identity differs");
 }
@@ -43,12 +51,16 @@ inline uint32_t ProgramField(const std::vector<uint8_t>& program,size_t at,unsig
     if(!count || count>4 || at>program.size() || count>program.size()-at)throw std::runtime_error("Operator ROM field outside program");
     uint32_t value=0;for(unsigned i=0;i<count;++i)value|=uint32_t(program[at+i])<<(i*8);return value;
 }
+// Standard pricing presets: MK1/MK2 58 entries of 56 bytes; MK3 61 entries of 60 bytes at FFCEEC40h (FFB02A10 indexes
+// it, presets above 3Dh fall back to 1), its name pointer at word 23.
+inline unsigned CoinagePresets(Game game){return game==Game::Mk3?61:58;}
 inline size_t CoinageOffset(Game game,unsigned preset){
-    if(preset<1 || preset>58)throw std::runtime_error("Operator coinage preset outside 1..58");
+    if(preset<1 || preset>CoinagePresets(game))throw std::runtime_error("Operator coinage preset outside the ROM table");
+    if(game==Game::Mk3)return (0xffceec40u-0xff800000u)/8+size_t(preset-1)*60;
     return ((game==Game::Mk1?0xfffaeed0u:0xffc14c50u)-0xff800000u)/8+size_t(preset-1)*56;
 }
 inline std::string CoinageLabel(Game game,const std::vector<uint8_t>& program,unsigned preset){
-    RequireProgram(program,game);const auto pointer=ProgramField(program,CoinageOffset(game,preset)+42,4);
+    RequireProgram(program,game);const auto pointer=ProgramField(program,CoinageOffset(game,preset)+(game==Game::Mk3?46:42),4);
     if(pointer<0xff800000u || (pointer&7))throw std::runtime_error("Operator coinage label pointer invalid");
     size_t at=(pointer-0xff800000u)/8;std::string label;
     for(unsigned i=0;i<64;++i){
@@ -63,9 +75,12 @@ inline std::string CoinageLabel(Game game,const std::vector<uint8_t>& program,un
 }
 inline void ApplyCoinage(std::vector<uint8_t>& image,const std::vector<uint8_t>& program,Game game,unsigned preset,bool freeplay){
     RequireImage(image);RequireProgram(program,game);const auto at=CoinageOffset(game,preset);
-    constexpr std::array<unsigned,11> parameters{2,3,4,5,6,7,8,11,12,9,10};
+    // The adjustments each word of the entry goes to, in table order (MK3: FFB06DD0's 17 PUT_ADJ calls).
+    static constexpr std::array<unsigned,11> tunit{2,3,4,5,6,7,8,11,12,9,10};
+    static constexpr std::array<unsigned,17> wolf{2,3,4,5,24,6,7,8,11,12,9,10,26,27,28,29,30};
+    const auto* parameters=game==Game::Mk3?wolf.data():tunit.data();const size_t count=game==Game::Mk3?wolf.size():tunit.size();
     WriteParameter(image,1,preset);
-    for(unsigned i=0;i<parameters.size();++i){
+    for(unsigned i=0;i<count;++i){
         const auto word=uint16_t(ProgramField(program,at+i*2,2));
         const auto signedValue=(word&0x8000)?uint32_t(word)|0xffff0000u:uint32_t(word);
         WriteParameter(image,parameters[i],signedValue);
@@ -74,6 +89,8 @@ inline void ApplyCoinage(std::vector<uint8_t>& image,const std::vector<uint8_t>&
 }
 inline void ResetHighScores(std::vector<uint8_t>& image,const std::vector<uint8_t>& program,Game game){
     RequireImage(image);RequireProgram(program,game);
+    // shortcut: MK3's reset (FFAB6D70) inserts and sorts its own table; not modelled yet, so it is refused here.
+    if(game==Game::Mk3)throw std::runtime_error("MK3 high score reset is not available");
     const size_t table=((game==Game::Mk1?0xffdf14c0u:0xffa28730u)-0xff800000u)/8;
     // Both authenticated factory tables are already ordered by descending streak;
     // the original insertion routine preserves that order for tied streaks.

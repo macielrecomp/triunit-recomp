@@ -499,7 +499,7 @@ struct App {
         if(!(id==263||id==264?backend.dipSwitchesAvailable():backend.adjustmentsAvailable()))return;
         if(id==261||id==262){draftAdjustments=effectiveAdjustments();draft.cmosCoinage=true;}
         if(id==260)draftAdjustments.difficulty=(draftAdjustments.difficulty-1+step+5)%5+1;
-        if(id==261){draftAdjustments.coinage=(draftAdjustments.coinage-1+step+58)%58+1;draftAdjustments.customCoinage=false;}
+        if(id==261){const int n=std::max(1,backend.coinagePresets());draftAdjustments.coinage=(draftAdjustments.coinage-1+step+n)%n+1;draftAdjustments.customCoinage=false;}
         if(id==262)draftAdjustments.freePlay=!draftAdjustments.freePlay;
         if(id==263)draft.blood=!draft.blood;
         if(id==264)draft.violence=!draft.violence;
@@ -557,7 +557,7 @@ struct App {
         if(id>=220&&id<220+tabCount){selectTab(id-220);return;}
         // RESTORE DEFAULTS (the open section, in the open profile) and RESET RANKING are no longer undone by leaving: both ask (D3).
         if(id==211&&category!=supportTab){pending=211;focus=1;notice=L"Restore the "+sectionName()+L" defaults"+(category<2?L" of the "+std::wstring(videoRemastered?L"REMASTERED":L"ORIGINAL ARCADE")+L" profile":L"")+L"?";return;}
-        if(id==271&&editingGame&&backend.adjustmentsAvailable()){pending=271;focus=1;notice=L"Erase this game's saved ranking? This cannot be undone.";return;}
+        if(id==271&&editingGame&&backend.rankingAvailable()){pending=271;focus=1;notice=L"Erase this game's saved ranking? This cannot be undone.";return;}
         if(id==272&&pending){confirm();return;}
         if(id==273){pending=0;focus=0;notice.clear();return;}
         if(category==controlsTab){
@@ -1182,7 +1182,7 @@ struct App {
             r.push_back({262,L"FREE PLAY",L"Start without coins through the game's own setting.",rowToggle,onOff(),effective.freePlay,ready});
             r.push_back({263,L"BLOOD",L"The cabinet's original blood DIP switch.",rowToggle,onOff(),draft.blood,dips});
             r.push_back({264,L"VIOLENCE",L"The cabinet's original violence DIP switch.",rowToggle,onOff(),draft.violence,dips});
-            r.push_back({271,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",rowButton,{L"RESET RANKING"},0,ready});
+            r.push_back({271,L"RESET HIGH SCORES",selected==2?L"Not available for this game yet; the game's own test menu resets them.":L"Resets the records through the original routine; keeps the adjustments.",rowButton,{L"RESET RANKING"},0,backend.rankingAvailable()});
         }else if(category==4){
             r.push_back({fightersControl,L"FIGHTERS AT 8X",fightersNote.empty()?L"Remastered: the fighters at 8x, drawn on this PC from a pose's second session. Not the scenery.":fightersNote,
                          rowToggle,onOff(L"ON"),draft.video(true).fighters8x,true});
@@ -1416,7 +1416,7 @@ struct App {
         if(category==2){g.text(L"The Windows volume still controls the game output.",515,400,13,muted,.2f);
             // D7: the MK3 Remastered edition has no remastered music; since 26/11/2026 it masters the arcade's own sound in stereo.
             if(selected==2)g.text(L"MK3 REMASTERED",515,430,13,gold,1),g.text(L"Remastered: the arcade's own sound, mastered in stereo.",650,430,13,muted,.2f);}
-        if(category==3)g.text(backend.adjustmentsAvailable()||selected==2?L"Changes apply the next time this game starts.":L"Start the game once to create its profile; CMOS and ROMs must be valid.",515,867,12,muted,.2f);
+        if(category==3)g.text(backend.adjustmentsAvailable()?L"Changes apply the next time this game starts.":L"Start the game once to create its profile; CMOS and ROMs must be valid.",515,867,12,muted,.2f);
         if(pending){
             g.text(fit(notice,13,confirmBox(false).x-530),515,906,13,gold,.1f);
             face(272,confirmBox(false),L"CONFIRM",true,true,12);face(273,confirmBox(true),L"CANCEL",true,false,12);

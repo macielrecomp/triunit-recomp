@@ -395,10 +395,13 @@ the game, in real time:
 
 ### Arcade adjustments, progress and save states
 
-- **Arcade adjustments (Mortal Kombat and Mortal Kombat II).** Computer
-  difficulty, the game's 58 coinage presets, free play, and the cabinet's blood
-  and violence DIP switches, written through the game's own CMOS; reset high
-  scores through the game's own routine.
+- **Arcade adjustments (all three games).** Computer difficulty, the game's own
+  coinage presets (58 in Mortal Kombat and Mortal Kombat II, 61 in Mortal
+  Kombat 3), free play, and the cabinet's blood and violence DIP switches,
+  written to the game's own CMOS as its operator menu writes them. Reset high
+  scores through the game's own routine in Mortal Kombat and Mortal Kombat II;
+  in Mortal Kombat 3, from the game's own test menu for now. Mortal Kombat 3
+  offers them after its first session has created its profile.
 - **Saved progress.** Each game keeps its own CMOS profile (settings and high
   scores) between sessions, as the cabinet does.
 - **Save states (all three games, both editions).** <kbd>F5</kbd> saves the

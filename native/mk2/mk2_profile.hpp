@@ -7,9 +7,10 @@
 
 namespace mk2 {
 struct CmosProfileSnapshot { std::vector<uint8_t> image; std::string sha256; };
-enum class CmosLock { Mk1Session, Mk2Profile };
+// Mk3Profile: the Wolf Unit image (49152 bytes) under the same .cmos.lock the MK3 game holds (mk3host::CmosProfile).
+enum class CmosLock { Mk1Session, Mk2Profile, Mk3Profile };
 // Operator edits preserve opaque bytes; the target must be an existing cmos.bin.
-CmosProfileSnapshot LoadCmosFile(const std::filesystem::path& file);
+CmosProfileSnapshot LoadCmosFile(const std::filesystem::path& file,size_t size=16384);
 // Commit runs under the game lock; failure restores the previous CMOS before unlock.
 std::string CompareAndSwapCmosFile(const std::filesystem::path& file,
     const std::vector<uint8_t>& image,const std::string& expected_sha256,CmosLock lock,

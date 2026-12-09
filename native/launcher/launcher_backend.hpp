@@ -86,8 +86,9 @@ public:
  mk5controls::Config loadControls()const;bool saveControls(const mk5controls::Config&)const;
  GameAdjustments adjustments;
  bool refreshAdjustments(bool read=true);bool adjustmentsAvailable()const;
- // Blood and Violence: the cabinet's DIP switches, offered with the CMOS adjustments (MK1, native MK2) and always for MK3,
- // whose launch passes them as its DSW (mk3Arguments) without a CMOS profile.
+ bool rankingAvailable()const;int coinagePresets()const; // presets of the loaded ROM table (58, MK3 61); 0 without adjustments
+ // Blood and Violence: the cabinet's DIP switches, offered with the CMOS adjustments and always for MK3, whose launch passes
+ // them as its DSW (mk3Arguments).
  bool dipSwitchesAvailable()const;
  std::wstring coinageLabel(const GameAdjustments&)const;
  bool saveAll(const Config&,const GameAdjustments&);bool resetHighScores();

@@ -742,10 +742,12 @@ bool Backend::selectGame(int index,bool adjustments){
 fs::path Backend::operatorPath(bool verifyPayload)const{
  if(gameIndex_==0)return root_/stage/L"profile/cmos.bin";
  if(gameIndex_==1&&publicNativePresent(root_))return nativeSpec(root_,publicNativeManifest(root_),verifyPayload).profile/L"cmos.bin";
+ if(gameIndex_==2)return mk3Spec(root_,verifyPayload).profile/L"cmos.bin";
  return {};
 }
 fs::path Backend::operatorRoms()const{
  if(gameIndex_==0)return root_/L"roms/mk";
+ if(gameIndex_==2)return mk3Spec(root_,false).roms;
  return nativeSpec(root_,publicNativeManifest(root_),false).roms;
 }
 bool Backend::readProfile(int game){
