@@ -659,10 +659,10 @@ private:
     // plane. There the plane goes on soft: each margin pixel past the edge is marked kSoft, in the plane's own place in
     // the draw order (anything nearer is drawn over it), and holds the pen of the plane's own pixel as far inside the
     // edge as it is outside (the picture mirrored about its edge; where that is no pixel of the plane, the margin pixel
-    // stays as it was). The scanout shows them out of focus and dimmed towards the screen's edge (mk5wide::SoftBackdropSides): the
-    // sky keeps the picture's own outline and colours and no object can be read twice. (Up to v0.20.0 a line went on in
-    // its end's colour: a red block with a straight top beside the rooftop's cloud; the user chose this on comparison
-    // sheets, 06/12/2026.)
+    // stays as it was). The scanout shows them sharp and dimmed towards the screen's edge (mk5wide::SoftBackdropSides): the
+    // sky keeps the picture's own outline, colours and detail. (Up to v0.20.0 a line went on in its end's colour: a red
+    // block with a straight top beside the rooftop's cloud; the mirror out of focus was chosen on comparison sheets,
+    // 06/12/2026, and the sharp mirror on 09/12/2026.)
     // A line counts when the plane's own pixels cover three quarters of the arcade's columns or more (a backdrop's
     // line, not an object's) and none of its draws reaches past the measured canvas on that side; a side counts with
     // kPicture such lines or more, 9 in 10 of them on a straight edge: a column, give or take one, where kPicture

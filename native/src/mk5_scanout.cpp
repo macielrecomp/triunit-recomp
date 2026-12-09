@@ -29,7 +29,7 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
 // brightest since the arena came.
 void Mk5Scanout::ReadLook(){
     look_read=true;look={};
-    emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,[&](unsigned s){using namespace mk5widescreen;
+    emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,mk5look23::kProjectiles1,[&](unsigned s){using namespace mk5widescreen;
         if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
         const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;});
     if(!presentation)return;

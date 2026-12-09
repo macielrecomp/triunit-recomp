@@ -447,8 +447,8 @@ struct BootVideo {
     }
     // mk5draw::SlotShade: the slot's palette RAM against the ROM palette it names (256: exactly, no fade, no colour the game
     // put there).
-    uint16_t WideShade(unsigned slot,bool exact_only=false)const{
-        const uint32_t pointer=slot<wide_slots.size()?wide_slots[slot]:0;
+    uint16_t WideShade(unsigned slot,bool exact_only=false)const{return PaletteShade(slot<wide_slots.size()?wide_slots[slot]:0,slot,exact_only);}
+    uint16_t PaletteShade(uint32_t pointer,unsigned slot,bool exact_only=false)const{   // the slot's colours against the ROM palette at `pointer`
         if(!wide_rom||pointer<0xff800000u||size_t(pointer-0xff800000u)/8+2*257>wide_rom->size())return mk5draw::kNoFade;
         const auto rom=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return unsigned((*wide_rom)[at]|(*wide_rom)[at+1]<<8);};
         return mk5draw::SlotShade(std::min(rom(pointer),256u),[&](unsigned k){return rom(pointer+16+16*k);},[&](unsigned k){return unsigned(palette_ram[slot*256+k]);},exact_only);

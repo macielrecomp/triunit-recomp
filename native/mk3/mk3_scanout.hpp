@@ -27,7 +27,7 @@
 #pragma once
 #include "mk3_dma_observer.hpp"
 #include "mk3_video.hpp"
-#include "../include/mk5_look23.hpp"
+#include "../include/mk5_projectiles.hpp"
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <array>
@@ -97,9 +97,9 @@ struct Scanout {
         if (flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3) look_ = {};
     }
     uint32_t Look(uint16_t pen, uint32_t rgb, unsigned row) const { return look_ ? look_memo_.Pen(look_, pen, rgb, row) : rgb; }
-    // The emissives (mk5look23::kEmitKeys3, HDR ARCADE): the frame's, read at Present by look_slot alone (Original too); per
+    // The emissives (mk5look23::kEmitKeys3 and kProjectiles3, HDR ARCADE): the frame's, read at Present by look_slot alone (Original too); per
     // visible pixel, 1 over an emissive pen not under a stain, and the wide frame's (empty: none). Presentation only, not state.
-    mk5look23::Frame emit_;
+    mk5look23::Emits emit_;
     std::vector<uint8_t> emissive, wide_emissive;
 
     // Widescreen (mk3_wide.hpp, Remastered presentation): each visible line also takes its line of the 16:9 layer, the
@@ -224,7 +224,7 @@ struct Scanout {
             soft |= code != wide_pens[i];
             wide_frame[i] = 0xff000000u | (code < 0x8000 ? Look(uint16_t(code), colours[code], unsigned(y)) : (code & 0xf0000) == kWideColour ? Rgb(faded(code & 0x7fff)) : code == kWideSentinel ? 0xff00ffu : 0u);
         }
-        // A far backdrop's soft sides (mk3::Wide::SoftBackdrop): the plane's own columns, mirrored, shown out of focus.
+        // A far backdrop's soft sides (mk3::Wide::SoftBackdrop): the plane's own columns, mirrored, shown sharp and dimmed.
         if (soft) mk5wide::SoftBackdropSides(wide_frame.data(), unsigned(kFrameHeight), [&](size_t i) { return (wide_pens[i] & kWideSoftFlag) != 0; });
         // A page with soft sides whose margins already hold what each arcade line ends in (the game filled it whole: a
         // finisher's white flash, a wipe, black) is shown as it is.
@@ -256,7 +256,7 @@ struct Scanout {
         wide_presentation.resize(n); wide_backdrop.resize(scenery ? n : 0);
         f.serial = fighters.serial; f.layers.clear();
         f.underlay.resize(actors ? n : 0); f.backdrop.resize(actor_backdrop ? n : 0); f.opaque_order.resize(actors ? n : 0); f.covered.resize(actors ? n : 0);
-        // The emissive mask: the arcade frame's by column, the layer's pens elsewhere (a soft side's mirrored pixel: none).
+        // The emissive mask: the arcade frame's by column, the layer's pens elsewhere (a soft side's mirrored pixel: its pen's).
         // shortcut: a menu's soft sides (SoftMargins) keep their pens' marks; no emissive arena shows them.
         const bool lit = emissive.size() == frame.size();
         wide_emissive.assign(lit ? n : 0, 0);
@@ -278,7 +278,7 @@ struct Scanout {
                 const uint32_t stain = wide_blood[i] ? 0xff000000u | Rgb(mk5blood::Dim(uint16_t(wide_blood[i] & 0x7fff), shade.now, shade.then)) : 0;
                 const uint32_t shown = stain ? stain : raw, back = source == kRaw && !stain ? (raw & 0xffffff) | kSceneryRgb : 0;
                 wide_presentation[i] = shown;
-                if (lit) wide_emissive[i] = !stain && wide_pens[i] < 0x8000 && emit_.Of(uint16_t(wide_pens[i])) == mk5look23::kEmit;
+                if (const uint32_t code = wide_pens[i] & ~kWideSoftFlag; lit) wide_emissive[i] = !stain && code < 0x8000 && emit_.Of(uint16_t(code)) == mk5look23::kEmit;
                 if (scenery) wide_backdrop[i] = back;
                 if (actors) {
                     f.underlay[i] = shown & 0xffffff; f.opaque_order[i] = UINT64_MAX; f.covered[i] = 0;
@@ -373,7 +373,7 @@ struct Scanout {
                 frame[size_t(y) * kFrameWidth + x] = colour[pen]; flat += pen == 0x003f;
             }
         mk5blood::Shade shade;
-        emit_ = look_slot ? mk5look23::Emissive(mk5look23::kEmitKeys3, mk5look23::kEmitRules3, look_slot) : mk5look23::Frame{};
+        emit_ = look_slot ? mk5look23::Emissive(mk5look23::kEmitKeys3, mk5look23::kEmitRules3, mk5look23::kProjectiles3, look_slot) : mk5look23::Emits{};
         if (emit_) {
             emissive.resize(frame.size());
             const bool stains = layers && presentation_pens.size() == frame.size();

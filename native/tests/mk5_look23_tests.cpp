@@ -25,9 +25,9 @@ int main() {
     using namespace mk5look23;
     try {
         // Ramps (looks.py ramp(), luminance = mean of r, g, b).
-        near(Ramp(kWine, Rgb(214, 120, 40), 1), 150.533f, 32.756f, 21.911f, "sunset A ramp");
-        near(Ramp(kWine, Rgb(255, 255, 255), 1), 250, 150, 70, "a ramp holds its last level");
-        near(Ramp(kWine, Rgb(107, 60, 20), .5f), 75.267f, 16.378f, 10.956f, "a faded pen: the full pen's ramp times the fade");
+        near(Ramp(kWine, Rgb(214, 120, 40), 1), 132.023f, 22.405f, 18.202f, "sunset A ramp");
+        near(Ramp(kWine, Rgb(255, 255, 255), 1), 150, 26, 20, "a ramp holds its last level");
+        near(Ramp(kWine, Rgb(107, 60, 20), .5f), 66.011f, 11.202f, 9.101f, "a faded pen: the full pen's ramp times the fade");
         // looks2.py hue_ramp (ramp blended with the half-saturated original) and grade.
         near(HueRamp(kDusk, Rgb(60, 60, 60), 1, kDuskKeep), 93.02f, 67.8f, 65.46f, "wasteland R1 between levels");
         near(HueRamp(kDusk, Rgb(214, 120, 40), 1, kDuskKeep), 202.091f, 141.471f, 97.837f, "wasteland R1, a warm pen");
@@ -151,6 +151,22 @@ int main() {
                 }
                 check(!bad, "the memo matches Frame::Pen and Of");
             }
+        }
+        // Projectiles (Emissive's anywhere): lit with or without an arena key, by their slot's palette and indices alone;
+        // a keyed scenery rule still holds beside them.
+        {
+            static constexpr Key keys[] = {{0x100, Look::pit1}};
+            static constexpr Rule scene[] = {{Look::pit1, 0x200, kEmit, Bits({4})}};
+            static constexpr Rule any[] = {{Look::any, 0x300, kEmit, 0}, {Look::any, 0x400, kEmit, Bits({2})}};
+            const auto keyless = Emissive(keys, scene, any, [](unsigned s) -> uint32_t { return s == 3 ? 0x300 : s == 5 ? 0x400 : s == 6 ? 0x200 : 0; });
+            check(keyless && keyless.Of(0x0311) == kEmit && keyless.Of(0x0502) == kEmit, "a projectile glows in an arena with no key");
+            negative(keyless.Of(0x0503) == kPlain && keyless.Of(0x0604) == kPlain && keyless.Of(0x8311) == kPlain && keyless.Of(0x0711) == kPlain,
+                     "outside its indices, a scenery rule with no key, a blank pen or another slot stay plain");
+            const auto keyed = Emissive(keys, scene, any, [](unsigned s) -> uint32_t { return s == 1 ? 0x100 : s == 3 ? 0x300 : s == 6 ? 0x200 : 0; });
+            check(keyed.Of(0x0604) == kEmit && keyed.Of(0x0311) == kEmit && keyed.Of(0x0605) == kPlain, "scenery and projectile lit together");
+            negative(!Emissive(keys, scene, any, [](unsigned) -> uint32_t { return 0x999; }), "no projectile and no key: nothing lit");
+            negative(!Emissive(keys, scene, any, [](unsigned s) -> uint32_t { return s == 3 ? 0x300 : 0; }, [](unsigned, uint32_t) { return false; }),
+                     "a slot whose colours are not its palette's (a stale pointer) stays plain");
         }
         // An MK2 key never opens an MK3 look.
         negative(!Read(kKeys3, kRules3, pointer(0xffac1230), rom, [&](unsigned p) { return ram[p]; }, 254), "the other game's key");

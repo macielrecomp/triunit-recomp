@@ -1,6 +1,7 @@
 #pragma once
 #include "mk2_video.hpp"
 #include "../include/mk5_stage_bicubic.hpp"
+#include "../include/mk5_projectiles.hpp"
 #include <bitset>
 
 namespace mk2 {
@@ -52,10 +53,10 @@ class Scanout {
     // The moons' pictures from the user's ROM (made once, when their arena first shows: a cache, not state) and the frame's
     // sky colour under Pit II's old moon.
     std::array<mk5look23::Reduced,std::size(mk5look23::kMoonArts)> moon_pictures_;uint32_t moon_sky_=0;
-    // The emissives (mk5look23::kEmitKeys2, HDR ARCADE): the frame's, read with the look under its fight gate (Original
+    // The emissives (mk5look23::kEmitKeys2 and kProjectiles2, HDR ARCADE): the frame's, read with the look under its fight gate (Original
     // too); per pixel, 1 over an emissive pen (Pit II's moon: where the new moon's picture covers); the last whole frame's
     // and the layer's (empty: none). Presentation only, not state.
-    mk5look23::Frame emit_;std::vector<uint8_t> emissive_work_,emissive_,wide_emit_work_,wide_emit_,wide_emissive_;bool emissive_seen_=false;
+    mk5look23::Emits emit_;std::vector<uint8_t> emissive_work_,emissive_,wide_emit_work_,wide_emit_,wide_emissive_;bool emissive_seen_=false;
     void ReadLook(const BootVideo& video){
         look_read_=true;look_={};emit_={};look_memo_.Begin();
         if(!video.slot_ram)return;
@@ -68,7 +69,10 @@ class Scanout {
         const size_t at=(mk2::wide::kMode-0x01000000)/16;
         const unsigned mode=at<ram.size()?ram[at]:0;
         if(!mk2::wide::Shifting(mode)&&!(mode<16&&(mk2::wide::kAfterModes>>mode&1))&&mode!=mk2::wide::kStageFinishMode)return;
-        emit_=mk5look23::Emissive(mk5look23::kEmitKeys2,mk5look23::kEmitRules2,slot);
+        // A projectile's slot lights only while its colours are its ROM palette, exact or faded: the game loads other colours
+        // under a stale pointer (09/12: the Battle Plan's portraits, blood specks after a fight).
+        emit_=mk5look23::Emissive(mk5look23::kEmitKeys2,mk5look23::kEmitRules2,mk5look23::kProjectiles2,slot,
+                                  [&](unsigned s,uint32_t p){return video.PaletteShade(p,s)!=mk5draw::kNoFade;});
         if(!remastered_||!video.wide_rom)return;
         const auto& rom=*video.wide_rom;
         const auto word=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};

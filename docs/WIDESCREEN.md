@@ -165,7 +165,7 @@ centre does, and only there:
 
 Art can still fall short of the edge: a layer narrower than the wide screen, an arena narrower than 534 columns. No
 object of the game is mirrored, repeated or stretched there, and no stale video memory is shown. (One exception, soft:
-MK3's far backdrops go on from their own picture mirrored and out of focus, *A far backdrop's soft sides* below.)
+MK3's far backdrops go on from their own picture mirrored, *A far backdrop's soft sides* below.)
 
 - A *scenery layer* is one list of the game's display walk (a far plane, the world, the front plane) or, in MK2, one
   callback such as the floor. It is measured on each line where its pixels cover all 400 arcade columns. A side where
@@ -250,12 +250,12 @@ screen are the same. The differences come from how its arenas and its screens ar
   covers less than half the screen on its top 23 lines, and up to v0.12.0 those lines stayed black in the margin
   beside a sky that went on below them. A line of the plane that does not end on such an edge (the cloud's stepped
   top, further in) goes on too. The margin takes the plane's own columns mirrored about the edge (where the mirror
-  has no pixel of the plane the margin stays as it was), shown out of focus: each pixel is the
-  mean of the square around it, 1 pixel each way beside the picture and one more every 3 columns out, 10 at the
-  most, dimmed from all of it beside the picture to 45% at the screen's edge. The sky keeps the picture's own outline
-  and colours and no object can be read twice. Up to v0.20.0 each line went on in the average colour of its own last
-  4 columns, which made a red block with a straight top beside the rooftop's cloud; the user chose the mirror out of
-  focus on comparison sheets (06/12/2026).
+  has no pixel of the plane the margin stays as it was), shown sharp, pixel by pixel, dimmed from all of it beside
+  the picture to 45% at the screen's edge. The sky keeps the picture's own outline, colours and detail, with no seam
+  at the arcade's edge; in the HDR ARCADE mode a mirrored pixel glows as its pen does. Up to v0.20.0 each line went on
+  in the average colour of its own last 4 columns, which made a red block with a straight top beside the rooftop's
+  cloud; the user chose the mirror out of focus on comparison sheets (06/12/2026), then the sharp mirror (09/12/2026):
+  out of focus, the margins showed blurred blocks, dotted edges and a seam at the arcade's edge.
 - **Bars across the screen.** The subway's rails are two bars (9 and 11 lines, 402 columns) on a plane that stands
   still on the screen: the arcade never shows where they end. A list of a fight whose lines cover every arcade column
   and end in a margin on one column, give or take one (8 lines or more, 3 in 4 of them one pen over their last 8

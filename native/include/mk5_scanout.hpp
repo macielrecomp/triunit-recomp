@@ -3,7 +3,7 @@
 #include "mk5_fighter_video.hpp"
 #include "mk5_blood_shade.hpp"
 #include "mk5_wide.hpp"
-#include "mk5_look23.hpp"
+#include "mk5_projectiles.hpp"
 #include <filesystem>
 class Mk5LiveVideo;
 // RGB is sampled from live VRAM/palette at each raster edge, before DPYADR
@@ -24,9 +24,9 @@ class Mk5Scanout {
     std::vector<unsigned> fighter_blood;
     // The stage looks (mk5_look.hpp): the frame's, read at its first line (and again after a load); the arena of the last
     // frame read and its sky at its brightest since the arena came (state: the sky's own fade has no other reference).
-    // The emissives (mk5look23::kEmitKeys1, HDR ARCADE): the frame's, read with the look (Original too); per pixel, 1 over an
+    // The emissives (mk5look23::kEmitKeys1 and kProjectiles1, HDR ARCADE): the frame's, read with the look (Original too); per pixel, 1 over an
     // emissive pen; the last whole frame's (empty: none). Presentation only, not saved: a load shows none until a frame ends.
-    mk5look23::Frame emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
+    mk5look23::Emits emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
     mk5look::Frame look;bool look_read=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
     uint8_t look_arena=0;uint16_t look_sky=0;
     void ReadLook();

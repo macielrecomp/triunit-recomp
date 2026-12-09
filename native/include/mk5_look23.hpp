@@ -4,7 +4,7 @@
 #include "mk5_draw_record.hpp"
 // MK2 and MK3 Remastered stage looks (approved by the user on sheets, 07/12/2026; docs: the plan of 2026-12-07): MK2's
 // second pit under the portal's moon, the wasteland at dusk, a storm sky over the coliseum,
-// night in the tower's window, the armory's forge alight; MK3's street at crimson dusk, its sunset in wine and a blood moon over the graveyard.
+// night in the tower's window, the armory's forge alight; MK3's street at crimson dusk, its sunset in dark wine and a blood moon over the graveyard.
 // Same method as MK1 (mk5_look.hpp, whose colour helpers this reuses): a pixel's class comes from its pen, the ROM palette
 // its slot holds and its colour index, under the arena's key palette (address-only facts of MK2 L3.1 and MK3 1.0,
 // recovered locally from the user's ROM by the phase 0 probe; no colour of the ROM is kept here). Only the Remastered
@@ -15,7 +15,7 @@ using mk5look::Stop;
 using mk5look::Sum;
 using mk5look::Tint;
 enum class Look : uint8_t { none, pit2, wasteland, coliseum, ember, street, sunset, graveyard, tower, armory,
-                            shrine, pit1, lair1, portal, skulls, temple, church, chamber, vortex };   // from shrine: the emissives' arenas (kEmitKeys*)   // ember: the arena of skulls, back to the arcade 07/12; kept so saved arena numbers stay
+                            shrine, pit1, lair1, portal, skulls, temple, church, chamber, vortex, any };   // from shrine: the emissives' arenas (kEmitKeys*); any: every arena (mk5_projectiles.hpp)   // ember: the arena of skulls, back to the arcade 07/12; kept so saved arena numbers stay
 enum Class : uint8_t { kPlain, kSky, kRamp, kTint, kMoon, kHalo, kLift, kHeat, kHaze, kEmit };
 struct Key { uint32_t palette; Look look; };
 struct Rule { Look look; uint32_t palette; Class cls; uint64_t indices; };   // indices: a mask over 0..63 (0: every index)
@@ -72,8 +72,11 @@ inline constexpr Key kEmitKeys2[] = {{0xffac1230, Look::pit2}, {0xffabf580, Look
 inline constexpr Rule kEmitRules2[] = {
     {Look::pit2, 0xffac1230, kEmit, Span(1, 4) | Span(6, 26)}, {Look::pit2, 0xffafa220, kEmit, Span(3, 14)},
     {Look::armory, 0xffabdfa0, kEmit, Bits({35}) | Span(37, 43) | Span(45, 59)}, {Look::armory, 0xffabd790, kEmit, Span(1, 14) | Bits({17, 18, 20})},
+    // a sky drawn in blocks of different palettes lights every block, or its glow stops on a straight seam (09/12, option A)
     {Look::portal, 0xffac1920, kEmit, Span(3, 24) | Bits({42, 51, 52, 55, 57, 58})}, {Look::portal, 0xffac2960, kEmit, 0},
-    {Look::skulls, 0xffab7110, kEmit, 0},
+    {Look::portal, 0xffac1d30, kEmit, Span(3, 24) | Bits({42, 51, 52, 55, 57, 58})}, {Look::portal, 0xffab7110, kEmit, 0},
+    {Look::portal, 0xffab7520, kEmit, 0},
+    {Look::skulls, 0xffab7110, kEmit, 0}, {Look::skulls, 0xffab6d00, kEmit, 0}, {Look::skulls, 0xffab7520, kEmit, 0},
 };
 inline constexpr Key kEmitKeys3[] = {{0xffc3a030, Look::street}, {0xffcc9100, Look::temple}, {0xffc3bda0, Look::sunset}, {0xffc44ce0, Look::church},
                                      {0xffcc9710, Look::graveyard}, {0xffc49a00, Look::chamber}, {0xffc51550, Look::vortex}};
@@ -99,7 +102,7 @@ inline constexpr float kDuskKeep = .35f, kNightKeep = .15f;
 inline constexpr Tint kHalfGrey{{1, 1, 1}, {0, 0, 0}, .5f};
 inline constexpr Tint kLava{{1.2f, 1.2f, 1.2f}, {0, 0, 0}, 1.15f};
 inline constexpr Stop kHeatBand[] = {{0, 0, 0, 0}, {.3f, 0, 0, 0}, {.42f, 60, 22, 4}, {.5f, 90, 36, 8}, {.62f, 20, 8, 2}, {1, 0, 0, 0}};
-inline constexpr Level kWine[] = {{0, 4, 0, 0}, {40, 40, 6, 8}, {110, 130, 22, 18}, {170, 214, 66, 34}, {255, 250, 150, 70}};          // sunset A
+inline constexpr Level kWine[] = {{0, 4, 0, 0}, {40, 40, 6, 8}, {110, 130, 22, 18}, {255, 150, 26, 20}};   // sunset A; 09/12: dark red to the top, no orange or yellow (sheet A)
 inline constexpr Stop kStorm[] = {{0, 30, 4, 10}, {.2f, 70, 14, 22}, {.35f, 120, 34, 34}, {1, 120, 34, 34}};                     // coliseum A
 inline constexpr Stop kCrimson[] = {{0, 4, 0, 4}, {.16f, 26, 4, 12}, {.3f, 80, 16, 24}, {.42f, 124, 32, 28}, {1, 124, 32, 28}};      // street A
 inline constexpr Stop kGraveWine[] = {{0, 10, 0, 14}, {.5f, 36, 4, 18}, {1, 36, 4, 18}};                                          // graveyard A
@@ -343,8 +346,25 @@ Frame Read(const Key (&keys)[K], const Rule (&rules)[R], Pointer&& pointer, Rom&
     return f;
 }
 // The frame's emissive pens (Of(pen) == kEmit): Read's contract with the slots' palettes alone (the RAM's table, in the
-// Original too); the light comes from the live colour in the HDR pass, so no fade is read.
-template <size_t K, size_t R, class Pointer> Frame Emissive(const Key (&keys)[K], const Rule (&rules)[R], Pointer&& pointer) {
-    return Read(keys, rules, pointer, [](uint32_t) { return uint16_t(0); }, [](unsigned) { return uint16_t(0); }, 0);
+// Original too); the light comes from the live colour in the HDR pass, so no fade is read. anywhere: rules of Look::any,
+// held whatever the arena (the projectiles' own palettes, mk5_projectiles.hpp).
+struct Emits {
+    Frame scene, any;
+    explicit operator bool() const { return scene || any; }
+    Class Of(uint16_t pen) const { return scene.Of(pen) == kEmit || any.Of(pen) == kEmit ? kEmit : kPlain; }
+};
+// holds(slot, palette): whether the slot's colours really are that palette's (a game can load other colours into a slot
+// and leave its pointer stale: MK2).
+template <size_t K, size_t R, size_t A, class Pointer, class Holds>
+Emits Emissive(const Key (&keys)[K], const Rule (&rules)[R], const Rule (&anywhere)[A], Pointer&& pointer, Holds&& holds) {
+    Emits e{Read(keys, rules, pointer, [](uint32_t) { return uint16_t(0); }, [](unsigned) { return uint16_t(0); }, 0), {}};
+    Frame& f = e.any; f.rules = anywhere; f.rule_count = A;
+    for (unsigned s = 0; s < f.rule.size(); ++s) if (const uint32_t p = pointer(s))
+        for (size_t r = 0; r < A; ++r) if (anywhere[r].palette == p && !f.rule[s] && holds(s, p)) { f.rule[s] = uint8_t(r + 1); f.look = Look::any; }
+    return e;
+}
+template <size_t K, size_t R, size_t A, class Pointer>
+Emits Emissive(const Key (&keys)[K], const Rule (&rules)[R], const Rule (&anywhere)[A], Pointer&& pointer) {
+    return Emissive(keys, rules, anywhere, pointer, [](unsigned, uint32_t) { return true; });
 }
 }

@@ -10,8 +10,8 @@
 // A build the game drops (mk5wide::Layer::StartFrame): its margins stay only beside the picture it drew.
 // A picture that ends short of the arcade's edge on a straight edge (mk5wide::StraightEnd) has its soft side start where
 // it ends (SoftMargins, join); art with ragged dark ends does not.
-// A far backdrop's soft sides (mk5wide::SoftBackdropSides): out of focus among themselves only, dimmed towards the
-// screen's edge; every other pixel stays.
+// A far backdrop's soft sides (mk5wide::SoftBackdropSides): sharp, pixel by pixel, dimmed towards the screen's edge;
+// every other pixel stays.
 // The acceptance's flash advisory (mk5wide::Flash): a block that shows in a margin for one frame of a standing picture is
 // listed; a texture that scrolls and a block that flashes in the arcade's columns too are not.
 #include "../include/mk5_wide.hpp"
@@ -136,7 +136,8 @@ void backdrop(){
     need(f[size_t(5)*W]==0xff3b3b3bu,"a soft side is dimmed to 45% at the screen's edge");
     const auto red=[&](int y,int x){return f[size_t(y)*W+size_t(x)]>>16&255;};
     const auto dim=[](int x){return 128u*(256-141u*unsigned(kWideMargin-1-x)/unsigned(kWideMargin))>>8;};   // the grey there
-    need(red(20,30)>dim(30)&&red(20,30)<dim(30)*3/2&&red(20,38)>dim(38),"a soft side is out of focus: a bright spot is spread over the pixels around it");
+    const auto bright=[](int x){return 255u*(256-141u*unsigned(kWideMargin-1-x)/unsigned(kWideMargin))>>8;};   // the spot's red there
+    need(red(20,30)==bright(30)&&red(20,32)==bright(32)&&red(20,33)==dim(33)&&red(20,27)==dim(27),"a soft side is sharp: a bright spot stays on its own pixels");
 }
 void flash(){
     constexpr unsigned H=254;
@@ -178,7 +179,7 @@ int main(){
     try{check(false);check(true);texture();offset();dropped();straight();backdrop();flash();record();}
     catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("wide layer: a line goes on from its own art, flat and dithered, with and without a nearer layer over its ends; "
-                "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; a short picture's soft side starts where it ends; a far backdrop's soft side is out of focus and dimmed; "
+                "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; a short picture's soft side starts where it ends; a far backdrop's soft side is sharp and dimmed; "
                 "a margin that flashes alone is listed; the draw record survives a load of its own moment only\n");
     return 0;
 }
