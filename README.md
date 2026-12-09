@@ -314,7 +314,7 @@ not change.
 | CRT presets | BVM 1080p, BVM 4K, BVM soft, CRT energy, PVM soft, CRT phosphor |
 | Post-processing | ScaleFX edge reconstruction (adjustable strength), CAS adaptive sharpening, SMAA 1x, bilateral filter |
 | Color | Arcade (the default: the arcade monitor's curve; wider colour in HDR), original, warm; brightness |
-| Frame | A CRT television frame drawn in code, or your own PNG in `custom_bezel/<mk1\|mk2\|mk3>/bezel.png` (transparent where the screen is; the game fills the largest 4:3 area inside it) |
+| Frame | A TV frame drawn in code (brushed-metal speaker panels with red neon trims), or your own PNG in `custom_bezel/<mk1\|mk2\|mk3>/bezel.png` (transparent where the screen is; the game fills the largest 4:3 area inside it) |
 
 ### Display
 
@@ -325,7 +325,7 @@ not change.
 - **HDR10** when Windows HDR is on (paper white and peak from Windows or set by
   hand; highlight expansion in Remastered only).
 - The arcade runs at its own **54.7069** frames per second.
-- **Screen** per game: the CRT television frame, plain 4:3 or
+- **Screen** per game: the TV frame, plain 4:3 or
   [widescreen 16:9](#widescreen-169-remastered), also stretched over a screen
   of another shape.
 - The game draws in the monitor's own pixels under Windows display scaling.
@@ -419,7 +419,7 @@ the SHA-256 that record holds. Each game has two modes:
 
 | | Arcade Original | Remastered |
 |---|---|---|
-| Image | Arcade image (video filters stay optional) | Video filters (scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter) and a CRT television frame drawn in code |
+| Image | Arcade image (video filters stay optional) | Video filters (scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter) and a TV frame drawn in code |
 | Audio | The board's audio exactly as the arcade produces it; never reads `custom_audio/` | The board's own sound mastered in stereo (rebuilt treble, equalizer, width, short room); optional music supplied by you in Mortal Kombat and Mortal Kombat II |
 | Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games); light behind the Dead Pool's air vents (Mortal Kombat II) |
 | Rules, timing, voices, effects | Arcade | Same as Arcade Original |
@@ -595,7 +595,7 @@ everywhere (narrow layers, far planes, flying objects), studio sound in stereo
 for the three Remastered editions and a shorter audio queue (60 ms),
 widescreen 16:9 for Mortal Kombat 3,
 widescreen 16:9 for Mortal Kombat and Mortal Kombat II, training mode, run-ahead, save states, controller and arcade
-stick remapping with SOCD, the CRT television frame, HDR10, floor blood that
+stick remapping with SOCD, the TV frame, HDR10, floor blood that
 stays in all three games, RecompLauncher support.
 
 ## Documentation

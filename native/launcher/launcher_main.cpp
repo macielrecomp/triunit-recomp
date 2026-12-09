@@ -885,7 +885,7 @@ struct App {
         const float col=(modes.w-60)/2;
         const std::array<std::pair<const wchar_t*,const wchar_t*>,2> mode{{
             {L"Arcade Original",L"The board's audio and image exactly as the arcade produces them. Video filters stay optional."},
-            {L"Remastered",L"Scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter, a CRT TV frame drawn in code and your own music (T-Unit games)."}}};
+            {L"Remastered",L"Scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter, a TV frame drawn in code and your own music (T-Unit games)."}}};
         for(size_t k=0;k<2;++k){const float mx0=modes.x+24+float(k)*(col+20);g.fill({mx0,modes.y+68,3,30},red);g.text(mode[k].first,mx0+16,modes.y+68,20,white,.3f);paragraph(mode[k].second,mx0+16,modes.y+102,14,col-20,muted);}
         panel(audio);icon(9,audio.x+20,audio.y+18,white);g.text(L"Custom Audio & Tests",audio.x+58,audio.y+16,22,white,.4f);
         float ay=audio.y+62;
@@ -1163,7 +1163,7 @@ struct App {
             r.push_back({250,L"GAME SYNC",L"VRR needs G-Sync / FreeSync on in the monitor and driver.",rowSegments,sync,v.sync,true});
             r.push_back({251,L"HIGH REFRESH",L"Shows the original frames again at the desktop rate.",rowToggle,onOff(),v.highRefresh,true});
             if(widescreenAvailable())r.push_back({209,L"SCREEN",L"Widescreen: the arena beyond 4:3, no TV frame. STRETCH fills any screen.",rowSegments,{L"TV FRAME",L"4:3",L"WIDE",L"STRETCH"},v.widescreen?(v.fill?3:2):v.bezel?0:1,true});
-            else r.push_back({209,L"TV FRAME",L"CRT television around the game. Your own: custom_bezel/<game>/bezel.png.",rowToggle,onOff(),v.bezel,true});
+            else r.push_back({209,L"TV FRAME",L"Metal speaker panels with red neon around the game. Your own: custom_bezel/<game>/bezel.png.",rowToggle,onOff(),v.bezel,true});
             r.push_back({videoFullscreen,L"GAME FULLSCREEN",L"Window mode when this edition starts.",rowToggle,onOff(L"ON",L"WINDOW"),v.fullscreen,true});
             r.push_back({0,L"HDR"});
             r.push_back({hdrMode,L"HDR",L"HDR10 when Windows HDR is on for this monitor; SDR otherwise.",rowToggle,onOff(L"AUTO"),v.hdr,true});

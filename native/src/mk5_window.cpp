@@ -71,7 +71,7 @@ constexpr DWORD kOccludedRetryMs=100;
 constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8,kPieceSrv=9,kEmitSrv=13;   // kPieceSrv..+3: writers, placements, atlas, shadow (t3..t6); kEmitSrv: the HDR pass's emissive mask (t2)
 constexpr auto kHdrSpace=DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 constexpr UINT kShaderConstants=31;
-// The game's area in the television frame: the 4:3 glass, or the Phosphor raster that fits inside it.
+// The game's area in the TV frame: the 4:3 glass, or the Phosphor raster that fits inside it.
 mk5crt::Viewport bezel_area(const mk5bezel::Tv& tv,unsigned source_height,const mk5crt::Settings& crt){
     const float w=float(tv.right-tv.left),h=float(tv.bottom-tv.top);
     if(!crt.phosphor())return {float(tv.left),float(tv.top),w,h};
@@ -100,7 +100,7 @@ float4 ps(float4 position:SV_Position):SV_Target {
     return c;
 }
 )HLSL";
-// The television frame at the output size, drawn in code (mk5_bezel.hpp) on every core; no image file is read.
+// The TV frame at the output size, drawn in code (mk5_bezel.hpp) on every core; no image file is read.
 std::vector<uint32_t> load_bezel(const mk5bezel::Tv& tv){
     std::vector<uint32_t> pixels(size_t(tv.width)*size_t(tv.height));
     const int workers=int(std::max(1u,std::thread::hardware_concurrency()));std::vector<std::thread> threads;
@@ -806,12 +806,18 @@ struct Mk5Window::Impl {
             barrier(bezel_texture.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);bezel_dirty=false;
         }
         const D3D12_VIEWPORT viewport{0,0,float(target_width),float(target_height),0,1};
-        const D3D12_RECT clip{0,0,LONG(target_width),LONG(target_height)};
-        commands->RSSetViewports(1,&viewport);commands->RSSetScissorRects(1,&clip);
+        commands->RSSetViewports(1,&viewport);
         commands->SetPipelineState(bezel_pipeline.Get());
         auto* heap=srv_heap.Get();commands->SetDescriptorHeaps(1,&heap);
         commands->SetGraphicsRootDescriptorTable(0,srv_at(kBezelSrv));
-        commands->DrawInstanced(3,1,0,0);
+        // The built-in frame is opaque only around the glass and in its rounded corners: four bands, the glass (about 70% of
+        // the screen) never read. The user's own frame may cover any part of its 4:3 rectangle: the whole screen.
+        const LONG W=LONG(target_width),H=LONG(target_height),r=LONG(std::ceil(tv.radius))+1;
+        const LONG l=std::max(0L,tv.left+r),t=std::max(0L,tv.top+r),right=std::max(l,tv.right-r),b=std::max(t,tv.bottom-r);
+        const D3D12_RECT bands[4]={{0,0,l,H},{right,0,W,H},{l,0,right,t},{l,b,right,H}},whole{0,0,W,H};
+        const bool built_in=bezel_image.empty();
+        for(const D3D12_RECT* clip=built_in?bands:&whole;clip!=(built_in?bands+4:&whole+1);++clip){commands->RSSetScissorRects(1,clip);commands->DrawInstanced(3,1,0,0);}
+        commands->RSSetScissorRects(1,&whole);   // the passes after it (HDR) set only their viewport
         commands->SetPipelineState(pipeline.Get());
     }
     void fit_borderless(){

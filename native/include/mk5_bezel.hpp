@@ -4,17 +4,18 @@
 #include <cmath>
 #include <cstdint>
 namespace mk5bezel {
-// Game frame: a glossy black CRT television drawn in code, after a reference picture chosen by the user (the picture is
-// not read or shipped). Units below are 1920x1080 reference pixels: the set spans x 128..1792, y 2..1078, and the glass is
-// the game's exact 4:3 opening, 968 units high (about 90% of the screen height), so the game stays the largest element.
+// Game frame: two brushed-metal speaker panels with red neon trims beside a dark screen channel, drawn in code after a
+// reference picture chosen by the user (the picture is not read or shipped). Units below are the reference's 2000x1125
+// pixels, the right half the mirror of the left; the glass is the game's exact 4:3 opening, 1097 units high (97.5% of the
+// screen height), centred.
 struct Tv {int width=0,height=0,left=0,top=0,right=0,bottom=0;float scale=1,ox=0,oy=0,radius=0;};
-constexpr float kGlassHeight=968,kGlassTop=26,kBodyLeft=128,kBodyRight=1792,kBodyTop=2,kBodyBottom=1078,kBodyRadius=110;
+constexpr float kWidth=2000,kHeight=1125,kGlassHeight=1097,kGlassRadius=5;
 inline Tv tv_layout(int width,int height){
- Tv t;t.width=width;t.height=height;t.scale=std::min(float(height)/1080,float(width)/1700);
- t.ox=float(width)*.5f-960*t.scale;t.oy=float(height)*.5f-540*t.scale;
+ Tv t;t.width=width;t.height=height;t.scale=std::min(float(height)/kHeight,float(width)/kWidth);
+ t.ox=float(width)*.5f-kWidth*.5f*t.scale;t.oy=float(height)*.5f-kHeight*.5f*t.scale;
  const int h=std::max(3,int(std::lround(kGlassHeight*t.scale))),w=int(std::lround(float(h)*4/3));
- t.left=(width-w)/2;t.right=t.left+w;t.top=int(std::lround(t.oy+kGlassTop*t.scale));t.bottom=t.top+h;
- t.radius=22*t.scale;return t;
+ t.left=(width-w)/2;t.right=t.left+w;t.top=(height-h)/2;t.bottom=t.top+h;
+ t.radius=kGlassRadius*t.scale;return t;
 }
 // Signed distance to a rounded rectangle (negative inside).
 inline float rounded(float x,float y,float l,float t,float r,float b,float radius){
@@ -30,6 +31,7 @@ using Rgb=std::array<float,3>;
 constexpr Rgb hex(uint32_t c){return {float(c>>16&255)/255,float(c>>8&255)/255,float(c&255)/255};}
 inline Rgb mix(Rgb a,Rgb b,float k){k=std::clamp(k,0.f,1.f);return {a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k};}
 inline Rgb scale(Rgb a,float k){return {a[0]*k,a[1]*k,a[2]*k};}
+inline Rgb add(Rgb a,Rgb b,float k){return {a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k};}
 inline float smooth(float a,float b,float x){x=std::clamp((x-a)/(b-a),0.f,1.f);return x*x*(3-2*x);}
 inline float hash(int x,int y){uint32_t h=uint32_t(x)*0x8da6b343u^uint32_t(y)*0xd8163841u;h=(h^(h>>13))*0x5bd1e995u;return float((h^(h>>15))&0xffffff)/16777216.f;}
 inline float noise(float x,float y){
@@ -38,60 +40,69 @@ inline float noise(float x,float y){
  const float a=hash(ix,iy)+(hash(ix+1,iy)-hash(ix,iy))*sx,b=hash(ix,iy+1)+(hash(ix+1,iy+1)-hash(ix,iy+1))*sx;
  return a+(b-a)*sy;
 }
-// Dark vertical panelling behind the set.
-inline Rgb wall(float x,float y){
- const float plank=(x+40)/150.f;const int k=int(std::floor(plank));const float u=(plank-float(k))*150;
- Rgb c=scale(mix(hex(0x141113),hex(0x1d1716),smooth(0,1080,y)),.85f+.25f*hash(k,3));
- c=scale(c,.85f+.3f*noise(x*.4f+float(k)*5.1f,y*.006f));
- if(u<3)return scale(c,.35f);
- return u<5?scale(c,1.25f):c;
+// Distance from the point (along, across) to the segment from..to of the axis it runs along.
+inline float capsule(float along,float across,float from,float to){return std::hypot(across,along-std::clamp(along,from,to));}
+// Brushed metal of a panel by height (lit around its middle), slightly brighter towards the glass.
+inline Rgb metal(float x,float y){
+ constexpr float at[]={40,300,440,540,700,900,1110};
+ constexpr uint32_t c[]={0x2b2f37,0x2a2d33,0x30343b,0x2d2f36,0x202329,0x1c1d23,0x181a1e};
+ size_t k=0;while(k+2<std::size(at)&&y>at[k+1])++k;
+ Rgb m=mix(hex(c[k]),hex(c[k+1]),(y-at[k])/(at[k+1]-at[k]));
+ return scale(m,(.96f+.12f*smooth(14,251,x))*(.9f+.2f*noise(x*.9f,y*.004f+x*.37f)));
 }
-// Front of the set (sd: distance to the shell edge): glossy shell, recessed screen surround with a lit lip, speaker
-// grilles with a red accent, and the control strip under the glass.
-inline Rgb set(const Tv& t,float x,float y,float sd){
- const float gl=(float(t.left)-t.ox)/t.scale,gt=(float(t.top)-t.oy)/t.scale,gr=(float(t.right)-t.ox)/t.scale,gb=(float(t.bottom)-t.oy)/t.scale;
- Rgb c=mix(hex(0x1d1e22),hex(0x09090b),smooth(40,620,y));
- c=mix(c,hex(0x2c2e33),.6f*std::exp(-std::min(x-kBodyLeft,kBodyRight-x)/38)*smooth(1000,200,y));
- c=mix(c,hex(0x8a8d94),.7f*std::exp(sd/3.5f)*(1-.75f*smooth(60,700,y)));
- const float glass=rounded(x,y,gl,gt,gr,gb,t.radius/t.scale);
- if(glass<20){
-  Rgb b=mix(hex(0x020203),hex(0x0d0d10),glass/20);
-  if(y<gt)b=mix(b,hex(0x16171a),.5f*glass/20);
-  b=mix(b,hex(0x55585f),.55f*std::exp(-std::abs(glass-18.5f)/1.2f)*(y<gt?1.f:y>gb?.35f:.6f));
-  c=mix(c,b,1-smooth(19,20.5f,glass));
+// The left half at reference point (x,y); gl, gt, gb: the glass's left, top and bottom; px: reference units per pixel.
+inline Rgb half(float x,float y,float gl,float gt,float gb,float px){
+ const float aa=std::max(px,1.f)*.5f;
+ Rgb c=mix(hex(0x16171b),hex(0x07090a),smooth(0,kHeight,y));
+ // The channel around the glass: lit outer lip above and beside it, a faint inner ring, darker under the glass.
+ const float ch=rounded(x,y,gl-11,gt-11,kWidth-gl+11,gb+10,16);
+ if(ch<aa){
+  Rgb s=mix(hex(0x0c0e12),hex(0x050508),smooth(gb-2,gb+2,y));
+  s=mix(s,hex(0x282a2e),.9f*std::exp(-std::abs(ch+.6f)/.7f)*(y<gt?1.f:y>gb?0.f:.6f));
+  s=mix(s,hex(0x181a1c),.6f*std::exp(-std::abs(rounded(x,y,gl,gt,kWidth-gl,gb,kGlassRadius)-2.5f)/.6f));
+  c=mix(c,s,smooth(aa,-aa,ch));
  }
- for(const float side:{-1.f,1.f}){
-  const float cx=960+side*(gr-960+(kBodyRight-gr)*.5f-2),half=(kBodyRight-gr)*.5f-26;
-  if(std::abs(x-cx)>=half)continue;
-  const float g=rounded(x,y,cx-half,560,cx+half,960,18);
-  if(g<0){
-   const Rgb s=std::fmod(y-560,9.f)<4&&g<-6?hex(0x1a1b1e):hex(0x08080a);
-   c=mix(c,s,smooth(0,-2,g));
+ const float panel=rounded(x,y,14,14,251.5f,1111,11);
+ if(panel>0)c=scale(c,1-.45f*std::exp(-panel/4));   // its shadow on the wall
+ if(panel<aa){
+  Rgb m=metal(x,y);
+  const float grille=rounded(x,y,31,442,234.5f,901,12);
+  if(grille<1.5f){
+   if(grille<0)m=scale(m,.96f);
+   m=mix(m,hex(0x22262c),std::exp(-std::abs(grille+.5f)/.7f));
+   const int row=int(std::lround((y-457)/11.52f));
+   if(grille<-3&&row>=0&&row<=37){
+    const float shift=row&1?6.65f:0;const int col=int(std::lround((x-45.5f-shift)/13.3f));
+    if(col>=0&&col<=(row&1?12:13)){
+     const float hx=45.5f+shift+float(col)*13.3f,hy=457+float(row)*11.52f,d=std::hypot(x-hx,y-hy);
+     m=mix(m,mix(hex(0x07080b),hex(0x1a1c22),smooth(-4,4,y-hy)*.6f),smooth(4.1f+aa,4.1f-aa,d));
+    }
+   }
   }
-  if(y>=968&&y<972)c=hex(0x8c1a22);
- }
- const float py=(gb+kBodyBottom)*.5f,pill=rounded(x,y,700,py-17,1220,py+17,17);
- if(pill<0){
-  Rgb s=mix(hex(0x050506),hex(0x131417),smooth(py-17,py+17,y));
-  for(const float k:{752.f,808.f,864.f,926.f}){
-   const float r=std::hypot((x-k)*(k==926?.7f:1),y-py);
-   if(r<12)s=r>10.5f?hex(0x2b2d32):mix(hex(0x18191c),hex(0x0a0a0c),smooth(py-12,py+12,y));
+  for(const float sx:{40.5f,225.f})for(const float sy:{39.5f,1084.f}){
+   const float r=std::hypot(x-sx,y-sy);if(r>8)continue;
+   Rgb s=mix(hex(0x40434b),hex(0x30333a),smooth(-7,7,y-sy));
+   s=mix(s,hex(0x20232b),smooth(5.8f,7,r));
+   s=mix(s,hex(0x090c13),smooth(3.2f+aa,3.2f-aa,r));
+   m=mix(m,s,smooth(7+aa,7-aa,r));
   }
-  if(x>1040&&x<1066&&std::abs(y-py)<2.5f)s=hex(0xe0303c);
-  if(rounded(x,y,1090,py-12,1130,py+12,5)<0)s=hex(0x1c1d21);
-  c=mix(c,s,smooth(0,-1.5f,pill));
+  m=mix(m,hex(0x6e6f76),std::exp(-std::abs(panel+.7f)/.8f)*(.85f-.55f*y/kHeight));   // the lit rim
+  const float dash=capsule(x,y-947.75f,81,184.5f)-2.9f;
+  m=add(m,hex(0x500a0c),std::exp(-std::max(dash,0.f)/3.5f));
+  m=mix(m,mix(hex(0xfa5258),hex(0xc04a50),smooth(-2.9f,0,dash)),smooth(aa,-aa,dash));
+  c=mix(c,m,smooth(aa,-aa,panel));
  }
- return c;
+ // The neon trim between the panel and the glass, glowing on both.
+ const float neon=capsule(y,x-248.6f,110,1015);
+ c=add(c,hex(0xa01e22),std::exp(-neon/7));
+ return mix(c,hex(0xffd4e0),smooth(2.4f,1.f,neon));
 }
 }
 // The frame at output pixel (x,y), 0xAARRGGBB: alpha 0 on the glass (the game), 255 elsewhere.
 inline uint32_t tv_pixel(const Tv& t,int x,int y){
  if(glass(t,x,y))return 0;
  const float pixel=1/t.scale,rx=(float(x)+.5f-t.ox)*pixel,ry=(float(y)+.5f-t.oy)*pixel;
- const float shell=rounded(rx,ry,kBodyLeft,kBodyTop,kBodyRight,kBodyBottom,kBodyRadius);
- detail::Rgb c=detail::wall(rx,ry);
- if(shell>0)c=detail::scale(c,1-.6f*std::exp(-shell/30));
- c=detail::mix(c,detail::set(t,rx,ry,shell),std::clamp(.5f-shell/pixel,0.f,1.f));
+ const detail::Rgb c=detail::half(std::min(rx,kWidth-rx),ry,(float(t.left)-t.ox)*pixel,(float(t.top)-t.oy)*pixel,(float(t.bottom)-t.oy)*pixel,pixel);
  uint32_t out=0xff000000u;
  for(int i=0;i<3;++i)out|=uint32_t(std::lround(std::clamp(c[size_t(i)],0.f,1.f)*255))<<(16-8*i);
  return out;

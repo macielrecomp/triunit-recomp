@@ -9,6 +9,7 @@
 #include "mk5_crt.hpp"
 #include "mk5_wide.hpp"
 #include "mk5_hdr.hpp"
+#include "mk5_bezel.hpp"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <cmath>
@@ -39,6 +40,19 @@ int main(int argc,char** argv){try{
   image[y*400+x]=(((x/13+(y+x/5)/11)&1)?0x00c04080:0x00205090)+(x%7)*0x00020101;
  const auto original=image;
  if(group=="frame"){
+  // The built-in frame: a centred 4:3 glass inside the output, opaque elsewhere, its halves mirrored, on every shape.
+  for(auto [w,h]:{std::pair{1920,1080},{2560,1440},{3840,2160},{1920,1200},{1280,1024},{3440,1440},{800,600}}){
+   const auto tv=mk5bezel::tv_layout(w,h);const int gw=tv.right-tv.left,gh=tv.bottom-tv.top;
+   if(tv.left<0||tv.top<0||tv.right>w||tv.bottom>h||std::abs(gw*3-gh*4)>2||std::abs(tv.left+tv.right-w)>1||std::abs(tv.top+tv.bottom-h)>1||
+      mk5bezel::tv_pixel(tv,w/2,h/2)!=0||mk5bezel::tv_pixel(tv,tv.left,tv.top)>>24!=255)
+    throw std::runtime_error("built-in frame glass misplaced at "+std::to_string(w)+"x"+std::to_string(h));
+   for(int y=0;y<h;y+=7)for(int x=0;x<w/2;x+=5){
+    const uint32_t a=mk5bezel::tv_pixel(tv,x,y),b=mk5bezel::tv_pixel(tv,(tv.left+tv.right-1)-x,y);
+    const auto same=[&](int s){return std::abs(int(a>>s&255)-int(b>>s&255))<=1;};
+    if((a>>24!=0&&a>>24!=255)||(a>>24)!=(b>>24)||(tv.left+tv.right==w&&!(same(0)&&same(8)&&same(16))))throw std::runtime_error("built-in frame not binary or not mirrored");
+   }
+  }
+  std::cout<<"PASS built-in frame: 4:3 glass centred, binary alpha, mirrored halves on seven screen shapes\n";
   // The user's own frame: a PNG, opaque gray with a transparent 4:3 screen, written here with WIC.
   const auto path=std::filesystem::temp_directory_path()/("mk5-frame-"+std::to_string(GetCurrentProcessId())+".png");
   {
@@ -463,7 +477,7 @@ int main(int argc,char** argv){try{
  };
  if(group=="training"){
   // Training mode (F8): the overlay (input history and boxes) blended over the game area, checked against the CPU
-  // reference of the overlay pass, with and without the television frame.
+  // reference of the overlay pass, with and without the TV frame.
   mk5controls::Config controls;controls.training=1;SetEnvironmentVariableA("MK1_CONTROLS",mk5controls::format(controls).c_str());
   mk5training::held[0]=1u<<mk5controls::Right|1u<<mk5controls::HighPunch;mk5training::held[1]=1u<<mk5controls::Down;
   for(const bool bezel:{false,true}){
