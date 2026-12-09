@@ -29,6 +29,9 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
 // brightest since the arena came.
 void Mk5Scanout::ReadLook(){
     look_read=true;look={};
+    emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,[&](unsigned s){using namespace mk5widescreen;
+        if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
+        const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;});
     if(!presentation)return;
     using namespace mk5widescreen;
     look=mk5look::Read([&](unsigned s){return s<kPaletteSlots && PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry)?presentation->WidePalette(s):0u;},
@@ -44,6 +47,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             for(auto pixel:blood_cover)work[pixel]=blood_shade.Apply(work[pixel]);
             frame_shade=blood_shade;
             complete=work;
+            if(emissive_seen)emissive_complete=emissive_work;else emissive_complete.clear();
             if(scenery_visible)backdrop_complete=backdrop_work;
             else backdrop_complete.clear();
             ++frames_;last_frame_quanta_=edge.at_quanta;
@@ -62,6 +66,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             if(wide_video){
                 if(wide_soft_work&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
                     mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
+                        if(!wide_emit_work.empty())wide_emit_work[i]=0;
                         if(draw_sampler.valid)draw_sampler.Generated(i);});
                 }
                 if(draw_sampler.valid){wide_video->WideFades(draw_sampler.work.fade);wide_video->WideExact(draw_sampler.work);}
@@ -69,13 +74,13 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                     draw_sampler.work.stains=wide_video->StainPictures();draw_sampler.work.stain_order=wide_video->BloodOrder();draw_sampler.work.stain_shade=blood_shade.Factor();}
                 draw_sampler.Complete(wide_video->WideLayer().book,frames_,draw_frame_,wide_video->WideContexts(),wide_video->WideFight());   // serial 0 when the frame has no record (begun before a load)
                 wide_complete=wide_work;wide_centre_=wide_centre_work;wide_audit_=wide_audit_work;wide_shift_=wide_shift_work;wide_whole_=wide_whole_work;wide_soft_=wide_soft_work;
-                if(wide_present){wide_source=wide_source_work;wide_blood=wide_blood_work;wide_look=wide_look_work;wide_stale=true;}
+                if(wide_present){wide_source=wide_source_work;wide_blood=wide_blood_work;wide_look=wide_look_work;wide_emit=wide_emit_work;wide_stale=true;}
             }
         }
         collecting=false;return;
     }
     if(edge.vcount==io[5]){
-        collecting=true;rows_=0;scenery_visible=false;blood_cover.clear();fighter_blood.clear();blood_shade={};wide_centre_work=0;look_read=false;
+        collecting=true;rows_=0;scenery_visible=false;blood_cover.clear();fighter_blood.clear();blood_shade={};wide_centre_work=0;look_read=false;emissive_seen=false;
         if(presentation && presentation->FighterVideo().enabled())fighter_work.Begin(width_,height_);
     }
     if(!collecting || edge.vcount<io[5] || edge.vcount>=io[6])return;
@@ -94,6 +99,10 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         const auto pixel=rows_*width_+x;
         const auto blood=presentation && enabled?presentation->BloodPixel(index):0;
         work.at(pixel)=blood?blood:enabled?placed(memory.vram.at(index),index):0;
+        if(emit){   // an emissive pen shown (not under the blood)
+            if(!emissive_seen){emissive_work.assign(work.size(),0);emissive_seen=true;}
+            emissive_work[pixel]=enabled && !blood && emit.Of(uint16_t(memory.vram.at(index)))==mk5look23::kEmit;
+        }
         if(blood){
             blood_cover.push_back(pixel);
             blood_shade.Cover(presentation->BloodPen(index),presentation->BloodFloor(index),memory.palette.data());
@@ -127,6 +136,7 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
     if(!rows_){
         wide_work.assign(n,0);
         if(wide_present){wide_source_work.assign(n,kBlank);wide_blood_work.assign(n,0);wide_look_work.assign(n,0);}
+        if(wide_present&&emit)wide_emit_work.assign(n,0);else wide_emit_work.clear();
         wide_audit_work={};wide_shift_work=layer.Enabled()?layer.page_shift[(row>>17)&1]:0;wide_whole_work=layer.Enabled()&&layer.page_whole[(row>>17)&1];
         wide_soft_work=layer.Enabled()&&layer.page_soft[(row>>17)&1];wide_dim_work=wide_video->WideDim();
         if(layer.book.On())draw_sampler.Begin(layer.book,n,height_);else draw_sampler.valid=false;
@@ -167,6 +177,7 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         const int16_t source=!enabled?kBlank:same && shown?int16_t(column):kRaw;
         wide_source_work[dest]=source;
         wide_blood_work[dest]=source==kRaw && shown && layer.Enabled()?wide_video->WideBloodPixel(at):0;
+        if(!wide_emit_work.empty())wide_emit_work[dest]=enabled && shown && !wide_blood_work[dest] && emit.Of(pen)==mk5look23::kEmit;   // the margins' emissives
         // The Pit's moon stays on the screen (a fixed draw) while the window moves the world: a world pixel's halo is measured
         // from the column it shows at, not the one it comes from (the arcade frame keeps its own).
         const bool screen_place=look.arena==mk5look::Arena::pit && shift && !fixed;
@@ -194,13 +205,16 @@ void Mk5Scanout::ComposeWide()const{
     wide_presentation_.resize(n);wide_backdrop_.resize(backdrop?n:0);
     auto& f=wide_fighters_;f.serial=fighter_complete.serial;f.layers.clear();
     f.underlay.resize(fighters?n:0);f.backdrop.resize(fighter_backdrop?n:0);f.opaque_order.resize(fighters?n:0);f.covered.resize(fighters?n:0);
+    // The emissive mask (HDR ARCADE): the arcade frame's by column, the layer's elsewhere; none when neither has one.
+    const bool arcade_lit=emissive_complete.size()==size_t(width_)*height_,layer_lit=wide_emit.size()==n;
+    wide_emissive_.assign(arcade_lit||layer_lit?n:0,0);
     const int16_t* sources=wide_source.data();
     for(size_t y=0;y<height_;++y)for(size_t x=0,line=y*width_;x<kWideWidth;){   // line: the arcade frame's
         const size_t i=y*kWideWidth+x;const int source=sources[i];
         if(source>=0){   // arcade columns in a row (a frame's whole centre, most of the time) are copied as one run
             size_t run=1;while(x+run<kWideWidth && sources[i+run]==source+int(run))++run;
             const size_t a=line+size_t(source);
-            std::copy_n(complete.data()+a,run,wide_presentation_.data()+i);if(backdrop)std::copy_n(backdrop_complete.data()+a,run,wide_backdrop_.data()+i);
+            std::copy_n(complete.data()+a,run,wide_presentation_.data()+i);if(arcade_lit)std::copy_n(emissive_complete.data()+a,run,wide_emissive_.data()+i);if(backdrop)std::copy_n(backdrop_complete.data()+a,run,wide_backdrop_.data()+i);
             if(fighters){std::copy_n(fighter_complete.underlay.data()+a,run,f.underlay.data()+i);std::copy_n(fighter_complete.opaque_order.data()+a,run,f.opaque_order.data()+i);
                 std::copy_n(fighter_complete.covered.data()+a,run,f.covered.data()+i);
                 if(fighter_backdrop)std::copy_n(fighter_complete.backdrop.data()+a,run,f.backdrop.data()+i);}
@@ -213,7 +227,7 @@ void Mk5Scanout::ComposeWide()const{
         }
         const uint32_t raw=wide_look[i]?wide_look[i]&0xffffff:wide_complete[i],blood=wide_blood[i]?frame_shade.Apply(wide_blood[i]):0,shown=blood?blood:raw;
         const uint32_t scenery=source==kRaw && !blood?(raw&0xffffff)|mk5stage::scenery|(wide_look[i]&mk5look::kStarFade):0;
-        wide_presentation_[i]=shown;if(backdrop)wide_backdrop_[i]=scenery;
+        wide_presentation_[i]=shown;if(backdrop)wide_backdrop_[i]=scenery;if(layer_lit)wide_emissive_[i]=wide_emit[i]&&!blood;
         if(fighters){f.underlay[i]=shown&0xffffff;f.opaque_order[i]=UINT64_MAX;f.covered[i]=0;if(fighter_backdrop)f.backdrop[i]=scenery;}
         ++x;
     }

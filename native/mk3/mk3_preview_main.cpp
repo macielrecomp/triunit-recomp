@@ -327,6 +327,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         if (census_on) { census.pc = &b.o.instruction_pc; census.b14 = &b.s.b[14]; census.frame = &scanout.frames; b.o.blitter.observer = &census; }
         // Remastered layer 2 (presentation only): DMA classes -> scenery backdrop -> 4x bicubic of the scenery pixels.
         const bool layer2 = remastered && !census_on;
+        scanout.look_slot = [&b](unsigned slot) { return mk3::SlotPalette(b.o.ram, b.o.program, slot); };   // the stage looks and the emissives (mk5_look23.hpp)
         auto layers = std::make_unique<mk3::DmaLayers>();
         CpuTap cpu_tap;
         if (layer2) {
@@ -334,7 +335,6 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             mk3::EnableFloorBlood(layers->blood, program, b.o.blitter.gfx);
             b.o.blitter.observer = layers.get(); scanout.layers = layers.get();
             cpu_tap.layers = layers.get(); b.o.vram_observer = &cpu_tap;
-            scanout.look_slot = [&b](unsigned slot) { return mk3::SlotPalette(b.o.ram, b.o.program, slot); };   // the stage looks (mk5_look23.hpp)
             scanout.look_rom = [&b](uint32_t bit) { return b.o.program.Word(bit); };
         }
         // Widescreen (MK3_WIDESCREEN=1 from the launcher, Remastered window; --wide headless): the shadow pass's 16:9 frame.
@@ -490,11 +490,11 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 for (auto& box : boxes) box.x += mk5wide::kWideMargin - s.wide_shift;
                 // s is scanout: its wide frame and record are swapped into the window (the next frame composes them again).
                 window->PresentSwap(scanout.wide_presentation, mk3::Scanout::kWideWidth, mk3::Scanout::kFrameHeight, scanout.wide_backdrop, scanout.wide_fighters, boxes,
-                                    scanout.draw_frame_);
+                                    scanout.draw_frame_, &scanout.wide_emissive);
                 return;
             }
             // A copy: the linger below shows `shown` again.
-            window->Present(shown, mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight, backdrop_shown, fighters_shown, frame_boxes);   // paced to the 146234-clock raster
+            window->Present(shown, mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight, backdrop_shown, fighters_shown, frame_boxes, {}, s.emissive);   // paced to the 146234-clock raster
         };
         scanout.presented = [&](const mk3::Scanout& s) {
             mk5hitbox::Capture(mk5hitbox::kMk3, b.o.ram); frame_boxes = mk5hitbox::Take();   // training mode (F8), read-only
@@ -787,7 +787,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(linger < 0 ? 1e9 : linger);
             while (window->Pump() && std::chrono::steady_clock::now() < until) {
                 window->Present(shown.empty() ? std::vector<uint32_t>(size_t(mk3::Scanout::kFrameWidth) * mk3::Scanout::kFrameHeight, 0xff000000u) : shown,
-                                mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight);
+                                mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight, {}, {}, {}, {}, shown.empty() ? std::vector<uint8_t>{} : scanout.emissive);
             }
         }
         if (census_on) census.Print();

@@ -67,7 +67,7 @@ void arm_pace_timer(HANDLE timer,LONGLONG ticks,LONGLONG frequency){
 }
 constexpr UINT kFrontier=WM_APP+2;
 constexpr DWORD kOccludedRetryMs=100;
-constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8,kPieceSrv=9;   // kPieceSrv..+3: writers, placements, atlas, shadow (t3..t6)
+constexpr UINT kSourceSrv=0,kBezelSrv=1,kChainSrv=2,kPrefilterSrv=3,kStageSrv=5,kSceneSrv=6,kOverlaySrv=7,kLargeSrv=8,kPieceSrv=9,kEmitSrv=13;   // kPieceSrv..+3: writers, placements, atlas, shadow (t3..t6); kEmitSrv: the HDR pass's emissive mask (t2)
 constexpr auto kHdrSpace=DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 constexpr UINT kShaderConstants=31;
 // The game's area in the television frame: the 4:3 glass, or the Phosphor raster that fits inside it.
@@ -336,6 +336,9 @@ struct Mk5Window::Impl {
     // shortcut: decided when the window opens; turning Windows HDR on or off mid-game takes effect on the next start.
     unsigned hdr_mode=0,paper_setting=0,peak_setting=0,highlight_setting=0;
     bool hdr=false;mk5hdr::Settings hdr_settings;std::array<int,4> hdr_picture{};
+    // ARCADE in HDR: the frame's emissive mask (mk5_hdr.hpp), its size (0: none this frame) and, when validating, a copy.
+    ComPtr<ID3D12Resource> emissive_texture,emissive_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT emissive_layout{};bool emissive_ready=false,emissive_pending=false;
+    unsigned emissive_width=0,emissive_height=0;std::vector<uint8_t> emissive_shown;
     std::atomic<int> hdr_state{0}; // 0 off, 1 HDR10, 2 Windows SDR, 3 unsupported
     ComPtr<ID3D12Resource> scene,hdr_readback;ComPtr<ID3D12PipelineState> hdr_pipeline;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT hdr_readback_layout{};
@@ -359,6 +362,7 @@ struct Mk5Window::Impl {
     bool ready=false;std::string failure;
     struct Frame {
         std::vector<uint32_t> pixels,backdrop,scaled,overlay;
+        std::vector<uint8_t> emissive;   // per frame pixel, 1 over an emissive pen (mk5look23::kEmit*; empty: none)
         mk5presentation::FighterFrame fighters;
         std::vector<mk5presentation::LargeTile> tiles;   // the fighters drawn at 8x (prepare_frame)
         mk5draw::Frame draws;mk5presentation::PieceFrame pieces;   // the scenery drawn at 8x (MK1_SCENERY_8X)
@@ -656,9 +660,9 @@ struct Mk5Window::Impl {
         checked(factory->MakeWindowAssociation(hwnd.load(),DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_WINDOW_CHANGES),"DXGI window association");
         D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=UINT(targets.size())+prefilter_passes()+1;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtv_heap)),"D3D12 RTV heap");rtv_stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kPieceSrv+4;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kEmitSrv+1;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&srv_heap)),"D3D12 SRV heap");
-        set_srv(kPieceSrv,nullptr,DXGI_FORMAT_R32_UINT);set_srv(kPieceSrv+1,nullptr,DXGI_FORMAT_R32G32B32A32_SINT);set_srv(kPieceSrv+2,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);set_srv(kPieceSrv+3,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);
+        set_srv(kPieceSrv,nullptr,DXGI_FORMAT_R32_UINT);set_srv(kPieceSrv+1,nullptr,DXGI_FORMAT_R32G32B32A32_SINT);set_srv(kPieceSrv+2,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);set_srv(kPieceSrv+3,nullptr,DXGI_FORMAT_B8G8R8A8_UNORM);set_srv(kEmitSrv,nullptr,DXGI_FORMAT_R8_UNORM);
         D3D12_DESCRIPTOR_RANGE ranges[4]{};ranges[0].RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;ranges[0].NumDescriptors=1;
         ranges[1]=ranges[0];ranges[1].BaseShaderRegister=1;ranges[2]=ranges[0];ranges[2].BaseShaderRegister=2;
         ranges[3]=ranges[0];ranges[3].BaseShaderRegister=3;ranges[3].NumDescriptors=4;
@@ -1081,6 +1085,18 @@ struct Mk5Window::Impl {
             }
         }
         write_upload(upload_buffer.Get(),upload_layout,image,w,h);
+        emissive_width=emissive_height=0;
+        if(hdr&&color_mode==1&&staged.emissive.size()==size_t(w)*h){
+            if(!emissive_texture||emissive_texture->GetDesc().Width!=w||emissive_texture->GetDesc().Height!=h){
+                D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_R8_UNORM;d.SampleDesc.Count=1;
+                emissive_texture=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);emissive_ready=false;
+                UINT64 bytes=0;device->GetCopyableFootprints(&d,0,1,0,&emissive_layout,nullptr,nullptr,&bytes);
+                emissive_upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(bytes),D3D12_RESOURCE_STATE_GENERIC_READ);
+                set_srv(kEmitSrv,emissive_texture.Get(),d.Format);
+            }
+            write_upload(emissive_upload.Get(),emissive_layout,staged.emissive,w,h);emissive_pending=true;
+            emissive_width=w;emissive_height=h;if(validate_graphics)emissive_shown=staged.emissive;
+        }
         if(stage_scaled){
             const unsigned stage_w=w*mk5stage::scale,stage_h=h*mk5stage::scale;
             if(!stage_texture){
@@ -1224,10 +1240,10 @@ struct Mk5Window::Impl {
         shadow_pixels+=shaded;
         ++piece_frames;piece_pixels+=drawn;hud_pixels+=hud;
     }
-    static void write_upload(ID3D12Resource* buffer,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,
-                             const std::vector<uint32_t>& image,unsigned w,unsigned h){
+    template<class T> static void write_upload(ID3D12Resource* buffer,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,
+                                               const std::vector<T>& image,unsigned w,unsigned h){
         void* mapped=nullptr;D3D12_RANGE none{0,0};checked(buffer->Map(0,&none,&mapped),"D3D12 upload map");
-        for(unsigned y=0;y<h;++y)std::memcpy(static_cast<unsigned char*>(mapped)+layout.Offset+size_t(y)*layout.Footprint.RowPitch,image.data()+size_t(y)*w,size_t(w)*4);
+        for(unsigned y=0;y<h;++y)std::memcpy(static_cast<unsigned char*>(mapped)+layout.Offset+size_t(y)*layout.Footprint.RowPitch,image.data()+size_t(y)*w,size_t(w)*sizeof(T));
         buffer->Unmap(0,nullptr);
     }
     void copy_upload(ID3D12Resource* image,ID3D12Resource* buffer,
@@ -1273,6 +1289,22 @@ struct Mk5Window::Impl {
     bool color_adjusted()const{return color_mode!=0||brightness!=100;}
     // color() of the scene pass: with HDR, ARCADE is done in the HDR pass.
     int scene_color()const{return hdr&&color_mode==1?0:color_mode;}
+    // The main pass's curvature (its CRT presets 1..3 alone) and the viewport the HDR pass maps to the frame (x, y, w, h, curvature).
+    float hdr_curvature()const{return crt.mode>=1&&crt.mode<=3?crt.curvature:0.f;}
+    std::array<float,5> hdr_view{};
+    // shader's emissive mask at an output pixel (mk5_hdr.hpp): {least, most} over the frame pixels a float rounding could pick.
+    std::array<bool,2> emissive_at(UINT x,UINT y)const{
+        if(!emissive_width||emissive_shown.size()!=size_t(emissive_width)*emissive_height)return {false,false};
+        float u=(float(x)+.5f-hdr_view[0])/hdr_view[2],v=(float(y)+.5f-hdr_view[1])/hdr_view[3];
+        if(hdr_view[4]>0){const float a=u*2-1,b=v*2-1;u=(a*(1+hdr_view[4]*b*b)+1)*.5f;v=(b*(1+hdr_view[4]*a*a)+1)*.5f;}
+        bool least=true,most=false;
+        for(const float du:{-1e-4f,0.f,1e-4f})for(const float dv:{-1e-4f,0.f,1e-4f}){
+            const float uu=u+du,vv=v+dv;bool on=false;
+            if(uu>=0&&vv>=0&&uu<1&&vv<1)on=emissive_shown[size_t(vv*emissive_height)*emissive_width+size_t(uu*emissive_width)]!=0;
+            least&=on;most|=on;
+        }
+        return {least,most};
+    }
     // Copies a render target to a new readback buffer and leaves the target in `after`.
     ComPtr<ID3D12Resource> copy_back(ID3D12Resource* image,D3D12_RESOURCE_STATES after,D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout){
         auto desc=image->GetDesc();UINT64 bytes=0;device->GetCopyableFootprints(&desc,0,1,0,&layout,nullptr,nullptr,&bytes);
@@ -1295,10 +1327,13 @@ struct Mk5Window::Impl {
             for(UINT x=0;x<target_width;++x){
                 const bool picture=int(x)>=hdr_picture[0]&&int(y)>=hdr_picture[1]&&int(x)<hdr_picture[2]&&int(y)<hdr_picture[3]&&
                     !(bezel&&bezel_pixels.size()==size_t(target_width)*target_height&&bezel_pixels[size_t(y)*target_width+x]>>24);
-                const auto found=encoded.try_emplace((in[x]&0xffffff)|uint32_t(picture)<<24);
-                if(found.second){   // ARCADE: the codes of the reference +- mk5color::search_slack, in nits
-                    const auto n=mk5hdr::nits(in[x]&0xffffff,hdr_settings,picture);auto low=n,high=n;
-                    if(picture&&hdr_settings.decode>0)for(int c=0;c<3;++c){const float e=mk5color::search_slack*hdr_settings.paper*mk5hdr::expansion(1,hdr_settings);low[c]-=e;high[c]+=e;}
+                const auto lit=picture?emissive_at(x,y):std::array<bool,2>{false,false};
+                const auto found=encoded.try_emplace((in[x]&0xffffff)|uint32_t(picture)<<24|uint32_t(lit[0])<<25|uint32_t(lit[1])<<26);
+                if(found.second){   // ARCADE: the codes of the reference +- mk5color::search_slack, in nits; an emissive mask
+                    // a rounding could read either way spans both
+                    auto low=mk5hdr::nits(in[x]&0xffffff,hdr_settings,picture,lit[0]),high=mk5hdr::nits(in[x]&0xffffff,hdr_settings,picture,lit[1]);
+                    for(int c=0;c<3;++c)if(low[c]>high[c])std::swap(low[c],high[c]);
+                    if(picture&&hdr_settings.decode>0)for(int c=0;c<3;++c){const float e=mk5color::search_slack*hdr_settings.paper*mk5hdr::expansion(1,hdr_settings)*mk5hdr::emissive_gain(lit[1]?1.f:0.f,hdr_settings);low[c]-=e;high[c]+=e;}
                     found.first->second={mk5hdr::pack(low),mk5hdr::pack(high)};
                 }
                 const auto [low,high]=found.first->second;const uint32_t want=low;bool wrong=false;
@@ -1577,6 +1612,7 @@ struct Mk5Window::Impl {
             copy_upload(texture.Get(),upload_buffer.Get(),upload_layout,texture_ready);
             if(stage_scaled)copy_upload(stage_texture.Get(),stage_upload.Get(),stage_layout,stage_texture_ready);
             if(overlay_pending){copy_upload(overlay_texture.Get(),overlay_upload.Get(),overlay_layout,overlay_ready);overlay_pending=false;}
+            if(emissive_pending){copy_upload(emissive_texture.Get(),emissive_upload.Get(),emissive_layout,emissive_ready);emissive_pending=false;}
             if(!large_copies.empty()){
                 if(large_ready)barrier(large_texture.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
                 D3D12_TEXTURE_COPY_LOCATION dest{};dest.pResource=large_texture.Get();dest.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -1665,9 +1701,12 @@ struct Mk5Window::Impl {
             // The game picture's pixels, by the scissor rule validate_pixels uses, less the frame over its corners: ARCADE
             // grades them, as color() does in SDR, and not the frame.
             hdr_picture={int(std::ceil(viewport.TopLeftX-.5f)),int(std::ceil(viewport.TopLeftY-.5f)),int(std::floor(viewport.TopLeftX+viewport.Width)),int(std::floor(viewport.TopLeftY+viewport.Height))};
-            const float levels[9]={hdr_settings.paper,hdr_settings.peak,hdr_settings.highlights,hdr_settings.decode,float(hdr_picture[0]),float(hdr_picture[1]),float(hdr_picture[2]),float(hdr_picture[3]),float(bezel)};
+            hdr_view={viewport.TopLeftX,viewport.TopLeftY,viewport.Width,viewport.Height,hdr_curvature()};
+            const float levels[16]={hdr_settings.paper,hdr_settings.peak,hdr_settings.highlights,hdr_settings.decode,float(hdr_picture[0]),float(hdr_picture[1]),float(hdr_picture[2]),float(hdr_picture[3]),float(bezel),
+                                    hdr_view[4],float(emissive_width),float(emissive_height),hdr_view[0],hdr_view[1],hdr_view[2],hdr_view[3]};
             if(bezel)commands->SetGraphicsRootDescriptorTable(2,srv_at(kBezelSrv));
-            commands->SetGraphicsRoot32BitConstants(1,9,levels,0);commands->DrawInstanced(3,1,0,0);
+            commands->SetGraphicsRootDescriptorTable(3,srv_at(kEmitSrv));
+            commands->SetGraphicsRoot32BitConstants(1,16,levels,0);commands->DrawInstanced(3,1,0,0);
             if(validation)hdr_readback=copy_back(target,D3D12_RESOURCE_STATE_PRESENT,hdr_readback_layout);
             else barrier(target,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PRESENT);
         }
@@ -1861,8 +1900,10 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
                         const std::vector<uint32_t>& backdrop,
                         const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,
-                        const mk5draw::Frame& draws){
+                        const mk5draw::Frame& draws,const std::vector<uint8_t>& emissive){
+    if(!emissive.empty()&&emissive.size()!=pixels.size())throw std::runtime_error("MK5 window requires a complete emissive mask");
     present_frame(impl.get(),pixels,width,height,backdrop,boxes,draws,[&](auto& pending,bool record){
+        pending.emissive=emissive;
         if(fighters.layers.empty()){
             pending.pixels=pixels;pending.backdrop=backdrop;
             pending.fighters.layers.clear();
@@ -1872,8 +1913,11 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
     });
 }
 void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
-                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws){
+                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws,
+                            std::vector<uint8_t>* emissive){
+    if(emissive&&!emissive->empty()&&emissive->size()!=pixels.size())throw std::runtime_error("MK5 window requires a complete emissive mask");
     present_frame(impl.get(),pixels,width,height,backdrop,boxes,draws,[&](auto& pending,bool record){   // Present's, by swaps
+        if(emissive)pending.emissive.swap(*emissive);else pending.emissive.clear();
         if(fighters.layers.empty()){
             pending.pixels.swap(pixels);pending.backdrop.swap(backdrop);
             pending.fighters.layers.clear();

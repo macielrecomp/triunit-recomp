@@ -31,11 +31,13 @@ public:
                  const std::vector<uint32_t>& backdrop={},
                  const mk5presentation::FighterFrame& fighters={},
                  const std::vector<mk5training::Box>& boxes={},
-                 const mk5draw::Frame& draws={});   // the frame's draw record (serial 0: none), counted in the log
+                 const mk5draw::Frame& draws={},   // the frame's draw record (serial 0: none), counted in the log
+                 const std::vector<uint8_t>& emissive={});   // per pixel, 1 over an emissive pen (HDR ARCADE; empty: none)
     // Present without copies: the buffers are swapped with the window's, so on return they hold an older frame's (their
     // capacity reused, their content no frame's to read). For a caller that makes them whole again before it reads them.
     void PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
-                     mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws);
+                     mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws,
+                     std::vector<uint8_t>* emissive=nullptr);
     void Frontier(uint32_t pc);
     uint64_t frames()const;uint64_t input_events()const;
     bool GraphicsValidationEnabled()const;

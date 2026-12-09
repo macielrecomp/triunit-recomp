@@ -52,22 +52,29 @@ class Scanout {
     // The moons' pictures from the user's ROM (made once, when their arena first shows: a cache, not state) and the frame's
     // sky colour under Pit II's old moon.
     std::array<mk5look23::Reduced,std::size(mk5look23::kMoonArts)> moon_pictures_;uint32_t moon_sky_=0;
+    // The emissives (mk5look23::kEmitKeys2, HDR ARCADE): the frame's, read with the look under its fight gate (Original
+    // too); per pixel, 1 over an emissive pen (Pit II's moon: where the new moon's picture covers); the last whole frame's
+    // and the layer's (empty: none). Presentation only, not state.
+    mk5look23::Frame emit_;std::vector<uint8_t> emissive_work_,emissive_,wide_emit_work_,wide_emit_,wide_emissive_;bool emissive_seen_=false;
     void ReadLook(const BootVideo& video){
-        look_read_=true;look_={};look_memo_.Begin();
-        if(!video.slot_ram||!video.wide_rom)return;
-        const auto& ram=*video.slot_ram;const auto& rom=*video.wide_rom;
-        const auto word=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
+        look_read_=true;look_={};emit_={};look_memo_.Begin();
+        if(!video.slot_ram)return;
+        const auto& ram=*video.slot_ram;
+        const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
+            return s<mk2::wide::kPaletteSlots&&i+1<ram.size()?ram[i]|uint32_t(ram[i+1])<<16:0;};
         // Only the fight's modes (mk2_widescreen.hpp): the keys stay loaded on the title, the attract and the ending (11,
         // Kahn's death included: its white flashes would also hold the sky at white). shortcut: the attract's demo fights
         // go without the looks; upgrade with mk2::wide::Demo if the user wants them there.
         const size_t at=(mk2::wide::kMode-0x01000000)/16;
         const unsigned mode=at<ram.size()?ram[at]:0;
         if(!mk2::wide::Shifting(mode)&&!(mode<16&&(mk2::wide::kAfterModes>>mode&1))&&mode!=mk2::wide::kStageFinishMode)return;
+        emit_=mk5look23::Emissive(mk5look23::kEmitKeys2,mk5look23::kEmitRules2,slot);
+        if(!remastered_||!video.wide_rom)return;
+        const auto& rom=*video.wide_rom;
+        const auto word=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
         // A slot's ROM palette as the table holds it (as the phase 0 probe read it: no test of a free slot), inside the ROM.
         look_=mk5look23::Read(mk5look23::kKeys2,mk5look23::kRules2,[&](unsigned s)->uint32_t{
-                const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
-                if(s>=mk2::wide::kPaletteSlots||i+1>=ram.size())return 0;
-                const uint32_t p=ram[i]|uint32_t(ram[i+1])<<16;
+                const uint32_t p=slot(s);
                 return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=rom.size()?p:0;},
             word,
             [&](unsigned pen){return video.palette_ram[pen];},height_);
@@ -79,8 +86,9 @@ class Scanout {
         moon_sky_=ExpandRgb555(video.palette_ram[mk5look23::kPit2Sky])&0xffffff;
     }
     // A pen's look at this frame row (rgb: its live colour), 0xffRRGGBB; a moon over it by its anchor's box on the page at a
-    // page line and column (the boxes' own columns).
-    uint32_t Look(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,unsigned line,int column)const{
+    // page line and column (the boxes' own columns). moon: set to 1 where a moon's box draws the pixel, 2 where its picture
+    // covers it (the emissive mask follows the new moon, not the old pens).
+    uint32_t Look(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,unsigned line,int column,uint8_t* moon=nullptr)const{
         uint32_t c=look_memo_.Pen(look_,pen,rgb,rows_);
         const mk5look23::Class cls=look_memo_.Of(look_,pen);
         if(cls!=mk5look23::kPlain)for(const auto& box:moons[(line>>8)&1]){
@@ -92,6 +100,7 @@ class Scanout {
             const float d2=mk5look23::Distance2(m,x,y);const bool clear=mk5look23::Clears(m,cls,d2);
             const float glow=clear||cls==mk5look23::kSky?mk5look23::Glow(box.art,d2):0.f;   // the moon's light, on the sky only
             if(!clear&&!glow&&!in)continue;
+            if(moon)*moon=in&&picture.rgba[(size_t(y-m.oy)*picture.side+size_t(x-m.ox))*4+3]>0?2:1;
             c=mk5look23::OverMoon(m,picture,x,y,clear?moon_sky_:c,look_.key,glow*look_.key);break;
         }
         return c|0xff000000u;
@@ -109,19 +118,23 @@ class Scanout {
         const uint64_t* order_from=fighters_.opaque_order.data();const uint8_t* covered_from=fighters_.covered.data();
         uint32_t *shown_to=wide_presentation_.data(),*backdrop_to=wide_backdrop_.data(),*underlay_to=f.underlay.data(),*fighter_backdrop_to=f.backdrop.data();
         uint64_t* order_to=f.opaque_order.data();uint8_t* covered_to=f.covered.data();
+        // The emissive mask (HDR ARCADE): the arcade frame's by column, the layer's elsewhere; none when neither has one.
+        const bool arcade_lit=emissive_.size()==size_t(width_)*height_,layer_lit=wide_emit_.size()==n;
+        wide_emissive_.assign(arcade_lit||layer_lit?n:0,0);
         for(size_t y=0;y<height_;++y)for(size_t x=0,line=y*width_;x<kWideWidth;){   // line: the arcade frame's
             const size_t i=y*kWideWidth+x;const int source=sources[i];
             if(source>=0){   // arcade columns in a row (a frame's whole centre, most of the time) are copied as one run
                 size_t run=1;while(x+run<kWideWidth&&sources[i+run]==source+int(run))++run;
                 const size_t a=line+size_t(source);
                 std::copy_n(shown_from+a,run,shown_to+i);if(backdrop)std::copy_n(backdrop_from+a,run,backdrop_to+i);
+                if(arcade_lit)std::copy_n(emissive_.data()+a,run,wide_emissive_.data()+i);
                 if(fighters){std::copy_n(underlay_from+a,run,underlay_to+i);std::copy_n(order_from+a,run,order_to+i);std::copy_n(covered_from+a,run,covered_to+i);
                     if(fighter_backdrop)std::copy_n(fighter_backdrop_from+a,run,fighter_backdrop_to+i);}
                 x+=run;continue;
             }
             if(source<=kUnder){
                 const size_t a=line+size_t(kUnder-source);const uint32_t hole=bloods[i];
-                shown_to[i]=shown_from[a];if(backdrop)backdrop_to[i]=(backdrop_from[a]&~0xffffffu)|hole;
+                shown_to[i]=shown_from[a];if(backdrop)backdrop_to[i]=(backdrop_from[a]&~0xffffffu)|hole;if(arcade_lit)wide_emissive_[i]=emissive_[a];
                 if(fighters){underlay_to[i]=underlay_from[a];order_to[i]=order_from[a];covered_to[i]=covered_from[a];
                     if(fighter_backdrop)fighter_backdrop_to[i]=(fighter_backdrop_from[a]&~0xffffffu)|hole;}
                 ++x;continue;
@@ -129,7 +142,7 @@ class Scanout {
             const bool vent=source==kVent;   // a vent's light: scenery, as the hole it fills
             const uint32_t raw=vent?bloods[i]:raws[i],blood=!vent&&bloods[i]?frame_shade_.Apply(bloods[i]):0,shown=blood?blood:raw;
             const uint32_t scenery=(source==kRaw||vent)&&!blood?(raw&0xffffff)|mk5stage::scenery:0;
-            shown_to[i]=shown;if(backdrop)backdrop_to[i]=scenery;
+            shown_to[i]=shown;if(backdrop)backdrop_to[i]=scenery;if(layer_lit)wide_emissive_[i]=wide_emit_[i]&&!blood;
             if(fighters){underlay_to[i]=shown&0xffffff;order_to[i]=UINT64_MAX;covered_to[i]=0;if(fighter_backdrop)fighter_backdrop_to[i]=scenery;}
             ++x;
         }
@@ -173,6 +186,7 @@ public:
     const std::vector<uint32_t>& pixels() const { return complete_; }
     const std::vector<uint32_t>& presentation() const { return remastered_?presentation_:complete_; }
     const std::vector<uint32_t>& backdrop_pixels() const { return backdrop_; }
+    const std::vector<uint8_t>& emissive() const { return emissive_; }   // per pixel, 1 over an emissive pen (HDR ARCADE; empty: none)
     const mk5presentation::FighterFrame& fighter_frame() const { return fighters_; }
     const mk5blood::Shade& blood_shade() const { return frame_shade_; }   // the last complete frame's
     static constexpr unsigned kWideWidth=mk5wide::kLayerWidth;   // the 16:9 layer (mk5_wide.hpp)
@@ -198,7 +212,7 @@ public:
     // The wide frame and its record handed to present(pixels,backdrop,fighters,record), Mk5Window::PresentSwap's: they come
     // back an older frame's until the next frame (or a load) composes them; the record is not (draw_frame() after it reads
     // an older frame).
-    template<class Present> void PresentWide(Present&& present) { present(wide_presentation_, wide_backdrop_, wide_fighters_, draw_frame_); }
+    template<class Present> void PresentWide(Present&& present) { present(wide_presentation_, wide_backdrop_, wide_fighters_, draw_frame_, wide_emissive_); }
     // Sample live memory before DPYADR advances; never rebuild past rows from final VRAM.
     void Line(const BoardBootControls& board, const BootVideo& video) {
         const auto& io=board.io;
@@ -218,11 +232,12 @@ public:
         if (board.vcount==io[6]) {
             if (collecting_ && rows_==height_) {
                 complete_=work_;
+                if(emissive_seen_)emissive_=emissive_work_;else emissive_.clear();
                 if(wide_on_&&wide_soft_work_&&wide_work_.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
                     // A picture that ends short of the arcade's edge on a straight edge has its soft side start where it
                     // ends (mk5wide::StraightEnd): no black bar between the two.
                     mk5wide::SoftMargins(wide_work_.data(),height_,mk5wide::StraightEnd(wide_work_.data(),height_,mk5wide::kSoftSkip),
-                                         [&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}
+                                         [&](size_t i){if(wide_present_){wide_source_work_[i]=kRaw;wide_blood_work_[i]=0;}if(!wide_emit_work_.empty())wide_emit_work_[i]=0;
                                              if(draw_sampler_.valid)draw_sampler_.Generated(i);});
                 }
                 if(wide_on_){wide_=wide_work_;wide_audit_=wide_audit_work_;wide_added_=wide_added_work_;wide_centre_=wide_centre_work_;
@@ -258,7 +273,7 @@ public:
                         if(!fighters_.backdrop.empty())fighters_.backdrop[pixel]&=~mk5stage::scenery;
                     }
                 }
-                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;ComposeWide();}
+                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;ComposeWide();}
             }
             collecting_=false;return;
         }
@@ -267,7 +282,7 @@ public:
             if(remastered_ && video.BackdropEnabled())backdrop_work_.resize(work_.size());
             else backdrop_work_.clear();
             fighter_capture_started_=false;
-            blood_cover_.clear();fighter_blood_.clear();shade_={};vent_under_.clear();look_read_=false;
+            blood_cover_.clear();fighter_blood_.clear();shade_={};vent_under_.clear();look_read_=false;emissive_seen_=false;
         }
         if (!collecting_ || board.vcount<io[5] || board.vcount>=io[6]) return;
         if (rows_!=unsigned(board.vcount-io[5])) { collecting_=false;return; }
@@ -276,7 +291,7 @@ public:
         const unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00);
         const unsigned column=(((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1;
         const bool enabled=(io[8]&0x8000)!=0;
-        if(remastered_&&!look_read_)ReadLook(video);
+        if(!look_read_)ReadLook(video);
         const unsigned page_line=row>>9;
         {   // The line as plain pointers (a stain's push_back in the loop would make every vector be read again).
             const size_t first=size_t(rows_)*width_;
@@ -284,13 +299,22 @@ public:
             uint32_t* out=work_.data()+first;uint32_t* shown=remastered_?blood_work_.data()+first:nullptr;
             uint32_t* behind=remastered_&&!backdrop_work_.empty()?backdrop_work_.data()+first:nullptr;
             bool scenery_seen=false;
+            uint8_t* glow=nullptr;   // the line's emissive pens (not under the blood); a moon's box overrides below
+            if(emit_){
+                if(!emissive_seen_){emissive_work_.assign(work_.size(),0);emissive_seen_=true;}
+                glow=emissive_work_.data()+first;
+                for(unsigned x=0;x<width_;++x){const unsigned at=(column+x)&511;
+                    glow[x]=enabled&&emit_.Of(pens[at])==mk5look23::kEmit&&!(remastered_&&video.BloodPixel(row+at));}
+            }
             for (unsigned x=0;x<width_;++x) {
                 const unsigned at=(column+x)&511;
                 const uint32_t rgb=enabled?ExpandRgb555(palette[pens[at]&0x7fff]):0xff000000;
                 out[x]=rgb;
                 if(!shown)continue;
                 const auto blood=enabled?video.BloodPixel(row+at):0;
-                shown[x]=blood?blood:look_&&enabled?Look(video.moons,pens[at]&0x7fff,rgb,page_line,int(at)):rgb;
+                uint8_t moon=0;
+                shown[x]=blood?blood:look_&&enabled?Look(video.moons,pens[at]&0x7fff,rgb,page_line,int(at),&moon):rgb;
+                if(glow&&moon)glow[x]=moon==2;
                 if(blood){blood_cover_.push_back(first+x);shade_.Cover(video.BloodPen(row+at),video.BloodFloor(row+at),palette);}
                 if(behind) {
                     const uint16_t pen=enabled?video.BackdropPixel(row+at):0;
@@ -326,7 +350,8 @@ public:
             const bool layer=video.WideEnabled();
             if(!rows_){wide_audit_work_={};wide_shift_work_=layer?video.wide.page_shift[(row>>17)&1]:0;wide_whole_work_=layer&&video.wide.page_whole[(row>>17)&1];
                 wide_soft_work_=layer&&video.wide.page_soft[(row>>17)&1];
-                if(layer&&video.wide.book.On())draw_sampler_.Begin(video.wide.book,size_t(kWideWidth)*height_,height_);else draw_sampler_.valid=false;}
+                if(layer&&video.wide.book.On())draw_sampler_.Begin(video.wide.book,size_t(kWideWidth)*height_,height_);else draw_sampler_.valid=false;
+                if(wide_present_&&emit_)wide_emit_work_.assign(size_t(kWideWidth)*height_,0);else wide_emit_work_.clear();}
             if(draw_sampler_.valid)draw_sampler_.Row(video.wide.book,rows_,uint16_t(row>>9));
             const int shift=wide_shift_work_;
             // The wide layer when the shadow pass composes it (BootVideo::EnableWide), else VRAM itself.
@@ -392,14 +417,16 @@ public:
                     const bool under=copy&&layer&&arcade&&!(arcade>>24)&&(box&0xffffff)!=arcade;
                     const int16_t source=!enabled?kBlank:under?int16_t(kUnder-at):copy?int16_t(at):light?kVent:kRaw;
                     sources[dest_x]=source;
+                    uint8_t* lit=wide_emit_work_.empty()?nullptr:wide_emit_work_.data()+line+dest_x;   // the margins' emissives
+                    if(lit)*lit=enabled&&shown&&!(stains&&stains[dest_x])&&emit_.Of(pen)==mk5look23::kEmit;
                     bloods[dest_x]=under?hole_colour:source==kVent?light:source==kRaw&&shown&&stains&&stains[dest_x]?ExpandRgb555(stains[dest_x]):0;
                     // The stage look of a pen only the layer shows, as a vent's light (scenery, a colour in wide_blood_); and
                     // of a moon pixel whose layer box is not the arcade column's (a plane fitted to the wide window).
                     if(look_&&enabled&&shown&&!(pen&0x8000)&&!bloods[dest_x]&&(source==kRaw||(source>=0&&layer&&moon_row&&
                        moon_column(int(dest_x),int((column+unsigned(source))&511))&&
                        look_memo_.Of(look_,pen)!=mk5look23::kPlain&&!video.BloodPixel(row+((column+unsigned(source))&511))))){
-                        const uint32_t c=Look(video.wide_moons,pen,out[dest_x],page_line,int(dest_x));
-                        if(c!=(source>=0?blood_work_[size_t(rows_)*width_+size_t(source)]:out[dest_x])){sources[dest_x]=kVent;bloods[dest_x]=c;}
+                        uint8_t moon=0;const uint32_t c=Look(video.wide_moons,pen,out[dest_x],page_line,int(dest_x),&moon);
+                        if(c!=(source>=0?blood_work_[size_t(rows_)*width_+size_t(source)]:out[dest_x])){sources[dest_x]=kVent;bloods[dest_x]=c;if(lit&&moon)*lit=moon==2;}
                     }
                 }
             }

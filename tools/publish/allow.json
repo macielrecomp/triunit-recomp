@@ -342,7 +342,13 @@
       "tools/**/*.json"
     ],
     "address_regex": "(?<![0-9A-Za-z])(?:0x)?(ff[89a-f][0-9a-f]{4}0)(?:[ul]{1,3})?(?![0-9A-Za-z])",
-    "overrides": []
+    "overrides": [
+      {
+        "path": "native/include/mk5_look23.hpp",
+        "max": 40,
+        "reason": "Stage-look and emissive key tables: palette pointers that pick a pen's palette and pen numbers, no code, colours or ROM bytes. Approved by the user on 08/12/2026."
+      }
+    ]
   },
   "hex_run": {
     "min_hex_digits": 96,

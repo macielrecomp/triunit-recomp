@@ -3,7 +3,7 @@
 #include "mk5_fighter_video.hpp"
 #include "mk5_blood_shade.hpp"
 #include "mk5_wide.hpp"
-#include "mk5_look.hpp"
+#include "mk5_look23.hpp"
 #include <filesystem>
 class Mk5LiveVideo;
 // RGB is sampled from live VRAM/palette at each raster edge, before DPYADR
@@ -24,6 +24,9 @@ class Mk5Scanout {
     std::vector<unsigned> fighter_blood;
     // The stage looks (mk5_look.hpp): the frame's, read at its first line (and again after a load); the arena of the last
     // frame read and its sky at its brightest since the arena came (state: the sky's own fade has no other reference).
+    // The emissives (mk5look23::kEmitKeys1, HDR ARCADE): the frame's, read with the look (Original too); per pixel, 1 over an
+    // emissive pen; the last whole frame's (empty: none). Presentation only, not saved: a load shows none until a frame ends.
+    mk5look23::Frame emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
     mk5look::Frame look;bool look_read=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
     uint8_t look_arena=0;uint16_t look_sky=0;
     void ReadLook();
@@ -45,9 +48,10 @@ class Mk5Scanout {
     std::vector<int16_t> wide_source_work,wide_source;
     std::vector<uint32_t> wide_blood_work,wide_blood;
     std::vector<uint32_t> wide_look_work,wide_look;   // a kRaw pixel's stage look (mk5_look.hpp): its colour | 0xff000000, 0: none
+    std::vector<uint8_t> wide_emit_work,wide_emit;   // a layer pixel's emissive pen (as emissive_work; empty: none), not state
     // Composed when first asked for (wide_stale), so a frame nobody presents (run-ahead's held real frame, a run-ahead
     // snapshot's load) is never composed.
-    mutable std::vector<uint32_t> wide_presentation_,wide_backdrop_;mutable mk5presentation::FighterFrame wide_fighters_;
+    mutable std::vector<uint32_t> wide_presentation_,wide_backdrop_;mutable mk5presentation::FighterFrame wide_fighters_;mutable std::vector<uint8_t> wide_emissive_;
     mutable bool wide_stale=false;
     // The draw record of the wide frame (mk5_draw_record.hpp), sampled with it; not state (a load drops the frame begun).
     mk5draw::Sampler draw_sampler;mutable mk5draw::Frame draw_frame_;
@@ -91,6 +95,7 @@ public:
     bool Remastered()const{return presentation!=nullptr;}
     uint64_t frames()const{return frames_;}uint64_t last_frame_quanta()const{return last_frame_quanta_;}
     const std::vector<uint32_t>& pixels()const{return complete;}
+    const std::vector<uint8_t>& emissive()const{return emissive_complete;}
     const std::vector<uint32_t>& backdrop_pixels()const{return backdrop_complete;}
     const mk5presentation::FighterFrame& fighter_frame()const{return fighter_complete;}
     const mk5blood::Shade& blood_frame_shade()const{return frame_shade;}   // the last complete frame's
@@ -113,6 +118,6 @@ public:
     // The wide frame and its record handed to present(pixels,backdrop,fighters,record), Mk5Window::PresentSwap's: they come
     // back an older frame's, so the frame is composed again when next asked for; the record is not (draw_frame() after it
     // reads an older frame).
-    template<class Present> void PresentWide(Present&& present){Composed();present(wide_presentation_,wide_backdrop_,wide_fighters_,draw_frame_);wide_stale=true;}
+    template<class Present> void PresentWide(Present&& present){Composed();present(wide_presentation_,wide_backdrop_,wide_fighters_,draw_frame_,wide_emissive_);wide_stale=true;}
     void SavePpm(const std::filesystem::path&)const;
 };

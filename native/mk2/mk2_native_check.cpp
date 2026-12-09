@@ -222,10 +222,10 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
                 auto boxes=mk5hitbox::Take();   // the world's boxes move with the window
                 const int move=int(mk2::Scanout::kWideWidth-scanout.width())/2;
                 for(auto& box:boxes)box.x+=move;
-                scanout.PresentWide([&](auto& pixels,auto& backdrop,auto& fighters,auto& record){
-                    window->PresentSwap(pixels,mk2::Scanout::kWideWidth,scanout.height(),backdrop,fighters,boxes,record);});
+                scanout.PresentWide([&](auto& pixels,auto& backdrop,auto& fighters,auto& record,auto& emissive){
+                    window->PresentSwap(pixels,mk2::Scanout::kWideWidth,scanout.height(),backdrop,fighters,boxes,record,&emissive);});
             }else if(!hold_frames || speculating)window->Present(scanout.presentation(),scanout.width(),scanout.height(),
-                                                           scanout.backdrop_pixels(),scanout.fighter_frame(),mk5hitbox::Take());
+                                                           scanout.backdrop_pixels(),scanout.fighter_frame(),mk5hitbox::Take(),{},scanout.emissive());
         }
     });
     const auto host_range=host_controls&&!cmos_host&&!cmos_live ? mk2::HostControlRange(0,int(mk2::kFirstFightWindowCount)-2) : mk2::HostControlBounds{};

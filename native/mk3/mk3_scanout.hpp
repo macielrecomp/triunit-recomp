@@ -97,6 +97,10 @@ struct Scanout {
         if (flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3) look_ = {};
     }
     uint32_t Look(uint16_t pen, uint32_t rgb, unsigned row) const { return look_ ? look_memo_.Pen(look_, pen, rgb, row) : rgb; }
+    // The emissives (mk5look23::kEmitKeys3, HDR ARCADE): the frame's, read at Present by look_slot alone (Original too); per
+    // visible pixel, 1 over an emissive pen not under a stain, and the wide frame's (empty: none). Presentation only, not state.
+    mk5look23::Frame emit_;
+    std::vector<uint8_t> emissive, wide_emissive;
 
     // Widescreen (mk3_wide.hpp, Remastered presentation): each visible line also takes its line of the 16:9 layer, the
     // arcade's 400 columns at its centre, as pen codes resolved through the VBLANK palette like the frame. A line whose
@@ -252,12 +256,17 @@ struct Scanout {
         wide_presentation.resize(n); wide_backdrop.resize(scenery ? n : 0);
         f.serial = fighters.serial; f.layers.clear();
         f.underlay.resize(actors ? n : 0); f.backdrop.resize(actor_backdrop ? n : 0); f.opaque_order.resize(actors ? n : 0); f.covered.resize(actors ? n : 0);
+        // The emissive mask: the arcade frame's by column, the layer's pens elsewhere (a soft side's mirrored pixel: none).
+        // shortcut: a menu's soft sides (SoftMargins) keep their pens' marks; no emissive arena shows them.
+        const bool lit = emissive.size() == frame.size();
+        wide_emissive.assign(lit ? n : 0, 0);
         for (size_t i = 0, y = 0; y < size_t(kFrameHeight); ++y)
             for (size_t x = 0, arcade = y * kFrameWidth; x < size_t(kWideWidth); ++x, ++i) {
                 const int source = wide_source[i];
                 if (source >= 0) {
                     const size_t a = arcade + size_t(source);
                     wide_presentation[i] = 0xff000000u | presentation[a];
+                    if (lit) wide_emissive[i] = emissive[a];
                     if (scenery) wide_backdrop[i] = backdrop[a];
                     if (actors) {
                         f.underlay[i] = fighters.underlay[a]; f.opaque_order[i] = fighters.opaque_order[a]; f.covered[i] = fighters.covered[a];
@@ -269,6 +278,7 @@ struct Scanout {
                 const uint32_t stain = wide_blood[i] ? 0xff000000u | Rgb(mk5blood::Dim(uint16_t(wide_blood[i] & 0x7fff), shade.now, shade.then)) : 0;
                 const uint32_t shown = stain ? stain : raw, back = source == kRaw && !stain ? (raw & 0xffffff) | kSceneryRgb : 0;
                 wide_presentation[i] = shown;
+                if (lit) wide_emissive[i] = !stain && wide_pens[i] < 0x8000 && emit_.Of(uint16_t(wide_pens[i])) == mk5look23::kEmit;
                 if (scenery) wide_backdrop[i] = back;
                 if (actors) {
                     f.underlay[i] = shown & 0xffffff; f.opaque_order[i] = UINT64_MAX; f.covered[i] = 0;
@@ -363,6 +373,13 @@ struct Scanout {
                 frame[size_t(y) * kFrameWidth + x] = colour[pen]; flat += pen == 0x003f;
             }
         mk5blood::Shade shade;
+        emit_ = look_slot ? mk5look23::Emissive(mk5look23::kEmitKeys3, mk5look23::kEmitRules3, look_slot) : mk5look23::Frame{};
+        if (emit_) {
+            emissive.resize(frame.size());
+            const bool stains = layers && presentation_pens.size() == frame.size();
+            for (size_t i = 0; i < frame.size(); ++i)
+                emissive[i] = emit_.Of(pens[(i / kFrameWidth + kTop) * kWidth + i % kFrameWidth + kLeft]) == mk5look23::kEmit && !(stains && (presentation_pens[i] & FloorBlood::kMark));
+        } else emissive.clear();
         if (layers) ReadLook(palette, flat); else look_ = {};
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);

@@ -98,6 +98,35 @@ int main(int argc,char** argv){try{
   for(const auto* field:{"\"hdr\":\"hdr10\"","\"hdr_validation_frames\":1","\"hdr_validation_mismatches\":0","\"gpu_validation_mismatches\":0","\"color_mode\":1"})
    if(report.find(field)==std::string::npos)throw std::runtime_error("ARCADE HDR10 presentation differs: "+report);
   std::cout<<"PASS DX12 ARCADE: HDR10 and SDR curve match the CPU reference, 32 grays distinct\n";
+  // Emissives (fase 4b): an emissive pen's bright red rises toward the peak by its largest channel, a dark one and paper
+  // white off the mask do not move; the HDR pass with a mask over half the picture equals its CPU reference.
+  const mk5hdr::Settings c1{203,750,0,2.4f};
+  if(mk5hdr::nits(0xff2010,c1,true,true)[0]<2*mk5hdr::nits(0xff2010,c1,true)[0]||mk5hdr::encode(0x101010,c1,true,true)!=mk5hdr::encode(0x101010,c1,true)||
+     mk5hdr::encode(0xffffff,c1,true,false)!=gray(203)||mk5hdr::encode(0xff2010,c1,false,true)!=mk5hdr::encode(0xff2010,c1,false))
+   throw std::runtime_error("ARCADE emissive gain differs");
+  {
+   std::vector<uint8_t> mask(image.size());for(size_t i=0;i<mask.size();++i)mask[i]=uint8_t(((i%400)/7+(i/400)/5)&1);
+   Mk5Window lit;lit.Present(image,400,254,{},{},{},{},mask);
+   const auto until=GetTickCount64()+10000;
+   do{lit.Pump();report=lit.presentation_json();Sleep(5);}
+   while((report.find("\"hdr_validation_frames\":1")==std::string::npos||report.find("\"gpu_validation_frames\":1")==std::string::npos)&&GetTickCount64()<until);
+  }
+  for(const auto* field:{"\"hdr_validation_frames\":1","\"hdr_validation_mismatches\":0","\"gpu_validation_mismatches\":0"})
+   if(report.find(field)==std::string::npos)throw std::runtime_error("ARCADE emissive HDR10 presentation differs: "+report);
+  std::cout<<"PASS DX12 ARCADE emissives: the masked pixels match the CPU reference\n";
+  // The same through a curved CRT (the mask follows the main pass's curvature), full screen.
+  SetEnvironmentVariableA("MK1_CRT_PRESET","bvm-1080");SetEnvironmentVariableA("MK1_CRT_CURVATURE","0.08");SetEnvironmentVariableA("MK1_FULLSCREEN","1");
+  {
+   std::vector<uint8_t> mask(image.size());for(size_t i=0;i<mask.size();++i)mask[i]=uint8_t(((i%400)/7+(i/400)/5)&1);
+   Mk5Window curved;curved.Present(image,400,254,{},{},{},{},mask);
+   const auto until=GetTickCount64()+10000;
+   do{curved.Pump();report=curved.presentation_json();Sleep(5);}
+   while(report.find("\"hdr_validation_frames\":1")==std::string::npos&&GetTickCount64()<until);
+  }
+  SetEnvironmentVariableA("MK1_CRT_PRESET",nullptr);SetEnvironmentVariableA("MK1_CRT_CURVATURE",nullptr);SetEnvironmentVariableA("MK1_FULLSCREEN","0");
+  for(const auto* field:{"\"hdr_validation_frames\":1","\"hdr_validation_mismatches\":0","\"CURVATURE\":0.08","\"fullscreen_start\":true"})
+   if(report.find(field)==std::string::npos)throw std::runtime_error("ARCADE emissive HDR10 through the curved CRT differs: "+report);
+  std::cout<<"PASS DX12 ARCADE emissives through a curved CRT, full screen\n";
   return 0;
  }
  if(group=="wide"){

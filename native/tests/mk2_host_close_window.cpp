@@ -27,7 +27,7 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
 // widescreen frame rewrites for the 4x filter's seam (mk5wide::SeamBackdrop).
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
                         const std::vector<uint32_t>& backdrop,const mk5presentation::FighterFrame&,
-                        const std::vector<mk5training::Box>& boxes,const mk5draw::Frame&){
+                        const std::vector<mk5training::Box>& boxes,const mk5draw::Frame&,const std::vector<uint8_t>&){
     if(impl->closed)throw std::runtime_error("presentation submitted after window close");
     ++impl->presentations;
     if(!std::getenv("MK2_TEST_PRESENT_HASHES"))return;
@@ -44,7 +44,8 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
 }
 // As the real window: the caller gets back the buffers held since the frame before (an older frame's).
 void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
-                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws){
+                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws,
+                            std::vector<uint8_t>*){
     Present(pixels,width,height,backdrop,fighters,boxes,draws);
     if(fighters.layers.empty()){impl->pixels.swap(pixels);impl->backdrop.swap(backdrop);}
     else std::swap(impl->fighters,fighters);

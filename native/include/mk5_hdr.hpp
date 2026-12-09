@@ -8,6 +8,9 @@
 // peak, BT.709 -> BT.2020, PQ (SMPTE ST 2084). With highlights 0 the HDR image is the SDR image at paper white.
 // ARCADE (decode > 0, game picture only): the arcade curve instead of the piecewise sRGB, chroma up to Display P3
 // (mk5color::wide) and a roll-off by the largest channel that leaves everything up to paper white as it is.
+// Emissives (fase 4b, ARCADE only): a pixel whose frame pixel shows an emissive pen (mk5look23::kEmit*, a 1x mask beside
+// the frame) gains up to peak*1.15/paper, weighed by smoothstep((max channel - .12)/.5) of its wide colour (the sheets'
+// VARIANTE, folhas.py emis(by_max=True)); the roll-off then keeps it under the peak.
 namespace mk5hdr {
 struct Settings {float paper=203,peak=1000,highlights=0,decode=0;};
 inline float srgb_linear(float c){return c<=.04045f?c/12.92f:std::pow((c+.055f)/1.055f,2.4f);}
@@ -28,13 +31,19 @@ inline mk5color::Rgb rolloff(mk5color::Rgb nits,const Settings& s){
  for(auto& c:nits)c*=to/m;
  return nits;
 }
-// CPU reference of the shader in nits (BT.2020); `arcade` for a pixel of the game picture when the decode is set.
-inline mk5color::Rgb nits(uint32_t rgb,const Settings& s,bool arcade=false){
+// The emissive gain at the wide colour's largest channel m (1 off the mask).
+inline float emissive_gain(float m,const Settings& s){
+ const float t=std::clamp((m-.12f)/.5f,0.f,1.f);
+ return 1+std::max(0.f,s.peak*1.15f/s.paper-1)*t*t*(3-2*t);
+}
+// CPU reference of the shader in nits (BT.2020); `arcade` for a pixel of the game picture when the decode is set,
+// `emissive` for one of them over an emissive pen.
+inline mk5color::Rgb nits(uint32_t rgb,const Settings& s,bool arcade=false,bool emissive=false){
  const mk5color::Rgb e{float((rgb>>16)&255)/255,float((rgb>>8)&255)/255,float(rgb&255)/255};
  mk5color::Rgb c;
  if(arcade&&s.decode>0){for(int i=0;i<3;++i)c[i]=std::pow(e[i],s.decode);c=mk5color::wide(c,mk5color::p3_gamut);}
  else for(int i=0;i<3;++i)c[i]=srgb_linear(e[i]);
- const float gain=s.paper*expansion(std::max({c[0],c[1],c[2]}),s);
+ const float m=std::max({c[0],c[1],c[2]}),gain=s.paper*expansion(m,s)*(arcade&&emissive&&s.decode>0?emissive_gain(m,s):1);
  auto nits=mk5color::mul(bt2020,c);for(auto& n:nits)n*=gain;
  if(arcade&&s.decode>0)nits=rolloff(nits,s);
  else for(auto& n:nits)n=std::min(n,std::max(s.peak,s.paper));
@@ -46,15 +55,16 @@ inline uint32_t pack(const mk5color::Rgb& nits){
  for(int i=0;i<3;++i)out|=uint32_t(std::lround(pq(nits[i])*1023))<<(10*i);
  return out;
 }
-inline uint32_t encode(uint32_t rgb,const Settings& s,bool arcade=false){return pack(nits(rgb,s,arcade));}
+inline uint32_t encode(uint32_t rgb,const Settings& s,bool arcade=false,bool emissive=false){return pack(nits(rgb,s,arcade,emissive));}
 constexpr char shader[]=R"HLSL(
 Texture2D scene : register(t0);
-cbuffer Hdr : register(b0) {float paper, peak, highlights, decode; float4 picture; float framed;};
+cbuffer Hdr : register(b0) {float paper, peak, highlights, decode; float4 picture; float framed, curvature, frame_width, frame_height; float4 view;};
 float srgbLinear(float c){return c<=.04045?c/12.92:pow((c+.055)/1.055,2.4);}
 float3 pq(float3 nits){float3 y=pow(clamp(nits,0,10000)/10000,.1593017578125);return pow((.8359375+18.8515625*y)/(1+18.6875*y),78.84375);}
 static const float3x3 bt2020=float3x3(.6274040,.3292820,.0433136,.0690970,.9195400,.0113612,.0163916,.0880132,.8955950);
 #if MK5_ARCADE==2
 Texture2D frame : register(t1);   // the TV frame or the user's PNG, drawn over the picture's corners
+Texture2D emissive : register(t2);   // per frame pixel, not 0 over an emissive pen (frame_width 0: no mask)
 static const float3x3 gamut=float3x3(.8224621,.1775380,0,.0331941,.9668058,0,.0170827,.0723974,.9105199);
 )HLSL" MK5_OKLAB_HLSL R"HLSL(
 #endif
@@ -65,7 +75,13 @@ float4 ps(float4 position:SV_Position):SV_Target {
     if(all(p>=int2(picture.xy))&&all(p<int2(picture.zw))&&(framed==0||frame.Load(int3(p,0)).a==0)){
         float3 c=wide(pow(rgb,decode));
         float m=max(c.r,max(c.g,c.b));
-        float3 nits=mul(bt2020,c)*paper*(1+highlights*max(0,peak/paper-1)*m*m*m*m);
+        float e=0;
+        if(frame_width>0){   // the frame pixel the main pass shows here: its uv, through the CRT's curvature
+            precise float2 uv=(position.xy-view.xy)/view.zw;
+            if(curvature>0){precise float2 xy=uv*2-1;uv=(xy*(1+curvature*xy.yx*xy.yx)+1)*.5;}
+            if(all(uv>=0)&&all(uv<1)){float t=saturate((m-.12)/.5);e=emissive.Load(int3(int2(uv*float2(frame_width,frame_height)),0)).r>0?t*t*(3-2*t):0;}
+        }
+        float3 nits=mul(bt2020,c)*paper*(1+highlights*max(0,peak/paper-1)*m*m*m*m)*(1+max(0,peak*1.15/paper-1)*e);
         float top=max(peak,paper),knee=max(.75*top,paper),n=max(nits.r,max(nits.g,nits.b));
         if(n>knee){float x=(n-knee)/max(top-knee,1e-6);nits*=(top>knee?knee+(top-knee)*x/(1+x):top)/n;}
         return float4(pq(nits),1);
