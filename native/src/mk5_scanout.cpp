@@ -28,7 +28,7 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
 // The frame's stage look (Remastered): the slots' ROM palettes as the RAM holds them now, and the sky's fade against its
 // brightest since the arena came.
 void Mk5Scanout::ReadLook(){
-    look_read=true;look={};
+    look_read=true;look={};look_memo.Begin();
     emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,mk5look23::kProjectiles1,[&](unsigned s){using namespace mk5widescreen;
         if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
         const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;});
@@ -88,7 +88,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00),col=((((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1);
     const bool enabled=(io[8]&0x8000)!=0;
     if(!look_read)ReadLook();
-    const auto shown=[&](uint16_t pen){const uint32_t rgb=expand_rgb(memory.palette[pen&0x7fff]);return look?look.Pen(pen&0x7fff,rgb,rows_):rgb;};
+    const auto shown=[&](uint16_t pen){const uint32_t rgb=expand_rgb(memory.palette[pen&0x7fff]);return look?look_memo.Pen(look,pen&0x7fff,rgb,rows_):rgb;};
     // The looks by place (mk5_look.hpp): this page line's boxes; a pixel at a VRAM index.
     if(look)look.Near(presentation->look_boxes[(row>>17)&1],row>>9,look_near);else look_near.clear();
     const auto pen_at=[&](unsigned at,unsigned on){return uint16_t(memory.vram[(size_t(on)<<9)|at]);};
@@ -184,14 +184,14 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         const size_t place=row+((col+unsigned(screen_place?hud:column))&511);
         const auto pen_at=[&](unsigned at,unsigned on){return uint16_t(memory.vram[(size_t(on)<<9)|at]);};
         if(look && source==kRaw && shown && !(pen&0x8000)){   // the look of a pen only the layer shows (by place only where the boxes reach: VRAM's)
-            uint32_t rgb=look.Pen(pen,wide_work[dest],rows_);
+            uint32_t rgb=look_memo.Pen(look,pen,wide_work[dest],rows_);
             const uint32_t pen_look=rgb;
             if(!look_near.empty() && (arcade || screen_place))rgb=look.Place(pen,rgb,unsigned(place&511),unsigned(place>>9),look_near,pen_at);
             if(rgb==pen_look && !wide_near.empty())rgb=look.Place(pen,rgb,dest_x,row>>9,wide_near,layer_pen);
             if(const uint32_t star=look.Star(pen);rgb!=wide_work[dest] || star)wide_look_work[dest]=0x80000000u|star|rgb;
         }else if(screen_place && source>=0 && !look_near.empty() && (look.Of(pen)==mk5look::kSky || look.Of(pen)==mk5look::kCloud) &&
                  !(presentation && presentation->BloodPixel(row+((col+unsigned(column))&511))))
-            wide_look_work[dest]=0x80000000u|look.Place(pen,look.Pen(pen,wide_work[dest],rows_),unsigned(place&511),unsigned(place>>9),look_near,pen_at);
+            wide_look_work[dest]=0x80000000u|look.Place(pen,look_memo.Pen(look,pen,wide_work[dest],rows_),unsigned(place&511),unsigned(place>>9),look_near,pen_at);
     }
     if(layer.Enabled())layer.AuditRow(wide_audit_work,row>>9);
 }

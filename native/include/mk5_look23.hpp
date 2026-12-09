@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <initializer_list>
 #include "mk5_look.hpp"
 #include "mk5_draw_record.hpp"
@@ -353,10 +354,13 @@ struct Emits {
     explicit operator bool() const { return scene || any; }
     Class Of(uint16_t pen) const { return scene.Of(pen) == kEmit || any.Of(pen) == kEmit ? kEmit : kPlain; }
 };
+// Whether the window shows the emissive masks (HDR ARCADE): Mk5Window clears it otherwise; tests and probes keep it.
+inline std::atomic<bool> emissive_wanted{true};
 // holds(slot, palette): whether the slot's colours really are that palette's (a game can load other colours into a slot
 // and leave its pointer stale: MK2).
 template <size_t K, size_t R, size_t A, class Pointer, class Holds>
 Emits Emissive(const Key (&keys)[K], const Rule (&rules)[R], const Rule (&anywhere)[A], Pointer&& pointer, Holds&& holds) {
+    if (!emissive_wanted.load(std::memory_order_relaxed)) return {};   // SDR or not ARCADE: no window reads the mask
     Emits e{Read(keys, rules, pointer, [](uint32_t) { return uint16_t(0); }, [](unsigned) { return uint16_t(0); }, 0), {}};
     Frame& f = e.any; f.rules = anywhere; f.rule_count = A;
     for (unsigned s = 0; s < f.rule.size(); ++s) if (const uint32_t p = pointer(s))

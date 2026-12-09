@@ -167,6 +167,11 @@ int main() {
             negative(!Emissive(keys, scene, any, [](unsigned) -> uint32_t { return 0x999; }), "no projectile and no key: nothing lit");
             negative(!Emissive(keys, scene, any, [](unsigned s) -> uint32_t { return s == 3 ? 0x300 : 0; }, [](unsigned, uint32_t) { return false; }),
                      "a slot whose colours are not its palette's (a stale pointer) stays plain");
+            // Outside HDR ARCADE the window clears emissive_wanted: no rules, so no mask is built (SDR frames unchanged).
+            emissive_wanted = false;
+            negative(!Emissive(keys, scene, any, [](unsigned s) -> uint32_t { return s == 1 ? 0x100 : s == 3 ? 0x300 : s == 6 ? 0x200 : 0; }),
+                     "no emissive rules outside HDR ARCADE");
+            emissive_wanted = true;
         }
         // An MK2 key never opens an MK3 look.
         negative(!Read(kKeys3, kRules3, pointer(0xffac1230), rom, [&](unsigned p) { return ram[p]; }, 254), "the other game's key");

@@ -6,6 +6,7 @@
 #include "mk5_crt_shader.hpp"
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_look.hpp"
+#include "mk5_look23.hpp"
 #include "mk5_scalefx.hpp"
 #include "mk5_smaa.hpp"
 #include "mk5_video.hpp"
@@ -651,7 +652,7 @@ struct Mk5Window::Impl {
         ComPtr<IDXGISwapChain1> created;
         checked(factory->CreateSwapChainForHwnd(queue.Get(),hwnd.load(),&desc,nullptr,nullptr,&created),"D3D12 DXGI flip swap chain");
         checked(created.As(&swap),"DXGI swap chain 3");
-        enable_hdr();
+        enable_hdr();mk5look23::emissive_wanted=hdr&&color_mode==1;   // the masks cost CPU only where shown
         configure_frame_queue();
         frame_ready=swap->GetFrameLatencyWaitableObject();if(!frame_ready)throw std::runtime_error("DXGI frame latency handle missing");
         DEVMODEW desktop{};desktop.dmSize=sizeof(desktop);MONITORINFOEXW monitor{};monitor.cbSize=sizeof(monitor);GetMonitorInfoW(MonitorFromWindow(hwnd.load(),MONITOR_DEFAULTTONEAREST),&monitor);

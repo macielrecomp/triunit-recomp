@@ -27,7 +27,7 @@ class Mk5Scanout {
     // The emissives (mk5look23::kEmitKeys1 and kProjectiles1, HDR ARCADE): the frame's, read with the look (Original too); per pixel, 1 over an
     // emissive pen; the last whole frame's (empty: none). Presentation only, not saved: a load shows none until a frame ends.
     mk5look23::Emits emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
-    mk5look::Frame look;bool look_read=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
+    mk5look::Frame look;mk5look::Memo look_memo;bool look_read=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
     uint8_t look_arena=0;uint16_t look_sky=0;
     void ReadLook();
     mk5presentation::FighterCapture fighter_work;

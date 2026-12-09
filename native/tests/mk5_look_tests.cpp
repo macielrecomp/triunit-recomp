@@ -190,6 +190,21 @@ int main(int argc, char** argv) try {
     bool lair_black = true;
     for (unsigned y = 0; y < kRows; ++y) for (unsigned x = 0; x < kWidth; ++x) lair_black &= g.At(x, y) == 0;
     check(lair_black, "looks: the lair faded to black stays black");
+    // The memo (mk5look::Memo, the scanout's cache) gives Frame::Pen for every pen, live colour and row, in each arena with
+    // its rules, over two frames whose sky and fades differ.
+    {
+        mk5look::Memo memo; bool same = true;
+        for (const auto arena : {mk5look::Arena::courtyard, mk5look::Arena::palace, mk5look::Arena::pit, mk5look::Arena::throne, mk5look::Arena::lair})
+            for (int frame = 0; frame < 2; ++frame) {
+                mk5look::Frame f; f.arena = arena; f.height = kRows; f.sky = frame ? .5f : 1.f;
+                for (size_t k = 0; k < std::size(mk5look::kRules); ++k)
+                    if (mk5look::kRules[k].arena == arena) { f.rule[k] = uint8_t(k + 1); f.fade[k] = frame ? .25f : .75f; }
+                memo.Begin();
+                for (unsigned row : {0u, kRows / 2, kRows - 1u, 0u}) for (uint32_t pen = 0; pen < 0x10000; ++pen)
+                    for (const uint32_t rgb : {expand(uint16_t(pen & 0x7fff)), 0x00406080u}) same &= memo.Pen(f, uint16_t(pen), rgb, row) == f.Pen(uint16_t(pen), rgb, row);
+            }
+        check(same, "looks: the per-pen memo equals Frame::Pen for every pen, colour and row");
+    }
     std::cout << "PASS MK1 Remastered stage looks: " << checks << " checks, " << negatives << " negatives\n";
     return 0;
 } catch (const std::exception& e) {

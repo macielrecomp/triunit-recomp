@@ -249,4 +249,20 @@ Frame Read(Pointer&& pointer, Rom&& rom, Ram&& ram, unsigned height) {
     }
     return f;
 }
+// A frame's pen colours remembered (a cache, not state): Frame::Pen is pure in the pen, its live colour and, for a sky
+// (Gradient), the row. Begin whenever the Frame changes. One thread at a time.
+struct Memo {
+    struct Entry { uint32_t gen = 0, rgb = 0, out = 0; uint16_t row = 0; uint8_t cls = kPlain; bool coloured = false; };
+    std::vector<Entry> e; uint32_t gen = 0;
+    void Begin() { if (e.empty()) e.resize(0x8000); if (!++gen) { std::fill(e.begin(), e.end(), Entry{}); gen = 1; } }
+    uint32_t Pen(const Frame& f, uint16_t pen, uint32_t rgb, unsigned row) {
+        if ((pen & 0x8000) || e.empty()) return f.Pen(pen, rgb, row);
+        Entry& x = e[pen];
+        if (x.gen != gen) { x.gen = gen; x.cls = f.Of(pen); x.coloured = false; }
+        if (x.cls == kPlain) return rgb;
+        const uint16_t r = x.cls == kSky ? uint16_t(row) : 0;
+        if (!x.coloured || x.rgb != rgb || x.row != r) { x.out = f.Pen(pen, rgb, row); x.rgb = rgb; x.row = r; x.coloured = true; }
+        return x.out;
+    }
+};
 }
