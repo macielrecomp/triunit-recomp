@@ -42,7 +42,7 @@ int wmain(int argc,wchar_t** argv){
   // The launcher offers a game only after its local setup finished (generated/<game>/<sha>/setup.json).
   for(const char* game:{"mk1","mk2"}){
    const auto folder=root/L"generated"/fs::u8path(game)/std::wstring(64,L'd');fs::create_directories(folder);write(folder/L"game.exe","x");
-   write(folder/L"setup.json",std::string("{\"setup_version\":\"32\",\"compile\":{\"executable\":\"generated/")+game+"/"+std::string(64,'d')+"/game.exe\",\"sha256\":\""+std::string(64,'e')+"\"}}");
+   write(folder/L"setup.json",std::string("{\"setup_version\":\"33\",\"compile\":{\"executable\":\"generated/")+game+"/"+std::string(64,'d')+"/game.exe\",\"sha256\":\""+std::string(64,'e')+"\"}}");
   }
   // MK2 is offered only from its native package (build/native/mk2-native-v1), absent here.
   mklauncher::Backend backend(root);check(backend.selectGame(1)&&!backend.available(1),"MK2 without its native package is unavailable");
