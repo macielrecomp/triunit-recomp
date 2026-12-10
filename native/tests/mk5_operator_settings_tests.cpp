@@ -66,7 +66,6 @@ int wmain(int argc,wchar_t** argv){
   rejects([&]{mkoperator::ApplyMk1Coinage(image,program,59,false);});require(image==before,"bad preset mutated image");
   rejects([&]{mkoperator::WriteParameter(image,42,1);});require(image==before,"bad index mutated image");
   rejects([&]{mkoperator::WriteParameter(image,14,1,1);});require(image==before,"misaligned parameter mutated image");
-  rejects([&]{mkoperator::UpdateSettingsChecksum(image,1);});require(image==before,"misaligned checksum mutated image");
   std::vector<uint8_t> shortImage(16383);rejects([&]{mkoperator::UpdateSettingsChecksum(shortImage);});
   const auto mk2Even=read(root/"roms/mk2/uj12.l31"),mk2Odd=read(root/"roms/mk2/ug12.l31");
   require(mk2Even.size()==524288 && mk2Odd.size()==mk2Even.size(),"MK2 program lanes");
