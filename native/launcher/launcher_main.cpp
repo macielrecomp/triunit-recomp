@@ -1182,7 +1182,7 @@ struct App {
             r.push_back({262,L"FREE PLAY",L"Start without coins through the game's own setting.",rowToggle,onOff(),effective.freePlay,ready});
             r.push_back({263,L"BLOOD",L"The cabinet's original blood DIP switch.",rowToggle,onOff(),draft.blood,dips});
             r.push_back({264,L"VIOLENCE",L"The cabinet's original violence DIP switch.",rowToggle,onOff(),draft.violence,dips});
-            r.push_back({271,L"RESET HIGH SCORES",selected==2?L"Not available for this game yet; the game's own test menu resets them.":L"Resets the records through the original routine; keeps the adjustments.",rowButton,{L"RESET RANKING"},0,backend.rankingAvailable()});
+            r.push_back({271,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",rowButton,{L"RESET RANKING"},0,backend.rankingAvailable()});
         }else if(category==4){
             r.push_back({fightersControl,L"FIGHTERS AT 8X",fightersNote.empty()?L"Remastered: the fighters at 8x, drawn on this PC from a pose's second session. Not the scenery.":fightersNote,
                          rowToggle,onOff(L"ON"),draft.video(true).fighters8x,true});

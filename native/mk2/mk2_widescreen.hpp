@@ -61,7 +61,8 @@ constexpr uint32_t kCameraY=0x0105d130;
 // The scroll longs (16.16, a camera word is the high word): the far planes' from kScrollFirst every 20h, the world's
 // (kCameraX's long, slot 7) and the front plane's (slot 8); each frame each adds its velocity long, kScrollVelocityGap
 // lower. In the fight's modes (2, 6, 7) the wide window follows the camera within the arena's limits
-// (mk5wide::WindowShift); afterwards its offset stays while the camera does (mk5wide::Layer::Offset). The attract (1)
+// (mk5wide::WindowShift); afterwards its offset stays while the camera does and the mode is still one of the fight's
+// (Fight: the selection after a match lost at an arena's end is not; mk5wide::Layer::Offset). The attract (1)
 // has one mode for its demo fights and its other screens: there the window follows the camera once the layer shows an
 // arena (mk5wide::Layer::arena) and while the limits are an arena's: not the ones the game gives a screen without an
 // arena (kScreenMin, kScreenMax) nor wider than an arena's (mk5wide::kWorldMax). A build that measures no scenery (the
@@ -80,6 +81,8 @@ inline bool Screen(int low,int high){return low==kScreenMin&&high==kScreenMax;}
 // growing over the screen): the arena's own scenes, outside the fight's modes; never soft sides (mk5wide::Layer::stage).
 constexpr unsigned kStageFinishMode=9;
 constexpr unsigned kAfterModes=(1u<<3)|(1u<<5);
+// The fight's modes: the shifting ones, the ones after it and a stage's finishing move. Only these keep a fight's offset.
+inline bool Fight(unsigned mode){return mode<16&&((kShiftModes|kAfterModes|1u<<kStageFinishMode)>>mode&1);}
 inline bool Demo(unsigned mode,int low,int high,bool arena,bool fight,bool still){   // still: the camera stands where the fight left it
     return (mode==kAttractMode?arena||(fight&&still):mode<16&&(kAfterModes>>mode&1)&&(arena||fight))&&
            low<high&&high-low<=mk5wide::kWorldMax&&!(low==kScreenMin&&high==kScreenMax);

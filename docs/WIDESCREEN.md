@@ -120,7 +120,9 @@ centre does, and only there:
   on its way, where it starts just off the picture's edge, and keeps that distance for the whole flight (up to about
   two margins: the object is that far behind its place in the arcade). When the game stops the object off its own
   screen, the flight goes on with the velocity it had and the wing poses of its last frames until it has left the
-  picture, while the next flight starts. Nothing else is used: the velocity and the poses are the game's own.
+  picture, while the next flight starts. So does a flight whose object the game stops drawing off its own screen (it
+  frees the clouds of the arena with the round window there): until v0.29.0 those vanished inside the picture.
+  Nothing else is used: the velocity and the poses are the game's own.
   An object standing on the 4:3 screen with no flight of its own is drawn as the arcade draws it, and a new scene
   (the game empties its object pool) forgets every flight: up to v0.12.0 an object address that had flown in one
   scene could stay hidden in the next (a hook and a chain missing from an attract shot of another arena).
@@ -386,7 +388,12 @@ legal replay runs without and with widescreen, and the command checks:
    the game parked it.
 15. **A flight starts and ends off the picture.** In MK2's fight frames no far object's flight shows up or is gone
    with more than 12 columns inside the wide picture, unless the game itself started it in view (a scene that opens
-   with the object on the arcade's screen).
+   with the object on the arcade's screen). A start or end counts only where it shows: when a margin pixel of the
+   build that drew the object last (an end) or first (a start) still holds that draw (the layer's record of each
+   pixel's draw). The game frees the clouds of the arena with the round window off the arcade's screen, inside the
+   wide picture: until v0.29.0 their flights ended there (104 times in the campaign, 7 of them showing 2 pixels through
+   a gargoyle's eye). Now a flight whose object the game stops staging off the arcade's screen goes on by itself
+   (`BootVideo::WideOrphans`); 11 ends remain in the campaign, all behind the arena's opaque wall.
 16. **The floor stays on its plane and under the fighters.** In MK3, over each run of fight frames in one arena, the
    floor picture's column on its first line stays within 2 columns of its plane's camera, and on the line that moves
    with the world within 4 columns of the world's camera (both as the shadow pass stages them). A floor that moves by
@@ -427,9 +434,15 @@ lost match, then the attract's demo fights; both made by `tools/widescreen/mk1_t
 `natural-f01-stage-a`, `lost-left` (one player loses the first match walking left: the continue and game over
 screens and the attract's arena shots after them) and `walk-red-sky` (the second match of `natural-f01-stage-a`, where both players walk together
 from wall to wall of the red-sky arena six times while its dragons fly across) and `tower` (the 1P campaign's start: the Battle Plan
-tower and the first round of its first fight; both inputs only, `tools/widescreen/mk2_tapes.py`). MK2 also fails when a frame of
-a stage's finishing move (mode 9, the Pit's fall in `natural-f01-stage-a`) has soft sides, or when fewer than half of the
-tower's frames have them (none of 402 in v0.23.0). MK3 replays: `fight-route` (the attract, the select screen, the tower and a first fight), `jumps-N`
+tower and the first round of its first fight) and `select` (the campaign up to the selection after its first lost
+match, lost with the camera at the arena's left end; inputs only, `tools/widescreen/mk2_tapes.py`). MK2 also fails when a frame of
+a stage's finishing move (mode 9, the Pit's fall in `natural-f01-stage-a`) has soft sides, when fewer than half of the
+tower's frames have them (none of 402 in v0.23.0), or when a frame of the selection (mode 4) has an offset window: a
+fight's offset is kept only while the mode is still one of the fight's (`mk2::wide::Fight`: 2, 3, 5, 6, 7 and 9), and the
+selection after a match lost at an arena's end took it until v0.29.0 (67 columns). A frame under the screen limits
+fails with an offset window only when its picture was built under them: the game sets the tower's limits frames
+before it stops showing the arena it leaves (the campaign's frame 45668: the arena's last picture with its own
+offset), and those frames are counted apart (9 in the campaign). MK3 replays: `fight-route` (the attract, the select screen, the tower and a first fight), `jumps-N`
 (a versus match on arena N of the game's order: both fighters walk to a wall, jump diagonally from wall to wall and
 back, then P1 punches until the round ends; inputs only, `tools/widescreen/mk3_tapes.py`), `finisher-NAME` (a
 legal finishing-move route of `tools/mk3/r1_finishes.json` from reset; `r1fin01` scrolls the arena away),

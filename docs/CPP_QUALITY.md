@@ -68,7 +68,7 @@ Os contratos com ROMs usam perfis descartáveis e conferem a preservação integ
 dos 16 KiB. Cobrem parâmetros/preços originais, ranking, conflitos de sessão,
 CMOS antiga, rollback de INI, troca de instalação/perfil e independência das ROMs
 publicadas do diretório de fontes. O oráculo MK1 executa as rotinas traduzidas de
-CMOS/coinage/ranking; o MK2 confere os registros padrão com o seed autenticado.
+CMOS/coinage/ranking; o MK2 e o MK3 conferem os registros padrão com o seed autenticado.
 
 Volume é conferido no sink real com WinMM simulado e controle negativo que ignora
 o ganho. A matriz de sessões MK1 usa o produto instalado com CMOS descartável,

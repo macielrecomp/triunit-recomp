@@ -89,19 +89,21 @@ inline void ApplyCoinage(std::vector<uint8_t>& image,const std::vector<uint8_t>&
 }
 inline void ResetHighScores(std::vector<uint8_t>& image,const std::vector<uint8_t>& program,Game game){
     RequireImage(image);RequireProgram(program,game);
-    // shortcut: MK3's reset (FFAB6D70) inserts and sorts its own table; not modelled yet, so it is refused here.
-    if(game==Game::Mk3)throw std::runtime_error("MK3 high score reset is not available");
-    const size_t table=((game==Game::Mk1?0xffdf14c0u:0xffa28730u)-0xff800000u)/8;
-    // Both authenticated factory tables are already ordered by descending streak;
-    // the original insertion routine preserves that order for tied streaks.
+    // MK3 (FFAB6D70; it does nothing while IN0 bits 1 and 9 at 187FF80h, both sticks down, are held): clear the 135 record words, insert each FFAB6FE0 entry
+    // {3 initials, score word} with A4=0 (FFAB63B0, 9 bytes: initials, score low/high, four zero bytes), checksum FFAB73A0.
+    const bool mk3=game==Game::Mk3;
+    const size_t table=((game==Game::Mk1?0xffdf14c0u:game==Game::Mk2?0xffa28730u:0xffab6fe0u)-0xff800000u)/8;
+    // The authenticated factory tables are already ordered by descending streak/score; the original insertion
+    // routines shift only below a strictly lower score, so each record lands in its own slot.
     uint32_t sum=0;
     for(unsigned record=0;record<15;++record){
-        const size_t src=table+record*12,dst=0x1800+record*18;
+        const size_t src=table+record*(mk3?8:12),dst=0x1800+record*18;
+        if(mk3&&record&&ProgramField(program,src+6,2)>ProgramField(program,src-2,2))throw std::runtime_error("MK3 factory ranking not ordered");
         for(unsigned letter=0;letter<3;++letter){
             const auto value=uint8_t(ProgramField(program,src+letter*2,2)-0x41u);
             image[dst+letter*2]=value;sum+=value;
         }
-        for(unsigned i=0;i<6;++i){const auto value=program[src+6+i];image[dst+6+i*2]=value;sum+=value;}
+        for(unsigned i=0;i<6;++i){const auto value=mk3&&i>=2?uint8_t(0):program[src+6+i];image[dst+6+i*2]=value;sum+=value;}
     }
     image[0x190e]=uint8_t(sum);image[0x1910]=uint8_t(sum>>8);
 }

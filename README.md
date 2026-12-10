@@ -141,7 +141,7 @@ The digests that the generated output must reproduce are in
 | Video filters, CRT presets, TV frame, VRR, HDR10 | ✅ | ✅ | ✅ |
 | Save states, run-ahead, training mode | ✅ | ✅ | ✅ |
 | Your own music (Remastered) | ✅ | ✅ | — |
-| Arcade adjustments (difficulty, coinage, free play) | ✅ | ✅ | — |
+| Arcade adjustments (difficulty, coinage, free play, reset high scores) | ✅ | ✅ | ✅ |
 
 ### Native C++ games
 
@@ -398,9 +398,8 @@ the game, in real time:
 - **Arcade adjustments (all three games).** Computer difficulty, the game's own
   coinage presets (58 in Mortal Kombat and Mortal Kombat II, 61 in Mortal
   Kombat 3), free play, and the cabinet's blood and violence DIP switches,
-  written to the game's own CMOS as its operator menu writes them. Reset high
-  scores through the game's own routine in Mortal Kombat and Mortal Kombat II;
-  in Mortal Kombat 3, from the game's own test menu for now. Mortal Kombat 3
+  written to the game's own CMOS as its operator menu writes them, and Reset
+  high scores through the game's own routine in all three. Mortal Kombat 3
   offers them after its first session has created its profile.
 - **Saved progress.** Each game keeps its own CMOS profile (settings and high
   scores) between sessions, as the cabinet does.

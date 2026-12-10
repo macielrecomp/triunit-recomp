@@ -1,7 +1,7 @@
 // MK3 operator adjustments (launcher ARCADE page) against the user's own ROM and generated factory seed:
 //   mk3_operator_tests <project root> <scratch dir>
 // Checks the Wolf Unit bank facts (44 adjustments, checksum at word 8B0h), the 61 pricing presets and FFB06DD0's copy
-// order, and the 49152-byte compare-and-swap under the game's .cmos.lock. No ROM byte or text is stored here.
+// order, the ranking reset, and the 49152-byte compare-and-swap under the game's .cmos.lock. No ROM byte or text is stored here.
 #include "mk2_profile.hpp"
 #include "mk3_program.hpp"
 #include "mk5_operator_settings.hpp"
@@ -36,8 +36,12 @@ int main(int argc,char** argv){
   need(mkoperator::ReadParameter(image,1)==4&&mkoperator::ReadParameter(image,0xa)==1&&mkoperator::ReadParameter(image,2)==1&&mkoperator::ReadParameter(image,6)==2,"USA 4 copied in FFB06DD0's order");
   need(mkoperator::ReadParameter(image,18)==1&&mkoperator::ReadParameter(image,14)==5&&mkoperator::SettingsChecksumValid(image),"free play, VERY HARD, checksum");
   for(size_t n=0;n<image.size();++n)if(image[n]!=seed[n])need(n%2==0&&n>=0x1000&&n<0x1164,"only low bytes of the bank and its checksum change");
-  bool refused=false;try{auto copy=seed;mkoperator::ResetHighScores(copy,program.bytes,Game::Mk3);}catch(const std::exception&){refused=true;}
-  need(refused,"MK3 ranking reset is refused until it is modelled");
+  // Ranking reset (FFAB6D70): from a dirty ranking (low and high bytes of words C00h..C88h), the low bytes come back to the
+  // ranking the game itself wrote into the factory seed; the high bytes and the rest of the image stay as they were.
+  {auto dirty=seed;for(size_t n=0x1800;n<0x1912;++n)dirty[n]=uint8_t(n*37+11);
+   auto reset=dirty;mkoperator::ResetHighScores(reset,program.bytes,Game::Mk3);
+   for(size_t n=0;n<reset.size();++n)need(reset[n]==(n%2==0&&n>=0x1800&&n<=0x1910?seed[n]:dirty[n]),"ranking reset writes the factory ranking and nothing else");
+   auto again=reset;mkoperator::ResetHighScores(again,program.bytes,Game::Mk3);need(again==reset,"ranking reset idempotent");}
   // The 49152-byte image swaps under .cmos.lock and keeps its size; a 16384-byte writer lock refuses it.
   const auto profile=scratch/"mk3-operator";fs::remove_all(profile);fs::create_directories(profile);
   {std::ofstream f(profile/"cmos.bin",std::ios::binary);f.write(reinterpret_cast<const char*>(seed.data()),std::streamsize(seed.size()));need(bool(f),"write fixture");}

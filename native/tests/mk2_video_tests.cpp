@@ -308,6 +308,26 @@ int main() {
         require(board.scanline_events == 9239 && board.vcount == 279,
                 "next unsupported scanline rejects before clock mutation");
         rejects([&] { board.AdvanceScanlines(994); });
+        {   // A far object the game frees while it flies off the arcade's screen: its flight goes on to the picture's edge.
+            std::array<uint16_t,12> e{};e[6]=20;e[10]=0x100;   // 20 columns, unscaled
+            const auto at=[&](int column){auto r=e;r[4]=uint16_t(column&0x3ff);return r;};
+            const uint32_t object=0x01100000;const int32_t speed=2<<16;
+            mk2::BootVideo v;v.EnableWide();v.wide_slot=0;int32_t x=440<<16;   // starts on the arcade's screen (56..456)
+            for(int f=0;f<20;++f,x+=speed){v.StartWideFrame(0);v.WideMove(object,speed,x,x>>16,at(x>>16));
+                require(v.WideOrphans().empty(),"a staged object has no orphan flight");}
+            int frames=0;
+            for(;;++frames){v.StartWideFrame(unsigned(frames%2)*256);
+                v.wide_slot=1;require(v.WideOrphans().empty(),"an orphan flight stays in its own list");v.wide_slot=0;
+                const auto o=v.WideOrphans();if(o.empty())break;
+                require(o.size()==1&&(o[0][4]&0x3ff)==unsigned(480+2*frames)&&(o[0][5]&0x100)==unsigned(frames%2)<<8,
+                        "a freed object's flight goes on at its velocity on this frame's page");
+                require(v.WideOrphans().empty(),"an orphan flight is drawn once a frame");
+            }
+            require(frames==22,"the freed object's flight ends once it has left the wide picture (layer column 534)");
+            mk2::BootVideo w;w.EnableWide();w.wide_slot=0;x=300<<16;
+            for(int f=0;f<5;++f,x+=speed){w.StartWideFrame(0);w.WideMove(object,speed,x,x>>16,at(x>>16));}
+            w.StartWideFrame(0);require(w.WideOrphans().empty(),"an object freed on the arcade's screen vanishes, as the arcade shows");
+        }
         std::cout << "mk2 video contracts passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -837,6 +837,8 @@ public:
         out.video.wide.Book(slot,pointer,[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return uint16_t(program.bytes[at]|program.bytes[at+1]<<8);});
         return false;
     }
+    // The waiting far list ends: the flights of its objects the game no longer stages go on (BootVideo::WideOrphans).
+    void WideOrphans(){for(const auto& e:out.video.WideOrphans())if(!WideBooked(e)&&!out.video.WideEntry(e,program.graphics))shadow_fault=true;}
     void Mmtm(uint16_t mask, uint32_t next, bool bank_b = false, unsigned base = 15) {
         if (base > 15)
             throw std::runtime_error("MK2 boot MMTM address register is not translated");

@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from tools.quality import run as q
 
-REPLAYS=os.environ.get('ACCEPT_REPLAYS','finisher_replays/case00,finisher_replays/case05,finisher_replays/natural-f01-stage-a,walk-red-sky,lost-left,tower').split(',')
+REPLAYS=os.environ.get('ACCEPT_REPLAYS','finisher_replays/case00,finisher_replays/case05,finisher_replays/natural-f01-stage-a,walk-red-sky,lost-left,tower,select').split(',')
 ALL=['flow_replays/campaign-f10-very-easy-ending-return']
 # The mode word's fight values: 2 the fight, 6 the round's start, 7 (shifts with the fight), 3 the finisher, 5 the round's end,
 # 9 a stage's finishing move (the Pit's fall). Under the game's screen limits (SCREEN: the Battle Plan tower, in mode 7) no
@@ -83,17 +83,26 @@ FRAME=r'''
                 if(accept_wide&&layer.builds!=accept_builds){accept_builds=layer.builds;
                     // 15: a far object's flight (BootVideo::WideMove) starts and ends off the wide picture: none shows up
                     // with more than kEdge columns inside it unless the game started it in view (id bit 0), and none is
-                    // gone so unless the game ended it in view (its object on the arcade's own screen: s[2]).
-                    {static std::map<uint32_t,std::array<int,3>> was;static bool was_fight=false;constexpr int kEdge=12;
-                     std::map<uint32_t,std::array<int,3>> now;for(const auto& s:video.wide_seen_done)now[s.id]={s.lo,s.hi,int(s.on_arcade)};
-                     const auto inside=[&](const std::array<int,3>& s){return s[1]>kEdge&&s[0]<mk5wide::kLayerWidth-kEdge;};
-                     const auto cut=[&](const char* what,uint32_t id,const std::array<int,3>& s){++flight_cut;
-                         if(std::getenv("ACCEPT_TRACE"))std::cerr<<"OUT flight frame "<<scanout.frames()<<" "<<what<<" inside the picture: id "<<id<<" columns "<<s[0]<<".."<<s[1]<<char(10);};
+                    // gone so unless the game ended it in view (its object on the arcade's own screen: s[2]). Only where it shows
+                    // (s[3]): a margin pixel of its build's page still holds its own draw (Layer::origin: the shadow's draw with its
+                    // columns). A far object behind an opaque nearer plane, the clouds of the arena with the round window, is unseen.
+                    {static std::map<uint32_t,std::array<int,4>> was;static bool was_fight=false;static int was_page=-1;constexpr int kEdge=12;
+                     // wide_seen_done is the last build's: its page is the one the last check saw built, whole unless this build took it.
+                     const int p=was_page;const bool known=p>=0&&unsigned(p)!=layer.page;
+                     const auto shows=[&](int lo,int hi){if(!known)return true;const int first=mk5wide::kWideMargin-layer.page_shift[size_t(p)];
+                         for(int L=std::max(lo,0);L<std::min(hi,mk5wide::kLayerWidth);++L)if(L<first||L>=first+mk5wide::kVisible)
+                             for(size_t row=size_t(p)*256;row<size_t(p)*256+254;++row){const size_t at=row*mk5wide::kLayerWidth+size_t(L);const auto& o=layer.origin[at];
+                                 if(layer.written[at]>layer.page_start[size_t(p)]&&o.kind==mk5wide::Kind::shadow&&o.lo==lo&&o.hi==hi)return true;}
+                         return false;};
+                     std::map<uint32_t,std::array<int,4>> now;for(const auto& s:video.wide_seen_done)now[s.id]={s.lo,s.hi,int(s.on_arcade),int(shows(s.lo,s.hi))};
+                     const auto inside=[&](const std::array<int,4>& s){return s[1]>kEdge&&s[0]<mk5wide::kLayerWidth-kEdge;};
+                     const auto cut=[&](const char* what,uint32_t id,const std::array<int,4>& s){flight_cut+=s[3];
+                         if(std::getenv("ACCEPT_TRACE"))std::cerr<<"OUT flight frame "<<scanout.frames()<<" "<<what<<(s[3]?" inside the picture":" unseen")<<": id "<<id<<" columns "<<s[0]<<".."<<s[1]<<char(10);};
                      if(layer.fight&&was_fight){
                          for(const auto& [id,s]:now)if(!was.count(id)&&!(id&1)&&inside(s))cut("starts",id,s);
                          for(const auto& [id,s]:was)if(!now.count(id)&&!s[2]&&inside(s))cut("ends",id,s);
                      }
-                     flights=now.size();was=std::move(now);was_fight=layer.fight;}
+                     flights=now.size();was=std::move(now);was_fight=layer.fight;was_page=int(layer.page);}
                     // 13: the floor (its producer's lines, each as wide as the layer: line, image source, column) is the same in
                     // two builds between which the arcade's camera moved under a wide camera standing on its limit (the
                     // offset changed, same side, no further than the margin), when both drew the same lines.
@@ -130,7 +139,7 @@ FRAME=r'''
                 }
                 accept_log<<"F\t"<<scanout.frames()<<"\t"<<fnv(fnv(basis,video.vram),video.palette_ram)<<"\t"<<fnv(basis,scanout.pixels())<<"\t"<<centre
                           <<"\t"<<a.shown<<"\t"<<a.sentinel<<"\t"<<a.masked<<"\t"<<a.outside<<"/"<<a.outside_real<<"\t"<<a.generated<<"\t"<<a.stale
-                          <<"\t"<<checked<<"\t"<<differ<<"\t"<<video.margin_faults<<"\t"<<floor<<"\t"<<scanout.wide_shift()<<"\t"<<floor_pairs<<"\t"<<video.wide_flown<<"\t"<<flight_cut<<"\t"<<flights<<"\t"<<scanout.wide_soft()<<"\t"<<(accept_wide?layer.bands_done.size():0);
+                          <<"\t"<<checked<<"\t"<<differ<<"\t"<<video.margin_faults<<"\t"<<floor<<"\t"<<scanout.wide_shift()<<"/"<<int(accept_wide&&layer.limits[2]&&mk2::wide::Screen(layer.limits[0],layer.limits[1]))<<"\t"<<floor_pairs<<"\t"<<video.wide_flown<<"\t"<<flight_cut<<"\t"<<flights<<"\t"<<scanout.wide_soft()<<"\t"<<(accept_wide?layer.bands_done.size():0);
                 if(accept_wide)for(const auto& b:layer.bands_done){int left=mk5wide::kWideMargin,right=mk5wide::kWideMargin;
                     for(const auto& r:b.rows){left=std::min(left,std::max(0,mk5wide::kWideMargin-std::max<int>(r.left,0)));
                         right=std::min(right,std::max(0,std::min<int>(r.right,mk5wide::kLayerWidth)-(mk5wide::kWideMargin+mk5wide::kVisible)));}
@@ -344,10 +353,16 @@ def run(all_replays,table):
             total=defaultdict(int);arena=defaultdict(int);before={c[0]:b for b,c in zip(limits,limits[1:])}
             for x,c in chunk(fw):
                 outside,outside_real=x[8].split('/');x=x[:8]+[outside]+x[9:];total['outside_real']+=int(outside_real)
+                shift,built=x[15].split('/');x=x[:15]+[shift]+x[16:]   # built: the layer's last limits are SCREEN (the picture is the screen's)
                 fight=c is not None and c[4] in FIGHT_MODES and (c[1],c[2])!=SCREEN
-                # inside: the chunks before and after the frame are both under SCREEN (a frame takes the next chunk's state).
+                # inside: the chunks before and after the frame are both under SCREEN (a frame takes the next chunk's state),
+                # and its picture was built under them: the game sets the tower's limits frames before it stops showing the
+                # arena it leaves (the campaign's 45668: the arena's last picture, its window offset as the arena's).
                 inside=c is not None and (c[1],c[2])==SCREEN and (before.get(c[0]) or c)[1:3]==SCREEN
-                total['screen_shifted']+=inside and int(x[15])!=0
+                total['screen_shifted']+=inside and built=='1' and int(x[15])!=0;total['screen_unbuilt']+=inside and built!='1'
+                if inside and built!='1' and os.environ.get('ACCEPT_TRACE'):print(f'  unbuilt frame {x[1]}: shift {x[15]} chunk {c[1:]}')
+                # The selection (mode 4, both neighbouring chunks): no fight, so its window is never offset.
+                total['select_shifted']+=c is not None and c[4]==4 and (before.get(c[0]) or c)[4]==4 and int(x[15])!=0
                 # Soft sides (x[20]): never in a stage's finishing move (mode 9); the tower (mode 7 under SCREEN) has them.
                 tower=inside and c[4]==7
                 total['stage_frames']+=c is not None and c[4]==9;total['stage_soft']+=c is not None and c[4]==9 and x[20]=='1'
@@ -362,6 +377,7 @@ def run(all_replays,table):
             if total['outside'] or total['generated'] or arena['stale']:bad.append('4: a margin pixel does not belong to a draw meant to cover its column')
             if total['differ'] or not total['checked']:bad.append(f"5: parallax checked {total['checked']}, differ {total['differ']}")
             if total['screen_shifted']:bad.append(f"a frame under the screen limits has an offset window ({total['screen_shifted']})")
+            if total['select_shifted']:bad.append(f"a frame of the selection (mode 4) has an offset window ({total['select_shifted']})")
             if total['stage_soft']:bad.append(f"a stage's finishing move (mode 9) has soft sides ({total['stage_soft']} of {total['stage_frames']} frames)")
             if total['tower_soft']*2<total['tower_frames']:bad.append(f"the tower (mode 7 under the screen limits) has soft sides in {total['tower_soft']} of {total['tower_frames']} frames")
             if faults:bad.append(f'the shadow pass faulted {faults} times')

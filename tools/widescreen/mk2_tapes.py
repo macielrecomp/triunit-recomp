@@ -43,4 +43,10 @@ def tower(source='flow_replays/campaign-f10-very-easy-ending-return',end=1700):
             'request_rows':[row for row in data['request_rows'] if row[0]<=end*FRAME],'end_frame':end}
 
 
-MADE={'walk-red-sky':walk,'lost-left':lost,'tower':tower}
+def select(end=11400):
+    """The campaign up to the selection after its first lost match: player 1 loses with the camera at the arena's left
+    end (camera 0) and the selection screen (mode 4, limits -80..4095) follows, from frame 11111."""
+    return tower(end=end)
+
+
+MADE={'walk-red-sky':walk,'lost-left':lost,'tower':tower,'select':select}

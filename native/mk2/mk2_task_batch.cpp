@@ -195,6 +195,7 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
             if(s.next_pc==mk2::wide::kKick)s.next_pc=mk2::wide::kKickEnd;
             if(s.next_pc==mk2::wide::kMarker&&shadow_walk)o.out.video.wide_shadow_post=true;
             if(s.next_pc==mk2::wide::kCameraLoad&&shadow_walk){   // a list with a screen-fixed camera (HUD) keeps its place
+                o.WideOrphans();
                 o.out.video.wide_hud=s.a[13]<mk2::wide::kScrollFirst||s.a[13]>mk2::wide::kScrollLast;
                 if(!o.out.video.WideList(o.program.graphics))o.shadow_fault=true;
                 const size_t camera=(s.a[13]-0x01000000u)/16;   // a scenery list's camera word (debug notes)
@@ -204,6 +205,7 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
             }
             // Each table entry (a list or a callback) ends the previous one: the waiting scenery layer is measured and placed.
             if(s.next_pc==mk2::wide::kTableNext&&shadow_walk){
+                o.WideOrphans();
                 if(!o.out.video.WideList(o.program.graphics))o.shadow_fault=true;
                 o.out.video.wide_slot=-1;   // a callback's layer has no far plane's scroll
             }
@@ -234,7 +236,7 @@ static TaskBatchInit ExecuteTaskBatch(const Program& program, const BootContinua
                     const auto word=[&](uint32_t bit){return int16_t(o.out.main_ram[(bit-0x01000000)/16]);};
                     const unsigned mode=uint16_t(word(w::kMode));
                     layer.screen=w::Screen(word(w::kCameraMin),word(w::kCameraMax));layer.stage=mode==w::kStageFinishMode;
-                    layer.Offset((w::Shifting(mode)&&!layer.screen)||w::Demo(mode,word(w::kCameraMin),word(w::kCameraMax),layer.arena,layer.fight,word(w::kCameraX)==layer.held[0]),word(w::kCameraX),word(w::kCameraMin),word(w::kCameraMax),mode!=w::kAttractMode&&!layer.Paused()&&!layer.screen);
+                    layer.Offset((w::Shifting(mode)&&!layer.screen)||w::Demo(mode,word(w::kCameraMin),word(w::kCameraMax),layer.arena,layer.fight,word(w::kCameraX)==layer.held[0]),word(w::kCameraX),word(w::kCameraMin),word(w::kCameraMax),w::Fight(mode)&&!layer.Paused()&&!layer.screen);
                     for(unsigned slot=0;slot<w::kScrollSlots;++slot)
                         layer.Velocity(slot,int32_t(ram_long(w::kScrollFirst+slot*0x20-w::kScrollVelocityGap)),int32_t(ram_long(w::kScrollFirst+w::kWorldSlot*0x20-w::kScrollVelocityGap)));
                 }

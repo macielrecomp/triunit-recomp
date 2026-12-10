@@ -22,7 +22,7 @@ std::vector<uint8_t> lane(const fs::path& path){
 }
 namespace mklauncher {
 bool Backend::adjustmentsAvailable()const{return adjustmentsAvailable_;}
-bool Backend::rankingAvailable()const{return adjustmentsAvailable_&&gameIndex_!=2;}   // MK3: ResetHighScores refuses it
+bool Backend::rankingAvailable()const{return adjustmentsAvailable_;}
 int Backend::coinagePresets()const{return int(coinageLabels_.size());}
 bool Backend::dipSwitchesAvailable()const{return adjustmentsAvailable_||gameIndex_==2;}
 bool Backend::refreshAdjustments(bool read){
