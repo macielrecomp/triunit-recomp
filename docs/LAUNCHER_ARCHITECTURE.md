@@ -38,7 +38,8 @@ which the UI contract tests drive (`launcher_selection_tests.cpp`,
 - **Game settings** (GAME, or G / controller Y): PICTURE, DISPLAY & HDR, AUDIO,
   ARCADE and HI-RES ART of the selected game, with the profile (Original /
   Remastered) to edit at the top. Every change is saved as it is made; RESTORE
-  DEFAULTS and RESET RANKING ask CONFIRM / CANCEL.
+  DEFAULTS and RESET RANKING ask CONFIRM / CANCEL. The defaults are the raw
+  image (no CRT preset, no ScaleFX) in both profiles of the three games.
 - **Settings** (left navigation): the launcher only, GENERAL, CONTROLS (all
   games, saved on each key or button captured) and SUPPORT.
 

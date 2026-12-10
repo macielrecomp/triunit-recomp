@@ -47,6 +47,10 @@ int wmain(int argc,wchar_t** argv){
   // MK2 is offered only from its native package (build/native/mk2-native-v1), absent here.
   mklauncher::Backend backend(root);check(backend.selectGame(1)&&!backend.available(1),"MK2 without its native package is unavailable");
   check(!backend.launch()&&!backend.running()&&!fs::exists(root/L"build/native/mk2-arcade-v1"),"MK2 without its native package does not start");
+  // A broken package is refused with the MK3 wording.
+  const auto broken=root/L"build/native/mk2-native-v1/product/native-package.ini";write(broken,"x");
+  check(!backend.launch()&&!backend.running()&&backend.status()==L"MK2 refused: native manifest syntax. Build MK2 again on the Build page.","MK2 refusal status");
+  fs::remove_all(root/L"build/native/mk2-native-v1");
   check(backend.selectGame(0)&&backend.launch(),"switch to MK1");stop(backend);
   const auto executable=root/mk1/L"product/mk5-native-audio.exe",moved=root/mk1/L"product/moved.exe";fs::rename(executable,moved);
   check(!backend.launch()&&!backend.running(),"missing game executable rejects before process creation");

@@ -4,7 +4,7 @@
 // MK3 card on a staged native package (tools/launcher_mk3_engine_contract.py): two native editions, choice saved in
 // build/native/mk3-native/profile/launcher.ini and restored after a restart, Engine=0 and the old temporary-core profile
 // migrated, a refused package reported with MK3 unavailable and nothing else started. F3: per-edition [Video.Original] /
-// [Video.Remastered] profiles (Original without effect, Remastered BVM / 1080p and ScaleFX 100), [Video.Preview.Remastered]
+// [Video.Remastered] profiles (both on the raw image by default), [Video.Preview.Remastered]
 // migrated on read, the whole native MK2 variable set (video, GameVolume, AudioLatency) delivered, and the Settings video,
 // display and volume controls enabled for MK3.
 // This binary is also the staged mk3.exe: started with --edition it only prints its edition and MK1_* environment
@@ -64,14 +64,14 @@ int wmain(int argc,wchar_t** argv){
     need(has(text(ini),"[MK3]\r\nRemastered=0\r\nEngine="+std::to_string(want)+"\r\n")&&s.app.draft.mk3Engine==want,"choice saved in [MK3] Engine");
    }
    const auto saved=text(ini);
-   need(has(saved,"[Video.Original]\r\nscanlines=0\r\nfilter=0\r\nsync=1\r\n")&&has(saved,"[Video.Remastered]\r\nscanlines=4\r\nfilter=0\r\nsync=1\r\n")&&
-        has(saved,"scalefx=1\r\nbezel=1\r\nhighrefresh=0\r\nsmaa=0\r\nfullscreen=1\r\n")&&!has(saved,"Video.Preview"),"edition defaults saved in [Video.Original] / [Video.Remastered] only");}
+   need(has(saved,"[Video.Original]\r\nscanlines=0\r\nfilter=0\r\nsync=1\r\n")&&has(saved,"[Video.Remastered]\r\nscanlines=0\r\nfilter=0\r\nsync=1\r\n")&&
+        has(saved,"scalefx=0\r\nbezel=1\r\nhighrefresh=0\r\nsmaa=0\r\nfullscreen=1\r\n")&&!has(saved,"Video.Preview"),"edition defaults saved in [Video.Original] / [Video.Remastered] only");}
   {App app(root);need(app.backend.mk3Engine()==2&&app.mk3Edition()==std::wstring(label(2)),"saved choice shown on the card at start");}
   {Session s(root);need(s.engine()==2,"saved choice restored after a restart");
-   // Factory profiles reach the presenter: Original without effect, Remastered BVM / 1080p and ScaleFX 100; the inherited
+   // Factory profiles reach the presenter: both editions on the raw image; the inherited
    // MK1_* values are dropped and replaced by the launcher's.
    const auto remastered=s.launch(root);
-   need(environment(remastered,{{"edition","remastered"},{"MK1_CRT_PRESET","bvm-1080"},{"MK1_SCANLINES","<unset>"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","100"},
+   need(environment(remastered,{{"edition","remastered"},{"MK1_CRT_PRESET","off"},{"MK1_SCANLINES","<unset>"},{"MK1_FILTER","nearest"},{"MK1_SCALEFX","0"},
         {"MK1_SCALE_MODE","0"},{"MK1_CAS","0"},{"MK1_BILATERAL","0"},{"MK1_SMAA","0"},{"MK1_SYNC","vrr"},{"MK1_COLOR","arcade"},{"MK1_BRIGHTNESS","100"},
         {"MK1_BEZEL","1"},{"MK1_HIGH_REFRESH","0"},{"MK1_FULLSCREEN","1"},{"MK1_GAME_VOLUME","100"},{"MK1_AUDIO_LATENCY","balanced"},
         {"MK1_MUSIC_MODE","original"},{"MK1_MUSIC_DIRECTORY","<unset>"},{"MK1_GRAPHICS_VALIDATE","0"},{"MK1_STRAY","<unset>"}}),"Remastered factory profile delivered");
@@ -92,7 +92,7 @@ int wmain(int argc,wchar_t** argv){
    s.app.act(videoScale);s.app.act(videoScale);need(s.app.video().scaleMode==2,"scale mode");
    for(int n=0;n<6;++n){s.app.act(200);}
    need(s.app.video().scanlines==9,"all CRT presets offered (0, 4..9; D7)");
-   s.app.act(207);s.app.act(207);s.app.step(208,1);need(s.app.video().color==2&&s.app.video().brightness==110,"color and brightness");
+   s.app.act(207);s.app.step(208,1);   // ARCADE (the default since 08/12) -> WARMneed(s.app.video().color==2&&s.app.video().brightness==110,"color and brightness");
    s.app.act(255);s.app.step(videoCas,5);s.app.act(videoSmaa);s.app.step(videoBilateral,10);
    need(s.app.video().scalefx&&s.app.video().cas==25&&s.app.video().smaa&&s.app.video().bilateral==50,"ScaleFX, CAS, SMAA and bilateral");
    s.app.selectTab(1);s.app.act(250);s.app.act(250);s.app.act(251);s.app.act(209);s.app.act(videoFullscreen);
@@ -105,10 +105,10 @@ int wmain(int argc,wchar_t** argv){
    need(s.app.backend.config.video(false).filter==3&&s.app.backend.config.gameVolume==90,"saved without SAVE");
    const auto saved=text(ini);
    need(has(saved,"GameVolume=90\r\n")&&has(saved,"AudioLatency=2\r\n")&&has(saved,"[Video.Original]\r\nscanlines=9\r\nfilter=3\r\nsync=0\r\ncolor=2\r\nbrightness=110\r\n")&&
-        has(saved,"[Video.Remastered]\r\nscanlines=4\r\n")&&!has(saved,"Video.Preview"),"MK3 settings saved per edition");
+        has(saved,"[Video.Remastered]\r\nscanlines=0\r\n")&&!has(saved,"Video.Preview"),"MK3 settings saved per edition");
    s.app.selectTab(0);s.app.act(videoProfile);need(s.app.videoRemastered&&s.app.draft.mk3Engine==1&&s.engine()==1,"PROFILE edits the Remastered profile; the edition stays the cabinet's switch (D6)");
-   s.app.video().scanlines=2;s.app.video().scalefx=false;s.app.act(211);s.app.act(272);
-   need(s.app.video().scanlines==4&&s.app.video().scalefx&&s.app.video().scalefxAmount==100&&s.engine()==1,"Remastered PICTURE restored to its own defaults");
+   s.app.video().scanlines=4;s.app.video().scalefx=true;s.app.video().scalefxAmount=40;s.app.act(211);s.app.act(272);
+   need(s.app.video().scanlines==0&&!s.app.video().scalefx&&s.app.video().scalefxAmount==100&&s.engine()==1,"Remastered PICTURE restored to the raw image");
    s.app.act(212);s.app.openGame();need(!s.app.videoRemastered,"GAME reopens on the profile of the switch's edition");
    s.app.act(212);
    const auto original=s.launch(root);
@@ -140,21 +140,21 @@ int wmain(int argc,wchar_t** argv){
    need(environment(s.launch(root),{{"edition","original"},{"MK3_WIDESCREEN","<unset>"},{"MK1_FILL","0"}}),"the MK3 Original launch has no widescreen");}
   put(ini,"[MK3]\r\nEngine=2\r\n[Video.Remastered]\r\nscanlines=99\r\nscalefx=2\r\nscalefxamount=abc\r\nbrightness=95\r\n[Video.Original]\r\nfilter=9\r\n");
   {Session s(root);const auto& p=s.video(true);
-   need(s.engine()==2&&p.scanlines==4&&p.scalefx&&p.scalefxAmount==100&&p.brightness==100&&s.video(false).filter==0,"invalid values fall back to the edition defaults");
+   need(s.engine()==2&&p.scanlines==0&&!p.scalefx&&p.scalefxAmount==100&&p.brightness==100&&s.video(false).filter==0,"invalid values fall back to the raw image");
    need(s.app.backend.status().find(L"invalid MK3 values")!=std::wstring::npos,"fallback reported without blocking the MK3 card");
-   const auto log=s.launch(root);need(environment(log,{{"MK1_CRT_PRESET","bvm-1080"},{"MK1_SCALEFX","100"}}),"Remastered defaults BVM 1080p and ScaleFX 100");}
+   const auto log=s.launch(root);need(environment(log,{{"MK1_CRT_PRESET","off"},{"MK1_SCALEFX","0"}}),"Remastered defaults on the raw image");}
   // Migration: a profile with [Video.Preview.Remastered] (written before F3) keeps only that section and the edition sections'
   // fullscreen key; the next save writes [Video.Remastered] and drops the old section.
   put(ini,"[MK3]\r\nEngine=2\r\n[Video.Original]\r\nscanlines=4\r\nsync=2\r\nfullscreen=1\r\n[Video.Remastered]\r\nscanlines=0\r\nsync=2\r\nfullscreen=0\r\n"
           "[Video.Preview.Remastered]\r\nscalefx=1\r\nscalefxamount=60\r\n");
   {Session s(root);
-   need(s.video(false).scanlines==0&&s.video(false).sync==1&&s.video(true).scanlines==4&&s.video(true).scalefxAmount==60&&s.video(true).sync==1&&!s.video(true).fullscreen,
+   need(s.video(false).scanlines==0&&s.video(false).sync==1&&s.video(true).scanlines==0&&s.video(true).scalefxAmount==60&&s.video(true).sync==1&&!s.video(true).fullscreen,
         "[Video.Preview.Remastered] migrated; the unused edition sections ignored but fullscreen");
    s.app.act(App::quickId(2,2-s.engine()));s.app.act(App::quickId(2,2-s.engine()));need(s.engine()==2,"save through the card");
    const auto saved=text(ini);
-   need(has(saved,"[Video.Remastered]\r\nscanlines=4\r\nfilter=0\r\nsync=1\r\ncolor=1\r\nbrightness=100\r\nscalefxamount=60\r\n")&&has(saved,"[Video.Original]\r\nscanlines=0\r\n")&&
+   need(has(saved,"[Video.Remastered]\r\nscanlines=0\r\nfilter=0\r\nsync=1\r\ncolor=1\r\nbrightness=100\r\nscalefxamount=60\r\n")&&has(saved,"[Video.Original]\r\nscanlines=0\r\n")&&
         !has(saved,"Video.Preview"),"migrated profile saved in [Video.Remastered] only");}
-  {Session s(root);need(s.video(true).scalefxAmount==60&&s.video(true).scanlines==4&&!s.video(true).fullscreen,"migrated profile reads back the same");}
+  {Session s(root);need(s.video(true).scalefxAmount==60&&s.video(true).scanlines==0&&!s.video(true).fullscreen,"migrated profile reads back the same");}
   // Engine=0 (the removed temporary core) and invalid values read as the native Original.
   for(const char* engine:{"0","7"}){
    put(ini,std::string("[MK3]\r\nEngine=")+engine+"\r\n");
@@ -166,7 +166,7 @@ int wmain(int argc,wchar_t** argv){
   const std::string old="[MK3]\r\nEngine=0\r\n[Video.Remastered]\r\nscanlines=0\r\nscalefx=0\r\n[Video.Preview.Remastered]\r\nscalefxamount=60\r\n";put(legacy,old);
   {Session s(root);need(s.engine()==1&&s.video(true).scalefxAmount!=60&&!fs::exists(ini),"old temporary core profile ignored");}
   put(ini,old);
-  {Session s(root);need(s.engine()==1&&s.video(true).scalefxAmount==60&&s.video(true).scanlines==4&&s.video(true).scalefx,"pre-F3 profile read, its Engine=0 as 1");
+  {Session s(root);need(s.engine()==1&&s.video(true).scalefxAmount==60&&s.video(true).scanlines==0&&!s.video(true).scalefx,"pre-F3 profile read, its Engine=0 as 1");
    s.app.act(App::quickId(2,2-s.engine()));const auto saved=text(ini);
    need(s.engine()==2&&has(saved,"Engine=2\r\n")&&has(saved,"scalefxamount=60\r\n")&&!has(saved,"Video.Preview")&&text(legacy)==old,"first save rewrites it in the new format; the old file is never written");}
   {Session s(root);need(s.engine()==2,"the rewritten profile is kept");}

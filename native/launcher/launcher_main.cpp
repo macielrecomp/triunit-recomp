@@ -1280,7 +1280,7 @@ struct App {
     void confirm(){   // CONFIRM: RESET RANKING, or RESTORE DEFAULTS of the open section (in the open profile)
         const int what=pending;pending=0;focus=0;
         if(what==271){backend.resetHighScores();notice=backend.status();return;}
-        auto& v=video();const VideoConfig d=selected==2&&videoRemastered?mklauncher::mk3RemasteredDefaults():VideoConfig{};const Config c{};
+        auto& v=video();const VideoConfig d{};const Config c{};   // every edition of the three games restores the raw image
         if(category==0){v.scaleMode=d.scaleMode;v.filter=d.filter;v.scanlines=d.scanlines;v.color=d.color;v.brightness=d.brightness;v.scalefx=d.scalefx;v.scalefxAmount=d.scalefxAmount;v.cas=d.cas;v.smaa=d.smaa;v.bilateral=d.bilateral;}
         if(category==1){v.sync=d.sync;v.highRefresh=d.highRefresh;v.bezel=d.bezel;v.widescreen=d.widescreen;v.fill=d.fill;v.fullscreen=d.fullscreen;v.hdr=d.hdr;v.hdrPaper=d.hdrPaper;v.hdrPeak=d.hdrPeak;v.hdrHighlights=d.hdrHighlights;}
         if(category==2){draft.gameVolume=c.gameVolume;draft.audioLatency=c.audioLatency;}

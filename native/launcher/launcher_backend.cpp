@@ -78,16 +78,16 @@ bool validVideoNumber(const VideoNumber& field,int value){
   (field.member!=&VideoConfig::hdrPaper||value==0||value>=80)&&(field.member!=&VideoConfig::hdrPeak||value==0||value>=400)&&
   (field.member!=&VideoConfig::scanlines||mk5video::offered(value));
 }
-bool readVideo(VideoConfig& video,const std::string& key,const std::string& value,const VideoConfig& defaults=videoDefaults){
+bool readVideo(VideoConfig& video,const std::string& key,const std::string& value){
  for(const auto& field:videoNumbers)if(key==field.key){
   int n=0;bool valid=integer(value,n);
   if(valid&&field.member==&VideoConfig::scanlines&&n>=1&&n<=3)n=0; // a removed scanline level (mk5_video_presets.hpp) is OFF
   valid=valid&&validVideoNumber(field,n);
-  video.*field.member=valid?n:defaults.*field.member;return valid;
+  video.*field.member=valid?n:videoDefaults.*field.member;return valid;
  }
  for(const auto& field:videoToggles)if(key==field.key){
   int n=0;const bool valid=integer(value,n)&&(n==0||n==1);
-  video.*field.member=valid?n!=0:defaults.*field.member;return valid;
+  video.*field.member=valid?n!=0:videoDefaults.*field.member;return valid;
  }
  return true;
 }
@@ -95,8 +95,6 @@ void writeVideo(std::ostream& text,const VideoConfig& video){
  for(const auto& field:videoNumbers)text<<field.key<<'='<<video.*field.member<<"\r\n";
  for(const auto& field:videoToggles)text<<field.key<<'='<<int(video.*field.member)<<"\r\n";
 }
-// Factory video profiles of a game (capabilities as readSettings): MK3 Remastered on BVM / 1080p and ScaleFX 100.
-mklauncher::Config factory(int game){mklauncher::Config c;if(game==2)c.videos[1]=mklauncher::mk3RemasteredDefaults();return c;}
 void validate(mklauncher::Config& c,int game=0){
  if(c.gameVolume<0||c.gameVolume>100)c.gameVolume=100;
  if(!validFps(c.fps))c.fps=60;
@@ -107,11 +105,8 @@ void validate(mklauncher::Config& c,int game=0){
  // MK3 has no remastered music (D7: its Remastered edition is video only).
  if(game==2)c.remastered=false;
  if(game!=2||c.mk3Engine!=2)c.mk3Engine=1; // 0 (the removed temporary core) and invalid values migrate to the native Original
- const auto defaults=factory(game).videos;
- for(size_t i=0;i<c.videos.size();++i){auto& video=c.videos[i];
-  for(const auto& field:videoNumbers)
-   if(!validVideoNumber(field,video.*field.member))video.*field.member=defaults[i].*field.member;
- }
+ for(auto& video:c.videos)for(const auto& field:videoNumbers)
+  if(!validVideoNumber(field,video.*field.member))video.*field.member=videoDefaults.*field.member;
 }
 std::wstring quote(const std::wstring& s){std::wstring out=L"\"";unsigned slashes=0;
  for(wchar_t ch:s){if(ch==L'\\'){++slashes;continue;}if(ch==L'\"'){out.append(slashes*2+1,L'\\');out+=ch;}else{out.append(slashes,L'\\');out+=ch;}slashes=0;}
@@ -813,13 +808,13 @@ bool Backend::saveLauncherPreferences(const LauncherPreferences& preferences)con
  }catch(const std::exception& error){std::clog<<"launcher preferences save failed: "<<error.what()<<'\n';return false;}
 }
 bool Backend::readSettings(const fs::path& path,const std::string& gameSection,int capabilities,bool mk3Legacy){
- config=factory(capabilities);validate(config,capabilities);
+ config={};validate(config,capabilities);
  try{
   unlinked(path);
   if(!fs::exists(path)){status_=L"Default preferences loaded.";return true;}
   auto text=smallFile(path,8192);if(text.find('\0')!=std::string::npos)throw std::runtime_error("binary config");
   if(text.compare(0,3,"\xef\xbb\xbf")==0)text.erase(0,3);
-  auto parsed=factory(capabilities);VideoConfig legacy;
+  Config parsed;VideoConfig legacy;
   std::array<std::map<std::string,std::string>,2> overrides;
   // A bad MK3 value falls back to its default without blocking the MK3 card.
   std::set<std::string> seen;std::string section,line;bool valid=true,mk3Defaults=false,arcadeSaved=false;
@@ -870,14 +865,13 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
    for(auto& keys:overrides){const auto fullscreen=keys.find("fullscreen");std::map<std::string,std::string> kept;if(fullscreen!=keys.end())kept.insert(*fullscreen);keys.swap(kept);}
    for(const auto& [key,value]:mk3Preview)overrides[1][key]=value;
   }
-  const auto defaults=factory(capabilities).videos;
   for(size_t i=0;i<overrides.size();++i)for(const auto& [key,value]:overrides[i])
-   if(!readVideo(parsed.videos[i],key,value,defaults[i])){if(mk3)mk3Defaults=true;else valid=false;}
+   if(!readVideo(parsed.videos[i],key,value)){if(mk3)mk3Defaults=true;else valid=false;}
   // Written before ARCADE (08/12/2026): ORIGINAL was the default then, so it becomes ARCADE once; VIVID's index is ARCADE's.
   if(!arcadeSaved)for(auto& v:parsed.videos)if(v.color==0)v.color=1;
   validate(parsed,capabilities);config=parsed;
   status_=!valid?L"Invalid values were replaced by the defaults.":mk3Defaults?L"Preferences loaded; invalid MK3 values were replaced by the defaults.":L"Preferences loaded.";return valid;
- }catch(...){config=factory(capabilities);validate(config,capabilities);status_=L"The settings file is invalid or unreadable; using safe defaults.";return false;}
+ }catch(...){config={};validate(config,capabilities);status_=L"The settings file is invalid or unreadable; using safe defaults.";return false;}
 }
 bool Backend::save(){
  if(running()){status_=L"Close the game before saving preferences.";return false;}
@@ -897,7 +891,7 @@ bool Backend::save(){
   status_=L"Could not save the preferences; check access to the profile folder.";return false;
  }
 }
-void Backend::reset(){config=factory(gameIndex_);save();}
+void Backend::reset(){config={};save();}
 bool Backend::available(int index)const{
  // Only games whose setup finished on this machine are offered.
  if(!setupFinished(index))return false;
@@ -981,16 +975,15 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
  const auto collectionConfig=config;gameExecutable_.clear();nativeExperiment_=false;nativeLiveExperiment_=false;nativePlayable_=false;mk3Native_=false;
  try{
   const auto spec=nativeSpec(root_,manifest);auto selected=config;
-  if(!diagnostics&&!spec.playable)throw std::runtime_error("Pacote nativo invalido; verifique a instalacao.");
+  if(!diagnostics&&!spec.playable)throw std::runtime_error("invalid native package");
   if(!settings.empty()){if(!readSettings(fs::absolute(settings),"mk2",0))throw std::runtime_error("native Settings invalid");selected=config;config=collectionConfig;}
   validate(selected);
-  if(!spec.modernVideo&&needsModernVideo(selected.video()))throw std::runtime_error("Atualize o pacote nativo do MK2 para usar os novos filtros e modos de escala.");
+  if(!spec.modernVideo&&needsModernVideo(selected.video()))throw std::runtime_error("the native package predates the new filters and scale modes");
   const auto music=customAudio(root_,L"mk2");
   if(selected.remastered&&!spec.playable)throw std::runtime_error("native experiment supports original audio only");
   fighters_=selected.remastered&&selected.video().fighters8x?fightersFolder(root_)/L"mk2":fs::path{};
   auto environment=nativeEnvironment(selected,selected.video(),music,spec.modernVideo,diagnostics||!spec.liveWithoutPixelCheck,customBezel(root_,1),loadControls(),
                                      selected.remastered&&selected.video().widescreen?L"MK2_WIDESCREEN":nullptr,fighters_);auto expectedPath=spec.executable;expectedPath.make_preferred();
-  std::wstring started=std::wstring(compatibleGames[1].name)+L" nativo iniciado.";
   mk2::PrepareCmosProfile(spec.profile,spec.seed);
   const auto log=spec.root/L"logs/native-experiment-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;
@@ -1006,8 +999,8 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
   if(!CreateProcessW(spec.executable.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT,environment.data(),spec.root.c_str(),&si,&pi))throw std::runtime_error("native prebuilt CreateProcess failed: "+std::to_string(GetLastError()));
   CloseHandle(pi.hThread);process_=pi.hProcess;processId_=pi.dwProcessId;gameExecutable_=std::move(expectedPath);
   nativeExperiment_=true;nativeLiveExperiment_=spec.live;nativePlayable_=spec.playable;exitCode_=STILL_ACTIVE;stopping_=false;gameWindow_=nullptr;gamePid_=0;nextDiscovery_=0;
-  status_=std::move(started);return true;
- }catch(const std::exception& error){config=collectionConfig;exitCode_=ERROR_INVALID_DATA;status_=L"Native test refused: "+nativeError(error.what());return false;}
+  status_=selected.remastered?L"MK2 started: Remastered.":L"MK2 started: Original.";return true;
+ }catch(const std::exception& error){config=collectionConfig;exitCode_=ERROR_INVALID_DATA;status_=L"MK2 refused: "+nativeError(error.what())+L". Build MK2 again on the Build page.";return false;}
 }
 bool Backend::launch(unsigned frames){
  forgetFileHashes();

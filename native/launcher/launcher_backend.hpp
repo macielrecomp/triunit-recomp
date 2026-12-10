@@ -42,9 +42,6 @@ struct VideoConfig {
  bool fill=false;       // with widescreen: the 16:9 frame stretched over a screen of another shape (MK1_FILL)
  bool fighters8x=false; // [Video.Remastered] of MK1, native MK2 and MK3: fighters drawn from 8x pictures (MK1_FIGHTERS_8X=fighters_8x/<game>)
 };
-// MK3 native Remastered defaults ([Video.Remastered] of the MK3 profile): BVM / 1080p (preset 4) and ScaleFX 100. The MK3
-// Original defaults are VideoConfig{}: no effect, the arcade image.
-constexpr VideoConfig mk3RemasteredDefaults(){VideoConfig v;v.scanlines=4;v.scalefx=true;v.scalefxAmount=100;return v;}
 struct Config {
  int fps=60,uiVolume=0,gameVolume=100,audioLatency=1;
  int mk3Engine=1; // [MK3] Engine: saved MK3 card choice (see Backend::mk3Engine); absent, 0 or invalid -> 1, native Original
