@@ -135,12 +135,42 @@ static void check_large(){
        LargePixel(tiles,48,24)!=0x80103060||LargePixel(tiles,119,103)!=0x80103060||LargePixel(tiles,47,24)||
        LargePixel(tiles,9*8+3,6*8+5)||LargePixel(tiles,9*8-1,6*8)!=0x80103060)
         throw std::runtime_error("The 8x layer lost its place, its 4x twin stayed or the scenery in front was covered");
-    // Both at 8x: where they overlap, the later one over the earlier one, the same in both tiles.
+    // Both at 8x: where they overlap, the later one over the earlier one, in one tile over both rectangles (0 where none reaches).
     const uint32_t over=0x80103060+((0xff*127+127)/255<<24|(0x90*127+127)/255<<16|(0x50*127+127)/255<<8|(0x10*127+127)/255);
-    if(compose({back,front},tiles)!=std::make_pair(std::vector<uint8_t>{1,1},std::vector<uint32_t>(size_t(W)*H*16,0x203040))||tiles.size()!=2||
-       tiles[0].x!=16||tiles[0].y!=8||LargePixel(tiles,16,8)!=0xff905010||LargePixel(tiles,60,40)!=over||
-       tiles[0].pixels[size_t(40-8)*tiles[0].width+60-16]!=over||tiles[1].pixels[size_t(40-24)*tiles[1].width+60-48]!=over)
+    if(compose({back,front},tiles)!=std::make_pair(std::vector<uint8_t>{1,1},std::vector<uint32_t>(size_t(W)*H*16,0x203040))||tiles.size()!=1||
+       tiles[0].x!=16||tiles[0].y!=8||tiles[0].width!=104||tiles[0].height!=96||LargePixel(tiles,16,8)!=0xff905010||LargePixel(tiles,60,40)!=over||
+       tiles[0].pixels[size_t(40-8)*tiles[0].width+60-16]!=over||LargePixel(tiles,20,100)||LargePixel(tiles,119,103)!=0x80103060)
         throw std::runtime_error("Two 8x layers lost their order");
+    // A trail (MK1's Shadow Kick: up to 9 layers that overlap): every 8x pixel is the chosen layers that cover it, composed
+    // in order behind the scenery in front, as one tile per layer gave; no two tiles meet.
+    {uint32_t seed=7;const auto next=[&]{seed=seed*1664525u+1013904223u;return seed>>8;};
+     for(int trial=0;trial<40;++trial){
+         FighterFrame f=frame;f.layers.clear();LargeFighters big;
+         for(size_t i=0;i<f.opaque_order.size();++i)f.opaque_order[i]=next()%12;
+         for(unsigned n=2+trial%8,i=0;i<n;++i){
+             FighterLayer l{int(next()%28)-4,int(next()%20)-4,2+next()%7,2+next()%6,true,{},2+next()%10};l.pixels.assign(size_t(l.width)*l.height,0xff000000u);
+             auto a=std::make_shared<LargeFighter>();a->width=(l.width+4)*8;a->height=(l.height+4)*8;a->pixels.resize(size_t(a->width)*a->height);
+             for(auto& p:a->pixels){const uint32_t v=next(),al=v%3==0?0:v%3==1?255:v>>16&255;p=al<<24|((v&0xff)*al/255)<<16|((v>>4&0xff)*al/255)<<8|((v>>2&0xff)*al/255);}
+             f.layers.push_back(std::move(l));big.push_back(a);
+         }
+         const std::vector<uint8_t> all(f.layers.size(),1);ComposeFighters8x(f,W,H,big,all,tiles);
+         for(size_t a=0;a<tiles.size();++a)for(size_t b=a+1;b<tiles.size();++b)
+             if(tiles[a].x<tiles[b].x+int(tiles[b].width)&&tiles[b].x<tiles[a].x+int(tiles[a].width)&&tiles[a].y<tiles[b].y+int(tiles[b].height)&&tiles[b].y<tiles[a].y+int(tiles[a].height))
+                 throw std::runtime_error("Two 8x tiles meet");
+         for(int y=0;y<int(H)*8;++y)for(int x=0;x<int(W)*8;++x){
+             uint32_t want=0;
+             for(size_t j=0;j<f.layers.size();++j){
+                 const auto& l=f.layers[j];const auto& a=*big[j];const int ax=x-(l.x-2)*8,ay=y-(l.y-2)*8;
+                 if(ax<0||ay<0||ax>=int(a.width)||ay>=int(a.height))continue;
+                 const uint32_t p=a.pixels[size_t(ay)*a.width+unsigned(ax)],al=p>>24;
+                 if(!al||f.opaque_order[size_t(y/8)*W+unsigned(x/8)]>=l.order)continue;
+                 if(al==255||!want){want=p;continue;}
+                 uint32_t r=0;for(unsigned s=0;s<32;s+=8)r|=std::min(255u,((p>>s)&255)+(((want>>s)&255)*(255-al)+127)/255)<<s;
+                 want=r;
+             }
+             if(LargePixel(tiles,x,y)!=want)throw std::runtime_error("An 8x trail's pixel is not its layers in order");
+         }
+     }}
     frame.layers[0].x=-2;frame.layers[0].y=0;
     compose({back,front},tiles);
     if(tiles[0].x||tiles[0].y||tiles[0].width!=48||tiles[0].height!=56)throw std::runtime_error("An 8x tile left the frame");

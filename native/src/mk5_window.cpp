@@ -415,11 +415,20 @@ struct Mk5Window::Impl {
     // draw, and the frames counted.
     enum Left : unsigned { kLeftAll, kLeft8x, kLeftScaled, kLeftScaledPacked, kLeftScaledUp, kLeftUnlawful, kLeftOther, kLeftNoKey, kLeftWaiting, kLeftCycle, kLefts };   // cycle: in a palette cycle, another phase or a moved entry shown
     std::array<std::atomic<uint64_t>,2*6*kLefts+1> left_count{};
-    std::atomic<uint64_t> hud_pixels{0},hud_made{0};   // F3: of piece_pixels, the HUD's (mk5_hud_8x.hpp); HUD pictures made
-    std::atomic<uint64_t> piece_frames{0},piece_validation_frames{0},piece_pixels{0},piece_shown_pixels{0},shadow_pixels{0},shadow_seen{0};
+    std::atomic<uint64_t> hud_pixels{0},hud_made{0};
+    // The HUD mask against the record (validation): frames, the record's HUD pixels in a fight, marked not HUD there (of
+    // them: a fixed draw or fill of the band whose slot holds no ROM palette the record sees), HUD not marked, marked
+    // outside the record's fight (of them: the HUD's draws); per frame with a mismatch its count and first pixel.
+    std::array<std::atomic<uint64_t>,7> hud_check{};std::array<std::atomic<uint64_t>,8*16> hud_fade{};   // validation: the HUD's pixels by kind and fade (the mask's bits 1..3, 4..7)
+    std::string hud_samples;   // F3: of piece_pixels, the HUD's (mk5_hud_8x.hpp); HUD pictures made
+    std::atomic<uint64_t> piece_frames{0},piece_validation_frames{0},piece_pixels{0},piece_shown_pixels{0},shadow_pixels{0},shadow_seen{0},pieces_unscaled{0};   // unscaled: pieces in a frame the shader shows at 4x (no stage texture)
     // MK1_SHOT_8X=<record serial>|<file>: with MK1_GRAPHICS_VALIDATE=1, that frame's picture at 8x (the stage, the scenery
     // and the fighters as the shader lays them, by the validation's reference) saved as a binary PPM. Diagnostics only.
-    uint64_t shot_serial=0;std::wstring shot_path;bool shot_pending=false;
+    // Several serials (a,b,...|<file>): <file>.<serial> each. A frame with no record: its number among the frames prepared.
+    std::vector<uint64_t> shot_serials;std::wstring shot_path,shot_name;bool shot_pending=false;uint64_t prepared_count=0;
+    uint64_t hud_hash=14695981039346656037ull,hud_hash_frames=0;   // validation: the HUD's output, all frames (prepare_frame)
+    mk5presentation::HudPictures hud_reference;uint64_t hud_reference_diffs=0;   // validation: each frame's HUD made whole (no memo, no base) against the product's
+    std::string hud_frames;   // validation: the fight frames whose HUD fades or lies over a fighter (number:least fade:HUD pixels over a fighter's)
     std::vector<uint32_t> shot_pixels;std::vector<uint8_t> shot_cut;   // the shot's frame at 1x, and its pixels within 2 of another writer's
     std::atomic<uint64_t> large_frames{0},large_validation_frames{0};
     // The draw record (mk5_draw_record.hpp): frames presented with one, and their pixels per last writer.
@@ -498,7 +507,7 @@ struct Mk5Window::Impl {
         scenery_8x=large_store&&(read("MK1_SCENERY_8X")=="1"||read("TRIUNIT_SCENERY_8X")=="1");
         fade_8x=read("MK1_FADE_8X")!="0";   // F6, the fades at 8x: on; "0" as before F6 (diagnostics, the comparison)
         image.assign(32768,L'\0');image.resize(GetEnvironmentVariableW(L"MK1_SHOT_8X",image.data(),DWORD(image.size())));
-        if(const auto bar=image.find(L'|');bar!=std::wstring::npos&&image.size()<32768){shot_serial=std::wcstoull(image.c_str(),nullptr,10);shot_path=image.substr(bar+1);}
+        if(const auto bar=image.find(L'|');bar!=std::wstring::npos&&image.size()<32768){for(const wchar_t* c=image.c_str();*c&&*c!=L'|';){wchar_t* e=nullptr;shot_serials.push_back(std::wcstoull(c,&e,10));c=*e==L','?e+1:e;if(e==c&&*c!=L'|')break;}shot_path=image.substr(bar+1);}
         // MK1_CONTROLS: the launcher's player controls (mk5controls::format); absent: the original layout.
         std::string text(4096,'\0');text.resize(GetEnvironmentVariableA("MK1_CONTROLS",text.data(),DWORD(text.size())));
         if(!text.empty()&&(text.size()>=4096||!mk5controls::parse(text,controls)))throw std::runtime_error("MK1_CONTROLS is invalid");
@@ -907,6 +916,7 @@ struct Mk5Window::Impl {
     }
     void prepare_frame(Frame& frame){
         LARGE_INTEGER before{};QueryPerformanceCounter(&before);
+        ++prepared_count;
         frame.draws.Resolve();   // the record's draws named here, off the game's thread (plan 2026-12-04, F5); a frame the game outran is not counted
         if(frame.draws.serial){++draw_frames;for(size_t k=0;k<frame.draws.count.size();++k)draw_pixels[k]+=frame.draws.count[k];}
         frame.actors=!frame.fighters.layers.empty();
@@ -922,7 +932,7 @@ struct Mk5Window::Impl {
         // draws both under one order): at a pixel whose writer is a shadow over a floor block drawn at 8x, the layer gives
         // the shadow's colour and is left out of both fighter pictures (as behind a later writer), the 4x picture holding
         // the floor there; the shadow is laid over the 8x floor with a soft edge (ShadowOver).
-        frame.pieces.places.clear();
+        frame.pieces.places.clear();frame.pieces.writers.clear();frame.pieces.shadow.clear();   // no writer may name a place of an earlier frame
         if(!fade_8x){frame.draws.faded={};if(frame.draws.stain_shade<256)frame.draws.stain.clear();}
         if(scenery_8x&&frame.draws.serial&&frame.draws.writer.size()==size_t(frame.width)*frame.height){
             const size_t area=frame.draws.writer.size();const auto& f=frame.draws;
@@ -960,7 +970,9 @@ struct Mk5Window::Impl {
             mk5presentation::PlacePieces(f,frame.width,frame.height,[&](const mk5draw::Draw& d,uint64_t key,unsigned w,unsigned h)->std::shared_ptr<const mk5presentation::LargeFighter>{
                 if(d.cls!=mk5draw::Class::scenery||d.fixed||f.Shade(d)==mk5draw::kNoFade)return nullptr;
                 return large_store->FindPiece(key,w,h);},beside,frame.pieces,shade.empty()?nullptr:&shade);
-            mk5presentation::PlaceHud(f,frame.width,frame.height,shown,hud_pictures,frame.pieces);hud_made=hud_pictures.made;   // F3: the HUD and text (Scale2x x3)
+            if(f.fight)mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,shown,frame.fighters,mk5look23::hud_game.load(std::memory_order_relaxed),hud_pictures,frame.pieces,false);   // the HUD "A refinado"
+            mk5presentation::PlaceHud(f,frame.width,frame.height,shown,hud_pictures,frame.pieces);   // F3: the HUD's other draws and text (Scale2x x3)
+            hud_made=hud_pictures.made;
             screen_pixels+=mk5presentation::PlaceScreen(f,frame.width,frame.height,shown,screen_pictures,   // F5: the pictures on screens outside a fight
                 [&](uint64_t key,unsigned w,unsigned h){return large_store->FindPiece(key,w,h);},[&](mk5draw::Context&& c){large_store->Offer(std::move(c));},frame.pieces);
             screen_offered=screen_pictures.offered;
@@ -968,6 +980,55 @@ struct Mk5Window::Impl {
             if(!f.stain.empty())for(const uint32_t tag:f.stain)stain_shown+=tag!=0;
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
+        }else if(!scenery_8x){   // the HUD "A refinado" alone (mk5_hud_8x.hpp: by the scanout's mask, no record)
+            mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,frame.actors?frame.fighters.underlay:frame.pixels,frame.fighters,mk5look23::hud_game.load(std::memory_order_relaxed),hud_pictures,frame.pieces,true);   // with fighters' layers Present keeps no pixels: the colours are the underlay (a stale buffer flickered MK2's HUD)
+            hud_made=hud_pictures.made;
+            if(validate_graphics){   // what the HUD hands the GPU (mask, writers, places, pictures), per frame into one hash
+                uint64_t h=hud_hash;const auto mix=[&](uint64_t v){h=(h^v)*1099511628211ull;};
+                for(const uint8_t e:frame.emissive)mix(e);
+                for(const uint32_t w:frame.pieces.writers)mix(w);
+                for(const auto& p:frame.pieces.places){mix(uint64_t(uint32_t(p.ox))<<32|uint32_t(p.oy));mix(uint64_t(p.width)<<32|p.height);mix(uint64_t(p.rank)<<32|p.dim<<1|p.hud);
+                    for(const uint32_t c:p.art->pixels)mix(c);}
+                hud_hash=h;++hud_hash_frames;
+                hud_reference.recent.clear();mk5presentation::PieceFrame whole;
+                for(auto& l:hud_reference.last)l.game=0;
+                mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,frame.actors?frame.fighters.underlay:frame.pixels,frame.fighters,mk5look23::hud_game.load(std::memory_order_relaxed),hud_reference,whole,true);
+                hud_reference_diffs+=whole.writers!=frame.pieces.writers||!std::equal(whole.places.begin(),whole.places.end(),frame.pieces.places.begin(),frame.pieces.places.end(),[](const auto& a,const auto& b){
+                    return a.ox==b.ox&&a.oy==b.oy&&a.width==b.width&&a.height==b.height&&a.rank==b.rank&&a.dim==b.dim&&a.hud==b.hud&&a.art->width==b.art->width&&a.art->height==b.art->height&&a.art->pixels==b.art->pixels;});
+            }
+            if(validate_graphics&&frame.emissive.size()==size_t(frame.width)*frame.height){unsigned least=16;uint64_t over=0;   // a frame with no HUD nor emissive pen has no mask
+                for(const uint8_t e:frame.emissive)if(e&0x0e){++hud_fade[(e>>1&7)*16+(e>>4)];least=std::min(least,unsigned(e>>4));}
+                for(const auto& l:frame.fighters.layers)for(unsigned y=0;y<l.height;++y)for(unsigned x=0;x<l.width;++x){   // the HUD over a fighter's opaque pixel
+                    const int fx=l.x+int(x),fy=l.y+int(y);
+                    over+=(l.pixels[size_t(y)*l.width+x]>>24)&&fx>=0&&fy>=0&&fx<int(frame.width)&&fy<int(frame.height)&&(frame.emissive[size_t(fy)*frame.width+unsigned(fx)]&0x0e);}
+                if(least<16&&(least<15||over)&&hud_frames.size()<60000)hud_frames+=(hud_frames.empty()?"":" ")+std::to_string(prepared_count)+":"+std::to_string(least)+":"+std::to_string(over);}
+        }
+        if(const uint8_t g=mk5look23::hud_game.load(std::memory_order_relaxed);validate_graphics&&g&&frame.draws.serial
+           &&frame.draws.writer.size()==size_t(frame.width)*frame.height&&frame.emissive.size()==frame.draws.writer.size()&&frame.draws.row.size()>=frame.height){
+            const auto& f=frame.draws;using namespace mk5look23;
+            const HudRule* rules=g==1?kHud1:g==2?kHud2:kHud3;const size_t count=g==1?std::size(kHud1):g==2?std::size(kHud2):std::size(kHud3);
+            const unsigned band=g==1?kHudBand1:g==2?kHudBand2:kHudBand3;
+            const uint64_t n=++hud_check[0];uint64_t odd=0;char t[220]={};
+            for(size_t i=0;i<f.writer.size();++i){
+                const bool marked=(frame.emissive[i]>>1&7)!=0;bool hud=false,unheld=false;
+                const unsigned y=unsigned(i/frame.width),s=f.pen[i]>>8&0x7f,x=f.pen[i]&0xff;
+                if((f.row[y]&255)<band&&f.writer[i]>=mk5draw::kFirst){
+                    const auto& d=f.draws[f.writer[i]-mk5draw::kFirst];
+                    if(d.cls==mk5draw::Class::fill?d.fixed:d.fixed||d.cls==mk5draw::Class::fixed){
+                        const uint32_t p=f.exact[s]|f.faded[s]|f.cycled[s];unheld=!p;
+                        for(size_t r=0;r<count;++r)hud|=rules[r].palette==p&&x<64&&(rules[r].indices>>x&1);
+                    }
+                }
+                if(!f.fight){hud_check[5]+=marked;hud_check[6]+=marked&&(hud||unheld);continue;}
+                hud_check[1]+=hud;hud_check[2]+=marked&&!hud;hud_check[3]+=marked&&!hud&&unheld;hud_check[4]+=hud&&!marked;
+                if(hud!=marked&&!unheld&&!odd++){
+                    const uint32_t w=f.writer[i];const auto* d=w>=mk5draw::kFirst?&f.draws[w-mk5draw::kFirst]:nullptr;
+                    std::snprintf(t,sizeof t,"%u,%u row %u pen %04x held %08x writer %u cls %d fixed %d box %ux%u@%u,%u mask %02x",
+                        unsigned(i%frame.width),y,unsigned(f.row[y]),unsigned(f.pen[i]),unsigned(f.exact[s]|f.faded[s]|f.cycled[s]),
+                        unsigned(d?5:w),d?int(d->cls):-1,d?int(d->fixed):-1,d?unsigned(d->art.width):0u,d?unsigned(d->art.height):0u,d?unsigned(d->x):0u,d?unsigned(d->y):0u,unsigned(frame.emissive[i]));
+                }
+            }
+            if(odd&&hud_samples.size()<12000)hud_samples+=(hud_samples.empty()?"":";")+std::to_string(n)+"x"+std::to_string(odd)+" "+t;
         }
         // F6: in a frame where a slot shown fades (Frame::fade below 256), the pixels whose draw's slot does not hold its ROM
         // palette exactly, those whose slot is within the fade law (Frame::shade below 256), those given an 8x picture, by class; the
@@ -1094,6 +1155,7 @@ struct Mk5Window::Impl {
         write_upload(upload_buffer.Get(),upload_layout,image,w,h);
         emissive_width=emissive_height=0;
         if(hdr&&color_mode==1&&staged.emissive.size()==size_t(w)*h){
+            for(auto& e:staged.emissive)e&=1;   // the emissive bit (bits 1..7: the HUD's, read in prepare_frame)
             if(!emissive_texture||emissive_texture->GetDesc().Width!=w||emissive_texture->GetDesc().Height!=h){
                 D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_R8_UNORM;d.SampleDesc.Count=1;
                 emissive_texture=make_resource(D3D12_HEAP_TYPE_DEFAULT,d,D3D12_RESOURCE_STATE_COPY_DEST);emissive_ready=false;
@@ -1144,7 +1206,7 @@ struct Mk5Window::Impl {
             }
             large_upload->Unmap(0,nullptr);
         }
-        pieces_shown=!staged.pieces.places.empty();
+        pieces_shown=!staged.pieces.places.empty();pieces_unscaled+=pieces_shown&&!stage_scaled;
         faded_shown=std::any_of(staged.pieces.places.begin(),staged.pieces.places.end(),[](const auto& p){return p.dim<256;});
         cycled_shown=std::any_of(staged.pieces.places.begin(),staged.pieces.places.end(),[](const auto& p){return p.cycle;});
         if(scenery_8x&&staged.draws.serial)   // the share's whole: every shown pixel of every frame with a record
@@ -1162,7 +1224,9 @@ struct Mk5Window::Impl {
             write_upload(overlay_upload.Get(),overlay_layout,staged.overlay,w,h);overlay_pending=true;
         }
         upload_pending=true;
-        const bool shot=!shot_path.empty()&&shot_serial&&staged.draws.serial==shot_serial;shot_pending|=shot;
+        const uint64_t serial=staged.draws.serial?staged.draws.serial:prepared_count;   // shortcut: the count is this frame's only when prepare_frame runs here (no high refresh)
+        const bool shot=!shot_path.empty()&&serial&&std::find(shot_serials.begin(),shot_serials.end(),serial)!=shot_serials.end();shot_pending|=shot;
+        if(shot)shot_name=shot_serials.size()>1?shot_path+L"."+std::to_wstring(serial):shot_path;
         if(shot&&staged.draws.writer.size()==size_t(w)*h){   // the rules are measured against these (tools/remaster/faithful.py)
             shot_pixels=staged.actors?staged.fighters.underlay:staged.pixels;   // with the fighters' layers over it, as the arcade showed it
             if(staged.actors){auto layers=staged.fighters.layers;std::stable_sort(layers.begin(),layers.end(),[](const auto& a,const auto& b){return a.order<b.order;});
@@ -1236,7 +1300,7 @@ struct Mk5Window::Impl {
             place.ax=at->second.first;place.ay=at->second.second;
         }
         atlas_upload->Unmap(0,nullptr);
-        write_upload(writer_upload.Get(),writer_layout,p.writers,w,h);write_upload(shadow_upload.Get(),shadow_layout,p.shadow,w,h);
+        write_upload(writer_upload.Get(),writer_layout,p.writers,w,h);if(p.shadow.size()==size_t(w)*h)write_upload(shadow_upload.Get(),shadow_layout,p.shadow,w,h);   // none: the HUD alone (the buffer stays as made, empty)
         checked(place_upload->Map(0,&none,&mapped),"D3D12 placement upload map");
         auto* texel=static_cast<unsigned char*>(mapped)+place_layout.Offset;
         for(const auto& place:p.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay+place.sy,int32_t(place.width),int32_t(place.height),place.shear,int32_t(place.dim)};std::memcpy(texel,a,sizeof a);texel+=sizeof a;}
@@ -1419,13 +1483,13 @@ struct Mk5Window::Impl {
                     for(const float c:texel.rgb)ppm.push_back((unsigned char)std::lround(std::clamp(c,0.f,1.f)*255));
                 }
                 validation_pieces=pieces;
-                std::ofstream(std::filesystem::path(scenery?shot_path:shot_path+L".4x.ppm"),std::ios::binary).write(reinterpret_cast<const char*>(ppm.data()),std::streamsize(ppm.size()));
+                std::ofstream(std::filesystem::path(scenery?shot_name:shot_name+L".4x.ppm"),std::ios::binary).write(reinterpret_cast<const char*>(ppm.data()),std::streamsize(ppm.size()));
             }
             if(shot_pixels.size()==size_t(image_width)*image_height&&shot_cut.size()==shot_pixels.size()){   // <file>.1x.ppm and <file>.cut.pgm
                 std::string one="P6\n"+std::to_string(image_width)+" "+std::to_string(image_height)+"\n255\n",cut="P5\n"+std::to_string(image_width)+" "+std::to_string(image_height)+"\n255\n";
                 for(const uint32_t p:shot_pixels){one.push_back(char(p>>16));one.push_back(char(p>>8));one.push_back(char(p));}
                 cut.append(shot_cut.begin(),shot_cut.end());
-                std::ofstream(std::filesystem::path(shot_path+L".1x.ppm"),std::ios::binary)<<one;std::ofstream(std::filesystem::path(shot_path+L".cut.pgm"),std::ios::binary)<<cut;
+                std::ofstream(std::filesystem::path(shot_name+L".1x.ppm"),std::ios::binary)<<one;std::ofstream(std::filesystem::path(shot_name+L".cut.pgm"),std::ios::binary)<<cut;
             }
         }
         const auto stage_rgb=[](const StageTexel& texel,std::array<float,3>& rgb){
@@ -1939,7 +2003,7 @@ bool Mk5Window::RunAhead()const{return impl->controls.runAhead && !impl->ahead_s
 bool Mk5Window::Training()const{return impl->controls.training;}
 uint64_t Mk5Window::input_events()const{return impl->events;}
 bool Mk5Window::GraphicsValidationEnabled()const{return impl->validate_graphics;}
-std::string Mk5Window::presentation_json()const{
+std::string Mk5Window::presentation_json(bool live)const{
     std::lock_guard<std::mutex> lock(impl->stats_mutex);
     std::ostringstream s;s<<"{\"renderer\":\"D3D12-DXGI-flip\",\"vsync\":"<<((impl->sync_mode==0||!impl->tearing||impl->exclusive)?"true":"false")<<",\"sync_requested\":"<<impl->sync_mode<<",\"tearing_supported\":"<<(impl->tearing?"true":"false")<<",\"vrr_driver_monitor_verified\":false,\"fullscreen_start\":"<<(impl->fullscreen?"true":"false")<<",\"bezel\":"<<(impl->bezel?"true":"false")<<",\"color_mode\":"<<impl->color_mode<<",\"brightness\":"<<impl->brightness<<",\"gamepads_connected\":"<<impl->controller_count<<",\"gamepad_poll_ms\":4,\"native_frame_ms\":18.27925,\"high_refresh\":"<<(impl->high_refresh?"true":"false")<<",\"run_ahead\":\""<<(!impl->controls.runAhead?"off":impl->ahead_stopped?"stopped":"on")<<"\""<<",\"audio_reserve_percent\":"<<mk5audio::output_reserve_percent.load()<<",\"repeated_frames\":"<<impl->repeats<<",\"producer_intervals\":"<<impl->producer_timing.json()<<",\"producer_work_ms\":"<<impl->work_timing.json()<<",\"late_frames\":"<<impl->late_frames<<",\"present_call_intervals\":"<<impl->display_timing.json()<<",\"ui_thread_isolated\":true,\"exclusive\":"<<(impl->exclusive?"true":"false")
       <<",\"submitted_frames\":"<<impl->frames<<",\"displayed_frames\":"<<impl->displayed<<",\"coalesced_host_frames\":"<<impl->coalesced
@@ -1965,7 +2029,12 @@ std::string Mk5Window::presentation_json()const{
       <<",\"bicubic_fighter_frames\":"<<impl->fighter_frames
       <<",\"bicubic_fighter_validation_frames\":"<<impl->fighter_validation_frames
       <<",\"scenery_8x_frames\":"<<impl->piece_frames<<",\"scenery_8x_validation_frames\":"<<impl->piece_validation_frames<<",\"scenery_8x_pixels\":"<<impl->piece_pixels
-      <<",\"stain_8x_pixels\":"<<impl->stain_pixels<<",\"stain_shown_pixels\":"<<impl->stain_shown<<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made<<",\"screen_8x_pixels\":"<<impl->screen_pixels<<",\"screen_8x_offered\":"<<impl->screen_offered<<",\"screen_8x_blocks\":"<<impl->screen_blocks<<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
+      <<",\"stain_8x_pixels\":"<<impl->stain_pixels<<",\"stain_shown_pixels\":"<<impl->stain_shown<<",\"hud_8x_pixels\":"<<impl->hud_pixels<<",\"hud_8x_pictures\":"<<impl->hud_made;
+    if(impl->validate_graphics)s   // validation only: MK1's live status (session.ps1) holds at most 4096 bytes
+      <<",\"hud_hash\":["<<impl->hud_hash_frames<<","<<impl->hud_hash<<"]"<<",\"hud_reference_diffs\":"<<impl->hud_reference_diffs<<",\"pieces_unscaled_frames\":"<<impl->pieces_unscaled;
+    if(impl->validate_graphics&&!live)s   // the lists and counters: the final report only
+      <<",\"hud_mask_check\":["<<[&]{std::string s;for(const auto& n:impl->hud_check)s+=(s.empty()?"":",")+std::to_string(n.load());return s;}()<<"]"<<",\"hud_frames\":\""<<impl->hud_frames<<"\""<<",\"hud_fade\":["<<[&]{std::string s;for(const auto& n:impl->hud_fade)s+=(s.empty()?"":",")+std::to_string(n.load());return s;}()<<"]"<<",\"hud_mask_samples\":\""<<impl->hud_samples<<"\"";
+    s<<",\"screen_8x_pixels\":"<<impl->screen_pixels<<",\"screen_8x_offered\":"<<impl->screen_offered<<",\"screen_8x_blocks\":"<<impl->screen_blocks<<",\"scenery_8x_shadow_pixels\":"<<impl->shadow_pixels<<",\"scenery_8x_shadow_seen\":"<<impl->shadow_seen<<",\"scenery_8x_share\":"<<(impl->piece_shown_pixels?double(impl->piece_pixels)/double(impl->piece_shown_pixels):0.0)
       <<",\"fade_8x\":["<<[&]{std::string s;for(const auto& n:impl->fade_count)s+=(s.empty()?"":",")+std::to_string(n.load());return s;}()<<"],\"fade_8x_validation_frames\":"<<impl->fade_validation_frames<<",\"cycle_8x_validation_frames\":"<<impl->cycle_validation_frames
       <<",\"left_8x\":["<<[&]{std::string s;for(const auto& n:impl->left_count)s+=(s.empty()?"":",")+std::to_string(n.load());return s;}()<<"]"
       <<",\"store_evicted\":"<<(impl->large_store?impl->large_store->Counters().first:0)<<",\"store_fighter_waits\":"<<(impl->large_store?impl->large_store->Counters().second:0)

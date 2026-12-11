@@ -40,28 +40,41 @@ inline std::vector<uint8_t> LargeLayers(const std::vector<FighterLayer>& layers,
     return chosen;
 }
 
-// The chosen layers' 8x picture, one tile per layer: its rectangle of the frame with every chosen layer that reaches it,
-// in the layers' order, behind the scenery the game drew in front of each (opaque_order, per original pixel as at 4x).
-// Tiles that overlap hold the same pixels there.
+// The chosen layers' 8x picture: one tile per group of layers whose rectangles of the frame meet (merged until no two
+// tiles meet), every layer of the group composed once in the layers' order, behind the scenery the game drew in front of
+// each (opaque_order, per original pixel as at 4x); 0 where none reaches. A tile per layer with every layer that reached it
+// composed again made a trail of shadows (MK1's Shadow Kick, 9 layers) cost 19 ms a frame: the user's report of 11/12.
 inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned height,const LargeFighters& large,
                               const std::vector<uint8_t>& chosen,std::vector<LargeTile>& tiles){
     constexpr int scale=large_scale,margin=fighter_margin;
     if(chosen.size()!=frame.layers.size()||large.size()!=frame.layers.size()||frame.opaque_order.size()!=size_t(width)*height)
         throw std::logic_error("MK5 8x fighter frame geometry");
-    size_t count=0;
+    struct Box{int left,top,right,bottom;std::vector<size_t> layers;};
+    std::vector<Box> boxes;
     for(size_t i=0;i<frame.layers.size();++i){
         if(!chosen[i])continue;
         const auto& own=frame.layers[i];
-        const int left=std::max(0,(own.x-margin)*scale),top=std::max(0,(own.y-margin)*scale);
-        const int right=std::min(int(width)*scale,(own.x+int(own.width)+margin)*scale);
-        const int bottom=std::min(int(height)*scale,(own.y+int(own.height)+margin)*scale);
-        if(left>=right||top>=bottom)continue;
-        if(tiles.size()==count)tiles.emplace_back();
-        auto& tile=tiles[count++];
+        Box b{std::max(0,(own.x-margin)*scale),std::max(0,(own.y-margin)*scale),std::min(int(width)*scale,(own.x+int(own.width)+margin)*scale),
+              std::min(int(height)*scale,(own.y+int(own.height)+margin)*scale),{i}};
+        if(b.left<b.right&&b.top<b.bottom)boxes.push_back(std::move(b));
+    }
+    for(bool merged=true;merged;){
+        merged=false;
+        for(size_t a=0;a<boxes.size();++a)for(size_t b=a+1;b<boxes.size();){
+            auto& p=boxes[a];const auto& q=boxes[b];
+            if(!(p.left<q.right&&q.left<p.right&&p.top<q.bottom&&q.top<p.bottom)){++b;continue;}
+            p.left=std::min(p.left,q.left);p.top=std::min(p.top,q.top);p.right=std::max(p.right,q.right);p.bottom=std::max(p.bottom,q.bottom);
+            p.layers.insert(p.layers.end(),q.layers.begin(),q.layers.end());boxes.erase(boxes.begin()+ptrdiff_t(b));merged=true;
+        }
+    }
+    tiles.resize(boxes.size());
+    for(size_t count=0;count<boxes.size();++count){
+        auto& box=boxes[count];std::sort(box.layers.begin(),box.layers.end());
+        const int left=box.left,top=box.top,right=box.right,bottom=box.bottom;
+        auto& tile=tiles[count];
         tile.x=left;tile.y=top;tile.width=unsigned(right-left);tile.height=unsigned(bottom-top);
         tile.pixels.assign(size_t(tile.width)*tile.height,0);
-        for(size_t j=0;j<frame.layers.size();++j){
-            if(!chosen[j])continue;
+        for(const size_t j:box.layers){
             const auto& layer=frame.layers[j];const auto& art=*large[j];
             const int x0=(layer.x-margin)*scale,y0=(layer.y-margin)*scale;
             const int from=std::max(left,x0),to=std::min(right,x0+int(art.width));
@@ -85,7 +98,6 @@ inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned 
             });
         }
     }
-    tiles.resize(count);
 }
 
 // The tiles' pixel at a place of the 8x frame, 0 where no tile reaches (the window's reference and the tests).

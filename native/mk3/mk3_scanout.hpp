@@ -28,6 +28,7 @@
 #include "mk3_dma_observer.hpp"
 #include "mk3_video.hpp"
 #include "../include/mk5_projectiles.hpp"
+#include "../include/mk5_hud_pens.hpp"
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <array>
@@ -82,6 +83,7 @@ struct Scanout {
     // street's sky look would paint the blank screen crimson). flat: the frame's pixels of pen 003f.
     std::function<uint32_t(unsigned)> look_slot;
     std::function<uint16_t(uint32_t)> look_rom;
+    std::function<bool()> look_fight;   // a fight's mode (mk3::wide::FightMode): the HUD's gate (Remastered)
     mk5look23::Frame look_;
     mutable mk5look23::Memo look_memo_;   // a cache of look_'s pen colours (not state)
     uint8_t look_arena = 0; uint16_t look_sky = 0;
@@ -101,6 +103,8 @@ struct Scanout {
     // visible pixel, 1 over an emissive pen not under a stain, and the wide frame's (empty: none). Presentation only, not state.
     mk5look23::Emits emit_;
     std::vector<uint8_t> emissive, wide_emissive;
+    mk5look23::HudFrame hud_;   // the fight's HUD pens (mk5look23::ReadHud): bits 1..7 of the mask
+    std::array<uint16_t, kHeight> page_line_{};   // a screen line's page line (the HUD's band)
 
     // Widescreen (mk3_wide.hpp, Remastered presentation): each visible line also takes its line of the 16:9 layer, the
     // arcade's 400 columns at its centre, as pen codes resolved through the VBLANK palette like the frame. A line whose
@@ -309,7 +313,7 @@ struct Scanout {
             const unsigned rowaddr = dpyadr >> 4, coladdr = ((dpyadr & 0x007c) << 4) | (io[V::DPYTAP] & 0x3fff);
             const uint16_t* src = &vram[(rowaddr << 9) & 0x3fe00];
             unsigned col = coladdr << 1;
-            row_base = (rowaddr << 9) & 0x3fe00; row_col = col;
+            row_base = (rowaddr << 9) & 0x3fe00; row_col = col; page_line_[size_t(top)] = uint16_t(rowaddr & 0x1ff);
             if (layers) {
                 if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
                 uint32_t* back = &backdrop_pens[size_t(top) * kWidth];
@@ -374,11 +378,20 @@ struct Scanout {
             }
         mk5blood::Shade shade;
         emit_ = look_slot ? mk5look23::Emissive(mk5look23::kEmitKeys3, mk5look23::kEmitRules3, mk5look23::kProjectiles3, look_slot) : mk5look23::Emits{};
-        if (emit_) {
-            emissive.resize(frame.size());
+        hud_ = look_rom && look_fight && look_fight()
+            ? mk5look23::ReadHud(mk5look23::kHud3, mk5look23::kHudBand3, 3, look_slot, look_rom, [&](unsigned pen) { return palette[pen]; }) : mk5look23::HudFrame{};
+        if (emit_ || hud_) {   // the HUD's kind and fade above the emissive bit
+            emissive.assign(frame.size(), 0);
             const bool stains = layers && presentation_pens.size() == frame.size();
-            for (size_t i = 0; i < frame.size(); ++i)
-                emissive[i] = emit_.Of(pens[(i / kFrameWidth + kTop) * kWidth + i % kFrameWidth + kLeft]) == mk5look23::kEmit && !(stains && (presentation_pens[i] & FloorBlood::kMark));
+            for (size_t r = 0; r < size_t(kFrameHeight); ++r) {
+                const size_t y = r + kTop; const bool hud_line = hud_.Line(page_line_[y]);
+                if (!emit_ && !hud_line) continue;   // a line with no mark keeps its 0s
+                for (size_t x = 0, i = r * kFrameWidth; x < size_t(kFrameWidth); ++x, ++i) {
+                    const uint16_t pen = pens[y * kWidth + x + kLeft];
+                    emissive[i] = stains && (presentation_pens[i] & FloorBlood::kMark) ? 0
+                        : uint8_t((emit_ && emit_.Of(pen) == mk5look23::kEmit) | (hud_line ? hud_.Of(pen) : 0));
+                }
+            }
         } else emissive.clear();
         if (layers) ReadLook(palette, flat); else look_ = {};
         if (layers) {

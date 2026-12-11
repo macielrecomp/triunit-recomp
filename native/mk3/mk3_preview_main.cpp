@@ -336,6 +336,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             b.o.blitter.observer = layers.get(); scanout.layers = layers.get();
             cpu_tap.layers = layers.get(); b.o.vram_observer = &cpu_tap;
             scanout.look_rom = [&b](uint32_t bit) { return b.o.program.Word(bit); };
+            scanout.look_fight = [&b] { return mk3::wide::FightMode(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]); };
         }
         // Widescreen (MK3_WIDESCREEN=1 from the launcher, Remastered window; --wide headless): the shadow pass's 16:9 frame.
         if (const char* flag = std::getenv("MK3_WIDESCREEN"); window_on && flag && std::string(flag) == "1") wide_on = true;

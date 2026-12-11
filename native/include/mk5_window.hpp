@@ -41,5 +41,5 @@ public:
     void Frontier(uint32_t pc);
     uint64_t frames()const;uint64_t input_events()const;
     bool GraphicsValidationEnabled()const;
-    std::string presentation_json()const;
+    std::string presentation_json(bool live=false)const;   // live: without the variable-length validation lists (the live status holds 4096 bytes)
 };

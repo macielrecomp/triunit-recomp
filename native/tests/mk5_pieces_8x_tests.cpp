@@ -245,6 +245,124 @@ int main(){
          PieceFrame again=q;again.places.clear();again.writers.assign(h.writer.size(),0);
          for(size_t i=0;i<h.writer.size();++i)if(h.writer[i]>=mk5draw::kFirst)again.writers[i]=(h.writer[i]-mk5draw::kFirst+1)<<16;
          PlaceHud(h,W,H,shown,store,again);need(store.made==2&&(again.places[0].art==q.places[0].art||again.places[0].art==q.places[1].art),"the next frame's same boxes reuse their pictures");}
+        // The HUD "A refinado" (PlaceHudMask, MK3's styles): a life bar at columns 4..15 of lines 3..4 and a face's L at
+        // columns 6..8 of line 7 and 6 of line 8, at full fade; a fighter's pixel beside the L at (5,8).
+        {using namespace mk5look23;
+         const auto byte=[](unsigned kind,unsigned fade){return uint8_t(kind<<1|fade<<4);};
+         std::vector<uint8_t> mask(size_t(W)*H,0);std::vector<uint32_t> shown(mask.size(),0);FighterFrame none,fighter;
+         fighter.layers.push_back({5,8,1,1,false,{0xff123456u},0});
+         {PieceFrame t;t.writers.assign(mask.size(),7);HudPictures st;std::vector<uint8_t> lit(mask.size(),1);
+          need(!PlaceHudMask(lit,W,H,shown,none,3,st,t,true)&&t.places.empty()&&t.writers[0]==7,"without the HUD's bits nothing changes");}
+         for(unsigned y=3;y<5;++y)for(unsigned x=4;x<16;++x)mask[y*W+x]=byte(kHudLife,15);
+         for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})mask[i]=byte(kHudFace,15);
+         HudPictures st;PieceFrame t;
+         need(PlaceHudMask(mask,W,H,shown,fighter,3,st,t,true)==28&&t.places.size()==2,"the bar and the L are placed");
+         const PiecePlace& bar=t.places[0].oy==3*s?t.places[0]:t.places[1];const PiecePlace& face=&bar==&t.places[0]?t.places[1]:t.places[0];
+         need(bar.ox==4*s&&bar.width==12u*s&&bar.height==2u*s&&std::all_of(bar.art->pixels.begin(),bar.art->pixels.end(),[](uint32_t p){return p>>24==255;}),
+              "a bar keeps its exact box, every sub-pixel its own");
+         need((t.writers[3*W+4]>>16)==kPieceTop-2&&(t.writers[7*W+6]>>16)==kPieceTop-1&&(t.writers[8*W+5]>>16)==kPieceTop&&bar.dim==256,
+              "the bars under the glyphs; a fighter's pixel no picture covers");
+         need(face.ox==5*s&&face.oy==6*s&&face.width==5u*s&&face.height==4u*s,"a glyph's picture: its box and 1 px around");
+         const auto at=[&](int x,int y){return face.art->pixels[size_t(y-face.oy)*face.width+size_t(x-face.ox)];};
+         bool whole=true,outline=false,outside=true;
+         for(int y=face.oy;y<face.oy+int(face.height);++y)for(int x=face.ox;x<face.ox+int(face.width);++x){
+             const bool own=mask[size_t(y/s)*W+size_t(x/s)]==byte(kHudFace,15);const uint32_t p=at(x,y);
+             if(own)whole&=p>>24==255&&(p&255)==255;   // MK3's face: blue 255 top to bottom; its outline: blue 30
+             if(p==0xff00001eu){outline=true;outside&=!own;}
+         }
+         need(whole,"every sub-pixel of a face's own pixel is the face's");
+         need(outline&&outside,"the outline only outside the face");
+         const auto over=[&](int qx,int qy){std::array<float,3> v{0,0,0};
+             return PiecesOver(t,W,H,qx,qy,v,[](const PiecePlace& place,int tx,int ty){return place.art->pixels[size_t(ty)*place.art->width+tx];});};
+         need(over(5*s+7,7*s+4)&&!over(5*s+7,8*s+4),"the outline reaches the pixel beside, not a fighter's");
+         // A fade: the same picture, dimmed; faded to black: none; the game's own outline alone: none.
+         for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})mask[i]=byte(kHudFace,8);
+         {PieceFrame u;need(PlaceHudMask(mask,W,H,shown,none,3,st,u,true)==28&&st.made==2,"a fade reuses the pictures");
+          need(std::any_of(u.places.begin(),u.places.end(),[](const PiecePlace& p){return p.dim==8*256/15;}),"the fade is the place's dim");}
+         for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})mask[i]=byte(kHudFace,0);
+         {PieceFrame u;need(PlaceHudMask(mask,W,H,shown,none,3,st,u,true)==24,"a slot faded to black keeps the 4x picture");}
+         for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})mask[i]=byte(kHudKept,15);
+         {PieceFrame u;need(PlaceHudMask(mask,W,H,shown,none,3,st,u,true)==24,"the game's own outline alone keeps the 4x picture");}
+         // MK2's faces by the shown colours' ratios: a name (orange), white text, yellow text: three pictures.
+         for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})mask[i]=byte(kHudFace,15);
+         HudPictures two;
+         for(const uint32_t c:{0xff8000u,0xffffffu,0xffec50u}){
+             for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})shown[i]=c;
+             PieceFrame u;PlaceHudMask(mask,W,H,shown,none,2,two,u,true);
+         }
+         need(two.made==4,"MK2: one bar and three faces");
+         // MK2: a lost column 1 px wide beside the frame (the full bar's end) keeps the 4x picture; one not beside it (a pocket
+         // between letters) and a wider one are styled.
+         {HudPictures st7;PieceFrame u,v,w;for(unsigned y=3;y<5;++y)mask[y*W+16]=byte(kHudLost,15);
+          need(PlaceHudMask(mask,W,H,shown,none,2,st7,u,true)==30,"MK2: a lost pocket 1 px wide away from the frame is styled");
+          for(unsigned y=3;y<5;++y)mask[y*W+17]=byte(kHudFrame,15);
+          need(PlaceHudMask(mask,W,H,shown,none,2,st7,v,true)==30,"MK2: a lost column 1 px wide beside the frame stays the game's");
+          for(unsigned y=3;y<5;++y){mask[y*W+17]=byte(kHudLost,15);mask[y*W+18]=byte(kHudFrame,15);}
+          need(PlaceHudMask(mask,W,H,shown,none,2,st7,w,true)==34,"MK2: a wider lost part is styled");
+          for(unsigned y=3;y<5;++y)mask[y*W+16]=mask[y*W+17]=mask[y*W+18]=0;}
+         // MK2: a notch of 1 to 3 px in a frame's row (frame beside it and below) is the frame's; a wider gap, one with
+         // nothing above or below, and MK3's stay as they are.
+         {std::vector<uint8_t> f(mask.size(),0);
+          for(unsigned x=20;x<36;++x)f[12*W+x]=f[13*W+x]=byte(kHudFrame,15);
+          for(const unsigned x:{22u,23u,24u,28u,29u,30u,31u})f[12*W+x]=0;   // a 3 px notch, a 4 px gap
+          f[13*W+34]=0;f[12*W+34]=0;   // a 1 px hole through both rows
+          const auto placed=[&](uint8_t game){HudPictures p;PieceFrame u;return std::pair{PlaceHudMask(f,W,H,shown,none,game,p,u,true),u.writers};};
+          const auto [n2,w2]=placed(2);const auto [n3,w3]=placed(3);
+          need(n3==23&&n2==26&&w2[12*W+23]&&!w2[12*W+29]&&!w2[12*W+34]&&!w3[12*W+23],"MK2: a frame's 3 px notch is filled; a wider gap, a hole and MK3's are not");}
+         // MK3's antialiased font: a face pixel under 60% of its patch's brightest stays the game's (kept), seen by the
+         // memo too; a fade (every colour darker alike) keeps the picture.
+         {HudPictures st6;PieceFrame a,b,c;const auto saved=shown;
+          const auto face=[&](const PieceFrame& f){for(const auto& p:f.places)if(p.ox==5*s&&p.oy==6*s)return p.art;throw std::runtime_error("no face");};
+          for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})shown[i]=0xffffffu;
+          PlaceHudMask(mask,W,H,shown,none,3,st6,a,true);
+          shown[7*W+8]=0x525252u;PlaceHudMask(mask,W,H,shown,none,3,st6,b,true);
+          for(const unsigned i:{7*W+6,7*W+7,8*W+6})shown[i]=0x7f7f7fu;
+          shown[7*W+8]=0x292929u;PlaceHudMask(mask,W,H,shown,none,3,st6,c,true);
+          need(face(a)!=face(b)&&face(b)->pixels!=face(a)->pixels&&face(c)==face(b),"MK3: a font's grey edge is the game's, at any fade");
+          shown=saved;}
+         // The gradient's rows: a pocket of the bar on line 4 alone (columns 20..21) and a hyphen on line 8 (column 12)
+         // take their line's colours, not a ramp of their own.
+         for(const unsigned i:{4*W+20,4*W+21})mask[i]=byte(kHudLife,15);
+         mask[8*W+12]=byte(kHudFace,15);
+         {HudPictures st2;PieceFrame u;PlaceHudMask(mask,W,H,shown,none,3,st2,u,true);
+          const auto find=[&](int x,int y)->const PiecePlace&{for(const auto& p:u.places)if(p.ox==x*s&&p.oy==y*s)return p;throw std::runtime_error("no place");};
+          const auto& line=find(4,3);const auto& pocket=find(20,4);const auto& l=find(5,6);const auto& dash=find(11,7);
+          bool same=true;
+          for(int r=0;r<s;++r)same&=pocket.art->pixels[size_t(r)*pocket.width]==line.art->pixels[size_t(s+r)*line.width];
+          for(int r=0;r<s;++r)same&=dash.art->pixels[size_t(s+r)*dash.width+s+s/2]==l.art->pixels[size_t(2*s+r)*l.width+s+s/2];
+          need(same,"a pocket of a bar and a hyphen keep their line's gradient");}
+         // The frame before's output when nothing changed; a fighter's mark that moves is seen.
+         {HudPictures st3,st4;PieceFrame a,b,c,d;
+          const uint64_t n=PlaceHudMask(mask,W,H,shown,none,3,st3,a,true),made=st3.made;
+          const bool kept=PlaceHudMask(mask,W,H,shown,none,3,st3,b,true)==n&&st3.made==made&&b.writers==a.writers&&b.places.size()==a.places.size()
+              &&std::equal(a.places.begin(),a.places.end(),b.places.begin(),[](const PiecePlace& p,const PiecePlace& q){return p.art==q.art&&p.ox==q.ox&&p.oy==q.oy&&p.dim==q.dim&&p.rank==q.rank;});
+          auto lit=mask;for(auto& e:lit)e|=1;   // the scenery's emissive bit is not read
+          PlaceHudMask(lit,W,H,shown,fighter,3,st3,c,true);PlaceHudMask(lit,W,H,shown,fighter,3,st4,d,true);
+          need(kept&&c.writers==d.writers&&c.places.size()==d.places.size()&&c.places[0].art==a.places[0].art,
+               "the same frame again reuses its output, under a fighter's new marks and with the emissive bit");}
+         {HudPictures st5;PieceFrame a,b,c;auto other=mask;other[4*W+30]=byte(kHudLife,15);   // a HUD that blinks: two frames by turns
+          PlaceHudMask(mask,W,H,shown,none,3,st5,a,true);PlaceHudMask(other,W,H,shown,none,3,st5,b,true);const uint64_t made=st5.made;
+          PlaceHudMask(mask,W,H,shown,none,3,st5,c,true);
+          need(st5.made==made&&c.writers==a.writers&&c.places.size()==a.places.size()&&c.places[0].art==a.places[0].art,"the frame before the last is reused too");}
+         // HudGlyphOver: a frame with text whose few pixels change (in the middle, at an edge, a whole row) is the whole
+         // glyph made again, pixel for pixel, in each game's styles, with and without the face's and timer's spans.
+         {uint32_t seed=12345;const auto rnd=[&](uint32_t n){seed=seed*1103515245u+12345u;return (seed>>16)%n;};
+          constexpr unsigned gw=64,gh=18;std::vector<uint32_t> base(gw*gh,0);
+          for(unsigned y=1;y+1<gh;++y)for(unsigned x=1;x+1<gw;++x)base[y*gw+x]=y<3||y>gh-4?kHudFrame:x>40?kHudTimer:(x+y)%5<2?kHudFace:(x+y)%7==0?kHudKept:0;
+          bool same=true;unsigned partial=0;
+          for(unsigned g=0;g<3;++g)for(int trial=0;trial<12;++trial){
+              auto next=base;
+              const unsigned cx=trial%4==0?0:trial%4==1?gw-1-rnd(3):6+rnd(gw-12),cy=trial%3==0?rnd(gh):3+rnd(gh-6);
+              for(int n=0;n<3+trial%5;++n){const unsigned x=std::min(gw-1,cx+rnd(4)),y=std::min(gh-1,cy+rnd(3));next[y*gw+x]=x>40?kHudTimer:rnd(2)?kHudKept:kHudFace;}
+              if(trial==11)for(unsigned x=0;x<gw;++x)next[(gh-1)*gw+x]=kHudFrame;   // the frame's rows grow: made whole
+              HudSpan spans[8]{};
+              if(trial%2){spans[kHudFace]={2,9};spans[kHudTimer]={3,10};}
+              const auto& st=kHudStyle[g];const HudStyle& face=g==1?kHudFaces2[1]:st[kHudFace];
+              const auto old=HudGlyph(base,gw,gh,st,face,spans),whole=HudGlyph(next,gw,gh,st,face,spans),over=HudGlyphOver(base,*old,next,gw,gh,st,face,spans);
+              same&=over->width==whole->width&&over->height==whole->height&&over->pixels==whole->pixels;
+              partial+=over->pixels!=old->pixels;
+          }
+          need(same&&partial>0,"a glyph made again over its last picture is the whole glyph made again");}}
         // F4, the floor stains (PlaceStains): a 4x2 stain picture whose pixels show at columns 20..23 of lines 12..13 (offset
         // k in its box), laid after draw A (order 20) and before draw B (order 30): its rank falls between theirs.
         {auto h=frame();h.stain.assign(h.writer.size(),0u);h.stains.push_back(mk5draw::MakeStain(std::vector<uint32_t>(8,0xffff0000u),4,2));h.stain_order=25;

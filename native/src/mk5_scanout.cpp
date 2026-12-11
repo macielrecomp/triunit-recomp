@@ -28,12 +28,18 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
 // The frame's stage look (Remastered): the slots' ROM palettes as the RAM holds them now, and the sky's fade against its
 // brightest since the arena came.
 void Mk5Scanout::ReadLook(){
-    look_read=true;look={};look_memo.Begin();
+    look_read=true;look={};look_memo.Begin();hud={};
     emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,mk5look23::kProjectiles1,[&](unsigned s){using namespace mk5widescreen;
         if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
         const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;});
     if(!presentation)return;
     using namespace mk5widescreen;
+    const unsigned mode=memory.ram[(kMode-0x01000000u)/16];   // the HUD only in a fight's modes
+    if(Shifting(mode)||(mode<16&&(kAfterModes>>mode&1)))
+        hud=mk5look23::ReadHud(mk5look23::kHud1,mk5look23::kHudBand1,1,[&](unsigned s){
+                if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
+                const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;},
+            [&](uint32_t bit){return presentation->RomWord(bit);},[&](unsigned pen){return memory.palette[pen];});
     look=mk5look::Read([&](unsigned s){return s<kPaletteSlots && PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry)?presentation->WidePalette(s):0u;},
                        [&](uint32_t bit){return presentation->RomWord(bit);},[&](unsigned pen){return memory.palette[pen];},height_);
     const uint16_t sky=memory.palette[0x003f];
@@ -88,20 +94,23 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00),col=((((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1);
     const bool enabled=(io[8]&0x8000)!=0;
     if(!look_read)ReadLook();
+    const bool hud_line=hud&&hud.Line(row>>9);
     const auto shown=[&](uint16_t pen){const uint32_t rgb=expand_rgb(memory.palette[pen&0x7fff]);return look?look_memo.Pen(look,pen&0x7fff,rgb,rows_):rgb;};
     // The looks by place (mk5_look.hpp): this page line's boxes; a pixel at a VRAM index.
     if(look)look.Near(presentation->look_boxes[(row>>17)&1],row>>9,look_near);else look_near.clear();
     const auto pen_at=[&](unsigned at,unsigned on){return uint16_t(memory.vram[(size_t(on)<<9)|at]);};
     const auto placed=[&](uint16_t pen,size_t index){const uint32_t rgb=shown(pen);
         return look_near.empty()?rgb:look.Place(pen&0x7fff,rgb,unsigned(index&511),unsigned(index>>9),look_near,pen_at);};
+    if((emit||hud)&&!emissive_seen){emissive_work.assign(work.size(),0);emissive_seen=true;}
+    const bool marks=emit||hud_line;   // off it every byte stays the 0 the frame starts with
     for(unsigned x=0;x<width_;++x){
         const auto index=row+((col+x)&511);
         const auto pixel=rows_*width_+x;
         const auto blood=presentation && enabled?presentation->BloodPixel(index):0;
         work.at(pixel)=blood?blood:enabled?placed(memory.vram.at(index),index):0;
-        if(emit){   // an emissive pen shown (not under the blood)
-            if(!emissive_seen){emissive_work.assign(work.size(),0);emissive_seen=true;}
-            emissive_work[pixel]=enabled && !blood && emit.Of(uint16_t(memory.vram.at(index)))==mk5look23::kEmit;
+        if(marks){   // an emissive pen shown (not under the blood); the HUD's kind and fade above it
+            const uint16_t pen=uint16_t(memory.vram.at(index));
+            emissive_work[pixel]=enabled && !blood?uint8_t((emit&&emit.Of(pen)==mk5look23::kEmit)|(hud_line?hud.Of(pen):0)):0;
         }
         if(blood){
             blood_cover.push_back(pixel);

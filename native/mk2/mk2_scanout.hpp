@@ -2,6 +2,7 @@
 #include "mk2_video.hpp"
 #include "../include/mk5_stage_bicubic.hpp"
 #include "../include/mk5_projectiles.hpp"
+#include "../include/mk5_hud_pens.hpp"
 #include <bitset>
 
 namespace mk2 {
@@ -57,8 +58,9 @@ class Scanout {
     // too); per pixel, 1 over an emissive pen (Pit II's moon: where the new moon's picture covers); the last whole frame's
     // and the layer's (empty: none). Presentation only, not state.
     mk5look23::Emits emit_;std::vector<uint8_t> emissive_work_,emissive_,wide_emit_work_,wide_emit_,wide_emissive_;bool emissive_seen_=false;
+    mk5look23::HudFrame hud_;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
     void ReadLook(const BootVideo& video){
-        look_read_=true;look_={};emit_={};look_memo_.Begin();
+        look_read_=true;look_={};emit_={};hud_={};look_memo_.Begin();
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
         const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
@@ -76,6 +78,7 @@ class Scanout {
         if(!remastered_||!video.wide_rom)return;
         const auto& rom=*video.wide_rom;
         const auto word=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
+        hud_=mk5look23::ReadHud(mk5look23::kHud2,mk5look23::kHudBand2,2,slot,word,[&](unsigned pen){return video.palette_ram[pen];});
         // A slot's ROM palette as the table holds it (as the phase 0 probe read it: no test of a free slot), inside the ROM.
         look_=mk5look23::Read(mk5look23::kKeys2,mk5look23::kRules2,[&](unsigned s)->uint32_t{
                 const uint32_t p=slot(s);
@@ -304,11 +307,11 @@ public:
             uint32_t* behind=remastered_&&!backdrop_work_.empty()?backdrop_work_.data()+first:nullptr;
             bool scenery_seen=false;
             uint8_t* glow=nullptr;   // the line's emissive pens (not under the blood); a moon's box overrides below
-            if(emit_){
+            if(emit_||hud_){   // the HUD's kind and fade above the emissive bit
                 if(!emissive_seen_){emissive_work_.assign(work_.size(),0);emissive_seen_=true;}
-                glow=emissive_work_.data()+first;
-                for(unsigned x=0;x<width_;++x){const unsigned at=(column+x)&511;
-                    glow[x]=enabled&&emit_.Of(pens[at])==mk5look23::kEmit&&!(remastered_&&video.BloodPixel(row+at));}
+                glow=emissive_work_.data()+first;const bool hud_line=hud_&&hud_.Line(page_line);
+                if(emit_||hud_line)for(unsigned x=0;x<width_;++x){const unsigned at=(column+x)&511;   // off it the frame's 0 stays
+                    glow[x]=enabled&&!(remastered_&&video.BloodPixel(row+at))?uint8_t((emit_&&emit_.Of(pens[at])==mk5look23::kEmit)|(hud_line?hud_.Of(pens[at]):0)):0;}
             }
             for (unsigned x=0;x<width_;++x) {
                 const unsigned at=(column+x)&511;
