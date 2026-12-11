@@ -389,7 +389,7 @@ struct Mk5Window::Impl {
     // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' tiles. large_boxes: the tiles in
     // the upload buffer; large_copies: the boxes the texture has not received yet (emptied tiles and new ones).
     std::unique_ptr<LargeStore> large_store;
-    mk5presentation::HudPictures hud_pictures;   // F3: the HUD's 8x pictures by content (the composing thread's)
+    mk5presentation::HudPictures hud_pictures,screen_text;   // F3: the HUD's 8x pictures by content (the composing thread's)
     mk5presentation::ScreenPictures screen_pictures;   // F5: pictures on screens outside a fight (the composing thread's)
     ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
     std::vector<D3D12_BOX> large_boxes,large_copies;bool large_ready=false,large_shown=false;
@@ -427,7 +427,7 @@ struct Mk5Window::Impl {
     // Several serials (a,b,...|<file>): <file>.<serial> each. A frame with no record: its number among the frames prepared.
     std::vector<uint64_t> shot_serials;std::wstring shot_path,shot_name;bool shot_pending=false;uint64_t prepared_count=0;
     uint64_t hud_hash=14695981039346656037ull,hud_hash_frames=0;   // validation: the HUD's output, all frames (prepare_frame)
-    mk5presentation::HudPictures hud_reference;uint64_t hud_reference_diffs=0;   // validation: each frame's HUD made whole (no memo, no base) against the product's
+    mk5presentation::HudPictures hud_reference,screen_reference;uint64_t hud_reference_diffs=0;   // validation: each frame's HUD made whole (no memo, no base) against the product's
     std::string hud_frames;   // validation: the fight frames whose HUD fades or lies over a fighter (number:least fade:HUD pixels over a fighter's)
     std::vector<uint32_t> shot_pixels;std::vector<uint8_t> shot_cut;   // the shot's frame at 1x, and its pixels within 2 of another writer's
     std::atomic<uint64_t> large_frames{0},large_validation_frames{0};
@@ -980,9 +980,14 @@ struct Mk5Window::Impl {
             if(!f.stain.empty())for(const uint32_t tag:f.stain)stain_shown+=tag!=0;
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
-        }else if(!scenery_8x){   // the HUD "A refinado" alone (mk5_hud_8x.hpp: by the scanout's mask, no record)
-            mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,frame.actors?frame.fighters.underlay:frame.pixels,frame.fighters,mk5look23::hud_game.load(std::memory_order_relaxed),hud_pictures,frame.pieces,true);   // with fighters' layers Present keeps no pixels: the colours are the underlay (a stale buffer flickered MK2's HUD)
-            hud_made=hud_pictures.made;
+        }else if(!scenery_8x){   // the HUD "A refinado" alone, or a chosen MK1 screen's text (mk5_hud_8x.hpp: by the scanout's mask, no record)
+            const auto place=[&](mk5presentation::HudPictures& hud,mk5presentation::HudPictures& text,mk5presentation::PieceFrame& out){
+                const auto& colours=frame.actors?frame.fighters.underlay:frame.pixels;   // with fighters' layers Present keeps no pixels: the colours are the underlay (a stale buffer flickered MK2's HUD)
+                const uint8_t game=mk5look23::hud_game.load(std::memory_order_relaxed);
+                if(!mk5presentation::PlaceScreenText(frame.emissive,frame.width,frame.height,colours,game,text,out))
+                    mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,colours,frame.fighters,game,hud,out,true);};
+            place(hud_pictures,screen_text,frame.pieces);
+            hud_made=hud_pictures.made+screen_text.made;
             if(validate_graphics){   // what the HUD hands the GPU (mask, writers, places, pictures), per frame into one hash
                 uint64_t h=hud_hash;const auto mix=[&](uint64_t v){h=(h^v)*1099511628211ull;};
                 for(const uint8_t e:frame.emissive)mix(e);
@@ -992,7 +997,8 @@ struct Mk5Window::Impl {
                 hud_hash=h;++hud_hash_frames;
                 hud_reference.recent.clear();mk5presentation::PieceFrame whole;
                 for(auto& l:hud_reference.last)l.game=0;
-                mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,frame.actors?frame.fighters.underlay:frame.pixels,frame.fighters,mk5look23::hud_game.load(std::memory_order_relaxed),hud_reference,whole,true);
+                for(auto& l:screen_reference.last)l.game=0;
+                place(hud_reference,screen_reference,whole);
                 hud_reference_diffs+=whole.writers!=frame.pieces.writers||!std::equal(whole.places.begin(),whole.places.end(),frame.pieces.places.begin(),frame.pieces.places.end(),[](const auto& a,const auto& b){
                     return a.ox==b.ox&&a.oy==b.oy&&a.width==b.width&&a.height==b.height&&a.rank==b.rank&&a.dim==b.dim&&a.hud==b.hud&&a.art->width==b.art->width&&a.art->height==b.art->height&&a.art->pixels==b.art->pixels;});
             }

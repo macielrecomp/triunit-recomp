@@ -363,6 +363,46 @@ int main(){
               partial+=over->pixels!=old->pixels;
           }
           need(same&&partial>0,"a glyph made again over its last picture is the whole glyph made again");}}
+        // MK1's chosen screens off a fight (PlaceScreenText, plan 2026-12-11-mk1-fontes): a yellow letter (an L, columns
+        // 6..8 of line 7, 6 of line 8) with the game's shadow at (9,7), dimmed to 10 of 15; a second line of white text below.
+        {using namespace mk5look23;
+         const auto byte=[](unsigned kind,unsigned fade){return uint8_t(kind<<1|fade<<4);};
+         std::vector<uint8_t> mask(size_t(W)*H,0);std::vector<uint32_t> shown(mask.size(),0x203040u);
+         for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6}){mask[i]=byte(kScreenText,10);shown[i]=0xaaaa00u;}
+         mask[7*W+9]=byte(kHudKept,10);shown[7*W+9]=0;mask[2*W+30]=byte(kHudKept,10);   // and a shadow pixel alone
+         for(unsigned x=6;x<12;++x){mask[14*W+x]=byte(kScreenText,10);shown[14*W+x]=0x9a9a9au;}
+         HudPictures st;PieceFrame t;
+         need(PlaceScreenText(mask,W,H,shown,1,st,t),"a chosen screen's text is placed");
+         need(t.places.size()==2&&t.writers.size()==mask.size()&&(t.writers[7*W+9]&0xffff)&&!(t.writers[6*W+6]&0xffff)&&!(t.writers[2*W+30]&0xffff),
+              "each patch with text is placed, its own pixels (the shadow too) written; the shadow alone keeps the 4x picture");
+         const PiecePlace& l=t.places[0].oy<t.places[1].oy?t.places[0]:t.places[1];
+         need(l.ox==5*s&&l.oy==6*s&&l.width==6u*s&&l.height==4u*s&&l.dim==uint16_t(10*256/15),"a patch stands at its box with a 1 px margin, dimmed by its fade");
+         const auto at=[&](unsigned x,unsigned y){return l.art->pixels[size_t(y)*l.art->width+x];};
+         bool whole=true;for(const unsigned i:{7*W+6,7*W+7,7*W+8,8*W+6})for(unsigned y=0;y<s;++y)for(unsigned x=0;x<s;++x){
+             const uint32_t p=at((i%W-5)*s+x,(i/W-6)*s+y);whole&=p>>24==255&&(p>>16&255)>(p&255)+60&&(p>>8&255)>(p&255)+20;}
+         need(whole,"no letter loses a sub-pixel, each one the yellow ramp (at full light: the fade is the dim)");
+         {const uint32_t a=at(s+3,s),b=at(s+3,3*s-1);need((a&255)>(b&255)+100&&(a>>8&255)>(b>>8&255)+100,"the ramp runs down the line");}
+         need(at(s-1,s+3)==(0xff000000u|kScreenOutline)&&at(s-2,s+3)==(0xff000000u|kScreenOutline)&&at(s-3,s+3)==0,"a 2 sub-pixel outline outside the letter only");
+         need(at(4*s+4,s+4)==(0xff000000u|kScreenShadow),"the game's shadow stays, dark");
+         {PieceFrame u;const uint64_t made=st.made;std::vector<uint32_t> faded=shown;for(auto& c:faded)c=c/2&0x7f7f7fu;
+          std::vector<uint8_t> m2=mask;for(auto& b:m2)if(b)b=uint8_t((b&0x0e)|5<<4);
+          need(PlaceScreenText(m2,W,H,faded,1,st,u)&&st.made==made,"a fade reuses the pictures");}
+         {PieceFrame u;const uint64_t made=st.made;need(PlaceScreenText(mask,W,H,shown,1,st,u)&&u.writers==t.writers&&u.places.size()==2&&st.made==made,"the same frame again: the frame before's output");}
+         {PieceFrame u;HudPictures p;need(!PlaceScreenText(mask,W,H,shown,3,p,u)&&u.writers.empty(),"MK3's run bar (the same kind) is no screen");
+          std::vector<uint8_t> hud(mask.size(),0);for(unsigned x=4;x<16;++x)hud[3*W+x]=byte(kHudLife,15);
+          need(!PlaceScreenText(hud,W,H,shown,1,p,u),"a fight's HUD is no screen");
+          need(!PlaceHudMask(mask,W,H,shown,FighterFrame{},1,p,u,true),"nor a screen MK1's HUD");}
+         // The keys: mode and a palette a slot holds (Battle Plan shares the VS's mode 7 but not its palette).
+         const auto with=[](uint32_t p){return [p](unsigned s2){return s2==25?p:s2==0?0xffe9f870u:0u;};};
+         need(Screen(7,with(0xffe95fb0u))==&kScreens1[1]&&!Screen(7,with(0xffe95e50u)),"VS yes, Battle Plan no");
+         need(Screen(1,with(0xffe95e50u))&&Screen(11,with(0xffe95e50u))&&Screen(4,with(0xffe95e50u))&&!Screen(4,with(0xffe95fb0u)),"ranking, bios, comic ad, select");
+         need(!Screen(1,with(0xffe9fc70u))&&!Screen(2,with(0xffe95fb0u))&&!Screen(9,with(0xffe95e50u)),"no fight, no other screen");
+         need(Screen(14,with(0))&&Screen(14,with(0))->low==kHudBand1,"Player Two over the paused fight: below the HUD's band");
+         {const auto rom=[](uint32_t bit)->uint16_t{return bit==0xffe9f870u?64:0x3def;};const auto pointer=[](unsigned s2){return s2?0u:0xffe9f870u;};
+          const auto ram=[](unsigned pen)->uint16_t{return pen>=1&&pen<=8?0:0x3def;};   // the game moved pens 1..8, nothing faded
+          need(ReadHud(kScreenAll1,std::size(kScreenAll1),256,1,pointer,rom,ram,kScreenFade).fade[0]==15&&ReadHud(kScreenAll1,256,1,pointer,rom,ram).fade[0]<15,
+               "a screen's fade is read on its reference pen, not on the pens the game rewrites");}
+         HudFrame h;h.band=256;h.low=45;need(!h.Line(44)&&h.Line(45)&&h.Line(255)&&!h.Line(256+44),"a frame's lines from low");}
         // F4, the floor stains (PlaceStains): a 4x2 stain picture whose pixels show at columns 20..23 of lines 12..13 (offset
         // k in its box), laid after draw A (order 20) and before draw B (order 30): its rank falls between theirs.
         {auto h=frame();h.stain.assign(h.writer.size(),0u);h.stains.push_back(mk5draw::MakeStain(std::vector<uint32_t>(8,0xffff0000u),4,2));h.stain_order=25;

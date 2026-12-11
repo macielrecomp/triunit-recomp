@@ -26,14 +26,42 @@ inline constexpr HudRule kHud3[] = {
     {0xffcd4980, kHudFrame, Span(14, 22)}, {0xffcd4980, kHudLost, Bits({23})}, {0xffcd4980, kHudTimer, Span(25, 37)},
     {kClear3, kHudLife, Bits({11})}, {kClear3, kHudRun, Bits({7})},
 };
+// MK1's screens off a fight whose text takes the "A refinado" (the user's choice of 11/12/2026, "Estáticas com A"; plan
+// 2026-12-11-mk1-fontes): known by the mode and a palette a slot holds (address-only facts, measured on the legal tapes:
+// 0xffe95e50 the ranking, bios, comic ad and select; 0xffe95fb0 the credits and the VS; Battle Plan shares the VS's mode 7
+// and holds 0xffe95e50 only), on page lines low.. only. The text by its pens, the game's 3D shadow kept (drawn dark).
+// MK1's HUD has no run bar: a screen's text takes its kind (the HUD's modes and the screens' are apart: a frame marks one).
+inline constexpr HudKind kScreenText = kHudRun;
+inline constexpr uint64_t kScreenPens = Span(1, 62) & ~Bits({15, 16});   // not 0 (black), 16 (the life green), 63 (sky)
+// The fade is read on the yellow (12) alone: the game rewrites other text pens (1: the credits' green, Player Two's white,
+// the INSERT COIN's alternating colour), which would dim the text every other frame.
+inline constexpr uint64_t kScreenFade = Bits({12});
+inline constexpr HudRule kScreenAll1[] = {{0xffe9f870, kHudKept, Bits({15})}, {0xffe9f870, kScreenText, kScreenPens}};
+inline constexpr HudRule kScreenSelect1[] = {{0xffe9f870, kHudKept, Bits({15})}, {0xffe9f870, kScreenText, kScreenPens & ~Bits({1, 2})}};   // the cursors and their player's digit
+inline constexpr HudRule kScreenEntered1[] = {{0xffe9f870, kHudKept, Bits({15})}, {0xffe9f870, kScreenText, Bits({1})}};   // not the box's fill (13) and border (12)
+struct ScreenKey { uint16_t modes; uint32_t palette; const HudRule* rules; size_t count; unsigned low; };   // palette 0: the mode alone
+inline constexpr ScreenKey kScreens1[] = {
+    {1 << 1 | 1 << 11, 0xffe95e50, kScreenAll1, std::size(kScreenAll1), 0}, {1 << 1 | 1 << 7 | 1 << 11, 0xffe95fb0, kScreenAll1, std::size(kScreenAll1), 0},
+    {1 << 4, 0xffe95e50, kScreenSelect1, std::size(kScreenSelect1), 0}, {1 << 14, 0, kScreenEntered1, std::size(kScreenEntered1), kHudBand1},   // Player Two, over the fight's HUD
+};
+static_assert([] { for (const auto& r : kHud1) if (r.kind == kScreenText) return false; return true; }(), "MK1's HUD never marks a screen's kind");
+// The screen a frame shows (mode; pointer(slot): the ROM palette a used slot holds, 0 past them), or null.
+template <class Pointer> const ScreenKey* Screen(unsigned mode, Pointer&& pointer) {
+    if (mode >= 16) return nullptr;
+    for (const auto& k : kScreens1) if (k.modes >> mode & 1) {
+        if (!k.palette) return &k;
+        for (unsigned s = 0; s < 128; ++s) if (pointer(s) == k.palette) return &k;
+    }
+    return nullptr;
+}
 // The game whose HUD the window styles (1..3; 0: none yet): a process runs one game, its scanout sets it.
 inline std::atomic<uint8_t> hud_game{0};
 // One frame's HUD pens (a cache, not state): a pen's mask byte, kind << 1 | its slot's fade << 4 (0: not the HUD).
 struct HudFrame {
-    const HudRule* rules = nullptr; size_t count = 0; unsigned band = 0;
+    const HudRule* rules = nullptr; size_t count = 0; unsigned band = 0, low = 0;   // page lines low..band-1
     std::array<uint8_t, 128> rule{}, fade{};   // a slot's first rule + 1 (0: none); its fade, 0..15
     explicit operator bool() const { return band != 0; }
-    bool Line(unsigned page_line) const { return (page_line & 255) < band; }
+    bool Line(unsigned page_line) const { return (page_line & 255) >= low && (page_line & 255) < band; }
     uint8_t Of(uint16_t pen) const {
         const unsigned s = pen >> 8 & 0x7f, i = pen & 0xff, first = rule[s];
         if ((pen & 0x8000) || !first || i >= 64) return 0;
@@ -45,18 +73,23 @@ struct HudFrame {
 // A fight frame's HUD (Read's contract: pointer(slot), the ROM palette a used slot holds; rom(bit); ram(pen)). The fade:
 // the slot's colours against its ROM palette's, as Read's, over the HUD's indices only (the game moves a shared slot's
 // others: a sky, a cycle).
-template <size_t R, class Pointer, class Rom, class Ram>
-HudFrame ReadHud(const HudRule (&rules)[R], unsigned band, uint8_t game, Pointer&& pointer, Rom&& rom, Ram&& ram) {
+template <class Pointer, class Rom, class Ram>
+HudFrame ReadHud(const HudRule* rules, size_t R, unsigned band, uint8_t game, Pointer&& pointer, Rom&& rom, Ram&& ram, uint64_t reference = 0) {
     HudFrame h; h.rules = rules; h.count = R;
     for (unsigned s = 0; s < h.rule.size(); ++s) if (const uint32_t p = pointer(s))
         for (size_t r = 0; r < R; ++r) if (rules[r].palette == p) {
             const unsigned n = std::min(unsigned(rom(p)), 64u); unsigned was = 0, now = 0; uint64_t used = 0;
             for (size_t q = r; q < R && rules[q].palette == p; ++q) used |= rules[q].indices;
+            if (reference) used = reference;   // the fade's own pens
             for (unsigned k = 0; k < n; ++k) if (used >> k & 1) { was += Sum(rom(p + 16 + 16 * k)); now += Sum(ram(s * 256 + k)); }
             h.rule[s] = uint8_t(r + 1); h.fade[s] = uint8_t(was ? std::min(15u, (now * 15 + was / 2) / was) : 15u); h.band = band;
             break;
         }
     if (h) hud_game.store(game, std::memory_order_relaxed);
     return h;
+}
+template <size_t R, class Pointer, class Rom, class Ram>
+HudFrame ReadHud(const HudRule (&rules)[R], unsigned band, uint8_t game, Pointer&& pointer, Rom&& rom, Ram&& ram) {
+    return ReadHud(rules, R, band, game, pointer, rom, ram);
 }
 }

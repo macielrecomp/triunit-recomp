@@ -34,12 +34,13 @@ void Mk5Scanout::ReadLook(){
         const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;});
     if(!presentation)return;
     using namespace mk5widescreen;
-    const unsigned mode=memory.ram[(kMode-0x01000000u)/16];   // the HUD only in a fight's modes
-    if(Shifting(mode)||(mode<16&&(kAfterModes>>mode&1)))
-        hud=mk5look23::ReadHud(mk5look23::kHud1,mk5look23::kHudBand1,1,[&](unsigned s){
-                if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
-                const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;},
-            [&](uint32_t bit){return presentation->RomWord(bit);},[&](unsigned pen){return memory.palette[pen];});
+    const unsigned mode=memory.ram[(kMode-0x01000000u)/16];   // the HUD only in a fight's modes; a chosen screen's text off one
+    const auto pointer=[&](unsigned s){
+        if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
+        const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;};
+    const auto rom=[&](uint32_t bit){return presentation->RomWord(bit);};const auto ram=[&](unsigned pen){return memory.palette[pen];};
+    if(Shifting(mode)||(mode<16&&(kAfterModes>>mode&1)))hud=mk5look23::ReadHud(mk5look23::kHud1,mk5look23::kHudBand1,1,pointer,rom,ram);
+    else if(const auto* k=mk5look23::Screen(mode,pointer)){hud=mk5look23::ReadHud(k->rules,k->count,256,1,pointer,rom,ram,mk5look23::kScreenFade);hud.low=k->low;}
     look=mk5look::Read([&](unsigned s){return s<kPaletteSlots && PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry)?presentation->WidePalette(s):0u;},
                        [&](uint32_t bit){return presentation->RomWord(bit);},[&](unsigned pen){return memory.palette[pen];},height_);
     const uint16_t sky=memory.palette[0x003f];

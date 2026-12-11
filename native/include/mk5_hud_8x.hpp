@@ -274,7 +274,7 @@ inline uint64_t PlaceHudMask(const std::vector<uint8_t>& mask,unsigned width,uns
     using namespace mk5look23;
     const size_t area=size_t(width)*height;
     if(game<1||game>3||mask.size()!=area||shown.size()!=area||(!fresh&&out.writers.size()!=area))return 0;
-    size_t end=0;for(size_t i=0;i<area;++i)if(mask[i]&0x0e)end=i+1;
+    size_t end=0;for(size_t i=0;i<area;++i)if(mask[i]&0x0e){end=i+1;if(game==1&&(mask[i]>>1&7)==kScreenText)return 0;}   // a chosen screen (PlaceScreenText)
     if(!end)return 0;
     const unsigned rows=unsigned((end-1)/width)+1;
     if(fresh){
@@ -390,6 +390,130 @@ inline uint64_t PlaceHudMask(const std::vector<uint8_t>& mask,unsigned width,uns
     }
     if(fresh){m.placed=placed;m.places=out.places;}
     return placed;
+}
+
+// MK1's chosen screens off a fight, "A refinado" (the user's choice of 11/12/2026 on the sheets, column A: sheets.py's
+// restyle 'A'; plan 2026-12-11-mk1-fontes): the scanout's mask marks a screen's text (mk5look23::kScreenText) and the
+// game's 3D shadow (kHudKept) with their slot's fade. An 8-connected patch with a 1 px margin, Scale2x three times over its
+// colours (the shadow one of them), every sub-pixel of a text pixel its own; the text's sub-pixels take a gradient by hue
+// down its line (a line: the text widened 3 px each side, 4-connected), a 2 sub-pixel outline outside them, the shadow
+// dark. Made at full light from each colour scaled to its brightest channel (a fade keeps the picture), dimmed by the fade.
+struct ScreenRgb{uint8_t r,g,b;};
+inline constexpr ScreenRgb kScreenStops[5][3]={   // top, middle, bottom: yellow, green, red, blue, white (sheets.py STOPS)
+    {{255,250,190},{255,222,40},{185,115,0}},{{175,255,150},{25,225,45},{0,105,20}},{{255,155,115},{240,32,12},{125,0,0}},
+    {{160,195,255},{45,85,255},{10,10,135}},{{255,255,255},{236,236,242},{150,162,185}}};
+inline constexpr uint32_t kScreenOutline=0x1c1206,kScreenShadow=0x0e0c0a;
+// A text colour at t (0 the line's top row, 1 its bottom), RGB: its hue's stops, else its own colour lit and darkened.
+inline uint32_t ScreenRamp(uint32_t c,float t){
+    const float r=float(c>>16&255),g=float(c>>8&255),b=float(c&255);
+    const int hue=r>170&&g>170&&b<130?0:g>120&&r<110?1:r>140&&g<110?2:b>140&&r<110?3:std::min({r,g,b})>130?4:-1;
+    float s[3][3];
+    for(unsigned k=0;k<3;++k){const ScreenRgb q=hue<0?ScreenRgb{}:kScreenStops[hue][k];
+        for(unsigned j=0;j<3;++j){const float own=j==0?r:j==1?g:b;
+            s[k][j]=hue>=0?float(j==0?q.r:j==1?q.g:q.b):k==0?own+(255-own)*.45f:k==1?own:own*.45f;}}
+    uint32_t out=0;
+    for(unsigned j=0;j<3;++j)out|=uint32_t(t<.5f?s[0][j]+(s[1][j]-s[0][j])*(t/.5f):s[1][j]+(s[2][j]-s[1][j])*((t-.5f)/.5f))<<(16-8*j);
+    return out;
+}
+// A patch's picture: in = w x h codes (0 empty, 1 the shadow, else (line + 1) << 24 | the colour), then each line's top
+// (from the patch's) << 16 | rows. shortcut: a line rides in its pixels' codes, so Scale2x tells two lines that only
+// touch at a corner apart where the sheets did not; never seen on these screens.
+inline std::shared_ptr<const LargeFighter> ScreenGlyph(const std::vector<uint32_t>& in,unsigned w,unsigned h){
+    constexpr unsigned s=large_scale;const unsigned W=w*s,H=h*s;const size_t n=size_t(w)*h;
+    std::vector<uint32_t> k8(in.begin(),in.begin()+ptrdiff_t(n));for(unsigned m=1;m<s;m*=2)k8=Scale2x(k8,w*m,h*m);
+    std::vector<uint8_t> text(k8.size());
+    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+        auto& v=k8[size_t(y)*W+x];const uint32_t own=in[size_t(y/s)*w+x/s];
+        if(own>1)v=own;   // no letter loses a sub-pixel
+        text[size_t(y)*W+x]=v>1;
+    }
+    const auto ring=HudDilate(text,W,H,2);
+    auto art=std::make_shared<LargeFighter>();art->width=W;art->height=H;art->pixels.assign(size_t(W)*H,0);
+    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+        const size_t i=size_t(y)*W+x;const uint32_t v=k8[i];auto& p=art->pixels[i];
+        if(text[i]){const uint32_t span=in[n+(v>>24)-1];const int top=int16_t(span>>16)*int(s),rows=int(span&0xffff)*int(s);
+            p=0xff000000u|ScreenRamp(v&0xffffff,std::clamp((float(y)-float(top))/float(std::max(rows-1,1)),0.f,1.f));}
+        else if(ring[i])p=0xff000000u|kScreenOutline;
+        else if(v==1)p=0xff000000u|kScreenShadow;
+    }
+    return art;
+}
+// A chosen MK1 screen's text placed by its mask (above; shown: the frame's 1x colours; out: its places and writers, made
+// afresh). False when the frame shows no such screen (the HUD's, or none): nothing is done.
+inline bool PlaceScreenText(const std::vector<uint8_t>& mask,unsigned width,unsigned height,const std::vector<uint32_t>& shown,uint8_t game,
+                            HudPictures& store,PieceFrame& out){
+    using namespace mk5look23;
+    const size_t area=size_t(width)*height;
+    const auto kind=[&](size_t i){return unsigned(mask[i]>>1&7);};
+    if(game!=1||mask.size()!=area||shown.size()!=area||std::none_of(mask.begin(),mask.end(),[](uint8_t b){return (b>>1&7)==kScreenText;}))return false;
+    out.writers.assign(area,0);out.shadow.clear();
+    // The frame before's output when what it reads (the kinds, fades and marked colours) did not change; the last two.
+    const auto colour=[&](size_t i){return mask[i]&0x0e?shown[i]:0u;};
+    for(unsigned j=0;j<2;++j){const auto& m=store.last[j];
+        if(m.game==game&&m.width==width&&m.height==height&&[&]{
+               for(size_t i=0;i<area;++i)if(uint8_t(mask[i]&0xfe)!=m.mask[i]||colour(i)!=m.shown[i])return false;
+               return true;}()){
+            store.turn=j^1;out.places=m.places;for(size_t k=0;k<m.own.size();k+=2)out.writers[m.own[k]]=m.own[k+1];return true;
+        }
+    }
+    auto& m=store.last[store.turn];store.turn^=1;
+    m.game=game;m.width=width;m.height=height;m.placed=0;m.mask.resize(area);m.shown.resize(area);m.own.clear();
+    for(size_t i=0;i<area;++i){m.mask[i]=mask[i]&0xfe;m.shown[i]=colour(i);}
+    // The lines: the text widened 3 px each side, 4-connected; each one's rows.
+    std::vector<uint32_t> line(area,0);std::vector<std::pair<int,int>> rows;std::vector<size_t> stack;
+    std::vector<uint8_t> wide(area,0);
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x)if(kind(size_t(y)*width+x)==kScreenText)
+        for(unsigned d=x>3?x-3:0;d<=std::min(x+3,width-1);++d)wide[size_t(y)*width+d]=1;
+    for(size_t i0=0;i0<area;++i0){
+        if(!wide[i0]||line[i0])continue;
+        rows.push_back({int(i0/width),int(i0/width)});const uint32_t id=uint32_t(rows.size());line[i0]=id;stack.assign(1,i0);
+        while(!stack.empty()){
+            const size_t at=stack.back();stack.pop_back();const unsigned x=unsigned(at%width),y=unsigned(at/width);
+            rows.back().first=std::min(rows.back().first,int(y));rows.back().second=std::max(rows.back().second,int(y));
+            for(const size_t q:{x?at-1:area,x+1<width?at+1:area,y?at-width:area,y+1<height?at+width:area})
+                if(q<area&&wide[q]&&!line[q]){line[q]=id;stack.push_back(q);}
+        }
+    }
+    // The patches (text and shadow, 8-connected); a patch with no text, or faded to black, keeps the 4x picture.
+    std::vector<uint8_t> seen(area,0);constexpr int s=int(large_scale);
+    for(size_t i0=0;i0<area;++i0){
+        if(seen[i0]||(kind(i0)!=kScreenText&&kind(i0)!=kHudKept))continue;
+        std::vector<size_t> own;int left=int(width),top=int(height),right=-1,bottom=-1;unsigned fade=0;bool text=false;
+        seen[i0]=1;stack.assign(1,i0);
+        while(!stack.empty()){
+            const size_t at=stack.back();stack.pop_back();own.push_back(at);
+            const int x=int(at%width),y=int(at/width);
+            left=std::min(left,x);right=std::max(right,x);top=std::min(top,y);bottom=std::max(bottom,y);
+            fade=std::max(fade,unsigned(mask[at]>>4));text|=kind(at)==kScreenText;
+            for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+                const int nx=x+dx,ny=y+dy;if(!(dx||dy)||nx<0||ny<0||nx>=int(width)||ny>=int(height))continue;
+                const size_t q=size_t(ny)*width+unsigned(nx);
+                if(!seen[q]&&(kind(q)==kScreenText||kind(q)==kHudKept)){seen[q]=1;stack.push_back(q);}
+            }
+        }
+        if(!text||!fade)continue;
+        left=std::max(left-1,0);top=std::max(top-1,0);right=std::min(right+1,int(width)-1);bottom=std::min(bottom+1,int(height)-1);
+        const unsigned w=unsigned(right-left+1),h=unsigned(bottom-top+1);
+        std::vector<uint32_t> source(size_t(w)*h,0),lines;   // lines: the frame's line ids met, in order
+        for(const size_t at:own){
+            uint32_t& v=source[size_t(int(at/width)-top)*w+size_t(int(at%width)-left)];
+            if(kind(at)!=kScreenText){v=1;continue;}
+            const uint32_t c=shown[at],most=std::max({c>>16&255,c>>8&255,c&255});   // full light: the brightest channel at 255
+            const auto lit=[&](unsigned b){return most?((c>>b&255)*255+most/2)/most:0u;};
+            auto k=std::find(lines.begin(),lines.end(),line[at]);if(k==lines.end()){lines.push_back(line[at]);k=lines.end()-1;}
+            v=uint32_t(std::min<ptrdiff_t>(k-lines.begin(),253)+1)<<24|lit(16)<<16|lit(8)<<8|lit(0);   // shortcut: past 254 lines in a patch they share the last
+        }
+        for(const uint32_t id:lines)source.push_back(uint32_t(uint16_t(rows[id-1].first-top))<<16|uint32_t(rows[id-1].second-rows[id-1].first+1));
+        auto art=store.Get(std::move(source),w,h,0x5343524545ull,[](const std::vector<uint32_t>& src,unsigned sw,unsigned sh){return ScreenGlyph(src,sw,sh);});   // "SCREE"
+        const uint32_t rank=kPieceTop-1;
+        out.places.push_back({left*s,top*s,art->width,art->height,rank,std::move(art)});
+        out.places.back().hud=true;out.places.back().dim=uint16_t(fade*256/15);
+        const uint32_t index=uint32_t(out.places.size());
+        for(const size_t at:own){out.writers[at]=rank<<16|index;m.own.push_back(uint32_t(at));m.own.push_back(rank<<16|index);}
+        m.placed+=own.size();
+    }
+    m.places=out.places;
+    return true;
 }
 
 // F5 (the user's choice B): outside a fight, a picture with no block picture (a draw of no class, a screen-fixed picture,
