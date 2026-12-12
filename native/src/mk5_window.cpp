@@ -454,6 +454,9 @@ struct Mk5Window::Impl {
     // What the window was given (resize_buffers): the swap chain, the monitor as the window sees it, its display mode and DPI.
     std::atomic<int> viewport_x{0},viewport_y{0};
     std::atomic<unsigned> surface_width{0},surface_height{0},monitor_width{0},monitor_height{0},mode_width{0},mode_height{0},mode_hz{0},dpi{0};
+    // The display's own refresh count over the session (DXGI frame statistics): raw, for the final report. No verdict on
+    // VRR: a fixed screen counts at its mode's rate; one following the game counts slower (not provable on every setup).
+    UINT refresh_first=0,refresh_last=0;LONGLONG refresh_from=0,refresh_to=0;
     std::atomic<bool> dpi_aware{false};
     std::atomic<bool> source_aspect{false};
     std::atomic<bool> crt_integer_vertical{false};
@@ -1819,7 +1822,10 @@ struct Mk5Window::Impl {
         if(fighters_scaled&&source_changed)++fighter_frames;
         if(large_shown&&source_changed)++large_frames;
         repaint=false;occluded_retry=0;
-        LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(stats_mutex);if(displayed>=60)display_timing.observe(stamp.QuadPart,frequency);}repeat_clock.presented(stamp.QuadPart);
+        DXGI_FRAME_STATISTICS refresh{};const bool counted=displayed>=60&&SUCCEEDED(swap->GetFrameStatistics(&refresh))&&refresh.SyncRefreshCount;
+        LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(stats_mutex);if(displayed>=60)display_timing.observe(stamp.QuadPart,frequency);
+            if(counted){if(!refresh_from){refresh_first=refresh.SyncRefreshCount;refresh_from=refresh.SyncQPCTime.QuadPart;}refresh_last=refresh.SyncRefreshCount;refresh_to=refresh.SyncQPCTime.QuadPart;}}
+        repeat_clock.presented(stamp.QuadPart);
     }
     void run(){
         try{
@@ -2037,7 +2043,9 @@ std::string Mk5Window::presentation_json(bool live)const{
       <<",\"viewport_x\":"<<impl->viewport_x<<",\"viewport_y\":"<<impl->viewport_y
       <<",\"surface_width\":"<<impl->surface_width<<",\"surface_height\":"<<impl->surface_height
       <<",\"monitor_width\":"<<impl->monitor_width<<",\"monitor_height\":"<<impl->monitor_height
-      <<",\"display_mode\":\""<<impl->mode_width<<"x"<<impl->mode_height<<"@"<<impl->mode_hz<<"\",\"dpi\":"<<impl->dpi<<",\"dpi_aware\":"<<(impl->dpi_aware?"true":"false")
+      <<",\"display_mode\":\""<<impl->mode_width<<"x"<<impl->mode_height<<"@"<<impl->mode_hz<<"\""
+      <<(live||impl->refresh_to<=impl->refresh_from?std::string():",\"refresh_measured_hz\":"+std::to_string(double(impl->refresh_last-impl->refresh_first)*double(impl->frequency)/double(impl->refresh_to-impl->refresh_from)))
+      <<",\"dpi\":"<<impl->dpi<<",\"dpi_aware\":"<<(impl->dpi_aware?"true":"false")
       <<",\"cas_amount\":"<<impl->cas_amount<<",\"bilateral_amount\":"<<impl->bilateral_amount<<",\"smaa\":"<<(impl->smaa_enabled?"true":"false")
       <<","<<impl->crt.json(impl->crt_integer_vertical)<<",\"source_width\":"<<impl->reported_source_width<<",\"source_height\":"<<impl->reported_source_height
       <<",\"draw_submit_fence_us\":"<<impl->draw_fence_us<<",\"draw_submit_fence_max_us\":"<<impl->draw_fence_max_us

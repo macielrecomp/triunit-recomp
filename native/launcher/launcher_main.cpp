@@ -1160,7 +1160,12 @@ struct App {
             r.push_back({videoBilateral,L"BILATERAL FILTER",L"Smooths nearby colors, sprites included.",rowSlider,{},v.bilateral,true});
         }else if(category==1){
             std::vector<std::wstring> sync{L"V-SYNC",L"VRR",L"IMMEDIATE"};
-            r.push_back({250,L"GAME SYNC",L"VRR needs G-Sync / FreeSync on in the monitor and driver.",rowSegments,sync,v.sync,true});
+            // A screen at 60 Hz or so cannot show the arcade's 54.7 frames evenly unless it follows the game (VRR).
+            DEVMODEW screen{};screen.dmSize=sizeof(screen);
+            const unsigned hz=EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&screen)&&screen.dmDisplayFrequency>1?unsigned(screen.dmDisplayFrequency):0;
+            r.push_back({250,L"GAME SYNC",hz&&hz<=75?L"Screen at "+std::to_wstring(hz)+L" Hz: turn G-Sync / FreeSync on, or the game judders ~"
+                                                     +std::to_wstring(std::max(1,int(std::lround(std::fabs(double(hz)-54.71)))))+L" times a second."
+                                                   :L"VRR needs G-Sync / FreeSync on in the monitor and driver.",rowSegments,sync,v.sync,true});
             r.push_back({251,L"HIGH REFRESH",L"Shows the original frames again at the desktop rate.",rowToggle,onOff(),v.highRefresh,true});
             if(widescreenAvailable())r.push_back({209,L"SCREEN",L"Widescreen: the arena beyond 4:3, no TV frame. STRETCH fills any screen.",rowSegments,{L"TV FRAME",L"4:3",L"WIDE",L"STRETCH"},v.widescreen?(v.fill?3:2):v.bezel?0:1,true});
             else r.push_back({209,L"TV FRAME",L"Metal speaker panels with red neon around the game. Your own: custom_bezel/<game>/bezel.png.",rowToggle,onOff(),v.bezel,true});
