@@ -59,8 +59,9 @@ class Scanout {
     // and the layer's (empty: none). Presentation only, not state.
     mk5look23::Emits emit_;std::vector<uint8_t> emissive_work_,emissive_,wide_emit_work_,wide_emit_,wide_emissive_;bool emissive_seen_=false;
     mk5look23::HudFrame hud_;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
+    mk5look23::HudFrame screen_;   // a chosen screen's text pens (Remastered; mk5look23::kScreens2): bits 4..7 of the mask
     void ReadLook(const BootVideo& video){
-        look_read_=true;look_={};emit_={};hud_={};look_memo_.Begin();
+        look_read_=true;look_={};emit_={};hud_={};screen_={};look_memo_.Begin();
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
         const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
@@ -70,6 +71,9 @@ class Scanout {
         // go without the looks; upgrade with mk2::wide::Demo if the user wants them there.
         const size_t at=(mk2::wide::kMode-0x01000000)/16;
         const unsigned mode=at<ram.size()?ram[at]:0;
+        const auto word=[&](uint32_t bit){const auto& rom=*video.wide_rom;const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
+        if(remastered_&&video.wide_rom)if(const auto* k=mk5look23::Screen(mk5look23::kScreens2,mode,slot)){
+            screen_=mk5look23::ReadHud(k->rules,k->count,256,2,slot,word,[&](unsigned pen){return video.palette_ram[pen];},mk5look23::kScreenFade2);screen_.low=k->low;}
         if(!mk2::wide::Shifting(mode)&&!(mode<16&&(mk2::wide::kAfterModes>>mode&1))&&mode!=mk2::wide::kStageFinishMode)return;
         // A projectile's slot lights only while its colours are its ROM palette, exact or faded: the game loads other colours
         // under a stale pointer (09/12: the Battle Plan's portraits, blood specks after a fight).
@@ -77,7 +81,6 @@ class Scanout {
                                   [&](unsigned s,uint32_t p){return video.PaletteShade(p,s)!=mk5draw::kNoFade;});
         if(!remastered_||!video.wide_rom)return;
         const auto& rom=*video.wide_rom;
-        const auto word=[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
         hud_=mk5look23::ReadHud(mk5look23::kHud2,mk5look23::kHudBand2,2,slot,word,[&](unsigned pen){return video.palette_ram[pen];});
         // A slot's ROM palette as the table holds it (as the phase 0 probe read it: no test of a free slot), inside the ROM.
         look_=mk5look23::Read(mk5look23::kKeys2,mk5look23::kRules2,[&](unsigned s)->uint32_t{
@@ -307,11 +310,11 @@ public:
             uint32_t* behind=remastered_&&!backdrop_work_.empty()?backdrop_work_.data()+first:nullptr;
             bool scenery_seen=false;
             uint8_t* glow=nullptr;   // the line's emissive pens (not under the blood); a moon's box overrides below
-            if(emit_||hud_){   // the HUD's kind and fade above the emissive bit
+            if(emit_||hud_||screen_){   // the HUD's kind and fade, a screen's text, above the emissive bit
                 if(!emissive_seen_){emissive_work_.assign(work_.size(),0);emissive_seen_=true;}
-                glow=emissive_work_.data()+first;const bool hud_line=hud_&&hud_.Line(page_line);
-                if(emit_||hud_line)for(unsigned x=0;x<width_;++x){const unsigned at=(column+x)&511;   // off it the frame's 0 stays
-                    glow[x]=enabled&&!(remastered_&&video.BloodPixel(row+at))?uint8_t((emit_&&emit_.Of(pens[at])==mk5look23::kEmit)|(hud_line?hud_.Of(pens[at]):0)):0;}
+                glow=emissive_work_.data()+first;const bool hud_line=hud_&&hud_.Line(page_line),screen_line=screen_&&screen_.Line(page_line);
+                if(emit_||hud_line||screen_line)for(unsigned x=0;x<width_;++x){const unsigned at=(column+x)&511;   // off it the frame's 0 stays
+                    glow[x]=enabled&&!(remastered_&&video.BloodPixel(row+at))?uint8_t((emit_&&emit_.Of(pens[at])==mk5look23::kEmit)|(hud_line?hud_.Of(pens[at]):0)|(screen_line?screen_.Of(pens[at]):0)):0;}
             }
             for (unsigned x=0;x<width_;++x) {
                 const unsigned at=(column+x)&511;

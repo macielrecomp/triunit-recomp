@@ -104,6 +104,7 @@ struct Scanout {
     mk5look23::Emits emit_;
     std::vector<uint8_t> emissive, wide_emissive;
     mk5look23::HudFrame hud_;   // the fight's HUD pens (mk5look23::ReadHud): bits 1..7 of the mask
+    mk5look23::HudFrame screen_;   // a chosen screen's text pens (mk5look23::kScreen3, Remastered): bits 4..7 of the mask
     std::array<uint16_t, kHeight> page_line_{};   // a screen line's page line (the HUD's band)
 
     // Widescreen (mk3_wide.hpp, Remastered presentation): each visible line also takes its line of the 16:9 layer, the
@@ -380,16 +381,18 @@ struct Scanout {
         emit_ = look_slot ? mk5look23::Emissive(mk5look23::kEmitKeys3, mk5look23::kEmitRules3, mk5look23::kProjectiles3, look_slot) : mk5look23::Emits{};
         hud_ = look_rom && look_fight && look_fight()
             ? mk5look23::ReadHud(mk5look23::kHud3, mk5look23::kHudBand3, 3, look_slot, look_rom, [&](unsigned pen) { return palette[pen]; }) : mk5look23::HudFrame{};
-        if (emit_ || hud_) {   // the HUD's kind and fade above the emissive bit
+        screen_ = look_rom && look_fight   // the font's palette is loaded only while its text shows (11/12 probe): no mode key
+            ? mk5look23::ReadHud(mk5look23::kScreen3, 256, 3, look_slot, look_rom, [&](unsigned pen) { return palette[pen]; }) : mk5look23::HudFrame{};
+        if (emit_ || hud_ || screen_) {   // the HUD's kind and fade above the emissive bit
             emissive.assign(frame.size(), 0);
             const bool stains = layers && presentation_pens.size() == frame.size();
             for (size_t r = 0; r < size_t(kFrameHeight); ++r) {
                 const size_t y = r + kTop; const bool hud_line = hud_.Line(page_line_[y]);
-                if (!emit_ && !hud_line) continue;   // a line with no mark keeps its 0s
+                if (!emit_ && !hud_line && !screen_) continue;   // a line with no mark keeps its 0s
                 for (size_t x = 0, i = r * kFrameWidth; x < size_t(kFrameWidth); ++x, ++i) {
                     const uint16_t pen = pens[y * kWidth + x + kLeft];
                     emissive[i] = stains && (presentation_pens[i] & FloorBlood::kMark) ? 0
-                        : uint8_t((emit_ && emit_.Of(pen) == mk5look23::kEmit) | (hud_line ? hud_.Of(pen) : 0));
+                        : uint8_t((emit_ && emit_.Of(pen) == mk5look23::kEmit) | (hud_line ? hud_.Of(pen) : 0) | screen_.Of(pen));
                 }
             }
         } else emissive.clear();

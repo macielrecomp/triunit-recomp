@@ -30,25 +30,46 @@ inline constexpr HudRule kHud3[] = {
 // 2026-12-11-mk1-fontes): known by the mode and a palette a slot holds (address-only facts, measured on the legal tapes:
 // 0xffe95e50 the ranking, bios, comic ad and select; 0xffe95fb0 the credits and the VS; Battle Plan shares the VS's mode 7
 // and holds 0xffe95e50 only), on page lines low.. only. The text by its pens, the game's 3D shadow kept (drawn dark).
-// MK1's HUD has no run bar: a screen's text takes its kind (the HUD's modes and the screens' are apart: a frame marks one).
-inline constexpr HudKind kScreenText = kHudRun;
+// A screen's text and its kept shadow or contour are rules' kinds only: in the mask the text is kind 0 with its fade (2..15)
+// in bits 4..7, its kept pixel 0x10 (ScreenMark); a fade under 2 leaves the game's pixel. The HUD's placing never sees
+// them, so a fight's notice (MK2/MK3) shares a frame with the HUD.
+inline constexpr HudKind kScreenText = HudKind(8), kScreenKept = HudKind(9);
+inline constexpr uint8_t ScreenMark(unsigned kind, unsigned fade) { return fade < 2 ? 0 : kind == kScreenText ? uint8_t(fade << 4) : 0x10; }
+inline constexpr bool ScreenLetter(uint8_t b) { return !(b & 0x0f) && b > 0x10; }
+inline constexpr bool ScreenMarked(uint8_t b) { return !(b & 0x0f) && b; }   // text or kept
 inline constexpr uint64_t kScreenPens = Span(1, 62) & ~Bits({15, 16});   // not 0 (black), 16 (the life green), 63 (sky)
 // The fade is read on the yellow (12) alone: the game rewrites other text pens (1: the credits' green, Player Two's white,
 // the INSERT COIN's alternating colour), which would dim the text every other frame.
 inline constexpr uint64_t kScreenFade = Bits({12});
-inline constexpr HudRule kScreenAll1[] = {{0xffe9f870, kHudKept, Bits({15})}, {0xffe9f870, kScreenText, kScreenPens}};
-inline constexpr HudRule kScreenSelect1[] = {{0xffe9f870, kHudKept, Bits({15})}, {0xffe9f870, kScreenText, kScreenPens & ~Bits({1, 2})}};   // the cursors and their player's digit
-inline constexpr HudRule kScreenEntered1[] = {{0xffe9f870, kHudKept, Bits({15})}, {0xffe9f870, kScreenText, Bits({1})}};   // not the box's fill (13) and border (12)
-struct ScreenKey { uint16_t modes; uint32_t palette; const HudRule* rules; size_t count; unsigned low; };   // palette 0: the mode alone
+inline constexpr HudRule kScreenAll1[] = {{0xffe9f870, kScreenKept, Bits({15})}, {0xffe9f870, kScreenText, kScreenPens}};
+inline constexpr HudRule kScreenSelect1[] = {{0xffe9f870, kScreenKept, Bits({15})}, {0xffe9f870, kScreenText, kScreenPens & ~Bits({1, 2})}};   // the cursors and their player's digit
+inline constexpr HudRule kScreenEntered1[] = {{0xffe9f870, kScreenKept, Bits({15})}, {0xffe9f870, kScreenText, Bits({1})}};   // not the box's fill (13) and border (12)
+struct ScreenKey { uint32_t modes; uint32_t palette; const HudRule* rules; size_t count; unsigned low; };   // palette 0: the mode alone
 inline constexpr ScreenKey kScreens1[] = {
     {1 << 1 | 1 << 11, 0xffe95e50, kScreenAll1, std::size(kScreenAll1), 0}, {1 << 1 | 1 << 7 | 1 << 11, 0xffe95fb0, kScreenAll1, std::size(kScreenAll1), 0},
     {1 << 4, 0xffe95e50, kScreenSelect1, std::size(kScreenSelect1), 0}, {1 << 14, 0, kScreenEntered1, std::size(kScreenEntered1), kHudBand1},   // Player Two, over the fight's HUD
 };
-static_assert([] { for (const auto& r : kHud1) if (r.kind == kScreenText) return false; return true; }(), "MK1's HUD never marks a screen's kind");
+// MK2's (plan 2026-12-11-mk23-fontes, "Todas com A"; 11/12 probe of the attract and campaign replays): the font is slot
+// 0's fixed palette (kClear2, always loaded; the HUD's life bar is its 8, an arena's dark its 15), the opening card its own;
+// the game's 3D shadow (15) kept. Of a fight's modes only 7's ROUND N (12), below the HUD's band; the others' text is not
+// chosen (X WINS blinks between 1 and a palette of its own; mode 3's continue). Select (modes 4, 13): the title (12) alone,
+// the cursors (1, recoloured by the game) stay. The attract's demo fights run in its screens' mode 1: their HUD has no 12 nor 8.
+inline constexpr uint64_t kScreenFade2 = Bits({12, 14});   // the game rewrites 1 (the credits' INSERT COIN)
+inline constexpr HudRule kScreenAll2[] = {{kClear2, kScreenKept, Bits({15})}, {kClear2, kScreenText, Span(1, 62) & ~Bits({8, 15, 16})},
+                                          {0xffaf3020, kScreenText, Span(1, 15)}};
+inline constexpr HudRule kScreenTitle2[] = {{kClear2, kScreenKept, Bits({15})}, {kClear2, kScreenText, Bits({12})}};
+inline constexpr ScreenKey kScreens2[] = {
+    {1u << 1 | 1u << 11, kClear2, kScreenAll2, std::size(kScreenAll2), 0},   // the attract's screens, the ending's (modes seen only)
+    {1u << 4 | 1u << 13, kClear2, kScreenTitle2, std::size(kScreenTitle2), 0},
+    {1u << 7, kClear2, kScreenTitle2, std::size(kScreenTitle2), kHudBand2},
+};
+// MK3's (plan 2026-12-11-mk23-fontes, "Todas com A"): the font's palette, wherever its text shows (the attract's screens,
+// select, ROUND, X WINS, continue, initials, game over); its 1 the font's own black contour, kept.
+inline constexpr HudRule kScreen3[] = {{0xffcd4870, kScreenKept, Bits({1})}, {0xffcd4870, kScreenText, Span(2, 15)}};
 // The screen a frame shows (mode; pointer(slot): the ROM palette a used slot holds, 0 past them), or null.
-template <class Pointer> const ScreenKey* Screen(unsigned mode, Pointer&& pointer) {
-    if (mode >= 16) return nullptr;
-    for (const auto& k : kScreens1) if (k.modes >> mode & 1) {
+template <size_t N, class Pointer> const ScreenKey* Screen(const ScreenKey (&keys)[N], unsigned mode, Pointer&& pointer) {
+    if (mode >= 32) return nullptr;
+    for (const auto& k : keys) if (k.modes >> mode & 1) {
         if (!k.palette) return &k;
         for (unsigned s = 0; s < 128; ++s) if (pointer(s) == k.palette) return &k;
     }
@@ -66,7 +87,7 @@ struct HudFrame {
         const unsigned s = pen >> 8 & 0x7f, i = pen & 0xff, first = rule[s];
         if ((pen & 0x8000) || !first || i >= 64) return 0;
         for (size_t r = first - 1; r < count && rules[r].palette == rules[first - 1].palette; ++r)
-            if (rules[r].indices >> i & 1) return uint8_t(rules[r].kind << 1 | fade[s] << 4);
+            if (rules[r].indices >> i & 1) return rules[r].kind > kHudTimer ? ScreenMark(rules[r].kind, fade[s]) : uint8_t(rules[r].kind << 1 | fade[s] << 4);
         return 0;
     }
 };

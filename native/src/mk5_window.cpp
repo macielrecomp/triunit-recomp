@@ -980,12 +980,12 @@ struct Mk5Window::Impl {
             if(!f.stain.empty())for(const uint32_t tag:f.stain)stain_shown+=tag!=0;
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
-        }else if(!scenery_8x){   // the HUD "A refinado" alone, or a chosen MK1 screen's text (mk5_hud_8x.hpp: by the scanout's mask, no record)
+        }else if(!scenery_8x){   // the HUD "A refinado" and a chosen screen's text (mk5_hud_8x.hpp: by the scanout's mask, no record)
             const auto place=[&](mk5presentation::HudPictures& hud,mk5presentation::HudPictures& text,mk5presentation::PieceFrame& out){
                 const auto& colours=frame.actors?frame.fighters.underlay:frame.pixels;   // with fighters' layers Present keeps no pixels: the colours are the underlay (a stale buffer flickered MK2's HUD)
                 const uint8_t game=mk5look23::hud_game.load(std::memory_order_relaxed);
-                if(!mk5presentation::PlaceScreenText(frame.emissive,frame.width,frame.height,colours,game,text,out))
-                    mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,colours,frame.fighters,game,hud,out,true);};
+                mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,colours,frame.fighters,game,hud,out,true);
+                mk5presentation::PlaceScreenText(frame.emissive,frame.width,frame.height,colours,game,text,out);};
             place(hud_pictures,screen_text,frame.pieces);
             hud_made=hud_pictures.made+screen_text.made;
             if(validate_graphics){   // what the HUD hands the GPU (mask, writers, places, pictures), per frame into one hash
@@ -1003,7 +1003,7 @@ struct Mk5Window::Impl {
                     return a.ox==b.ox&&a.oy==b.oy&&a.width==b.width&&a.height==b.height&&a.rank==b.rank&&a.dim==b.dim&&a.hud==b.hud&&a.art->width==b.art->width&&a.art->height==b.art->height&&a.art->pixels==b.art->pixels;});
             }
             if(validate_graphics&&frame.emissive.size()==size_t(frame.width)*frame.height){unsigned least=16;uint64_t over=0;   // a frame with no HUD nor emissive pen has no mask
-                for(const uint8_t e:frame.emissive)if(e&0x0e){++hud_fade[(e>>1&7)*16+(e>>4)];least=std::min(least,unsigned(e>>4));}
+                for(const uint8_t e:frame.emissive)if(e&0xfe){++hud_fade[(e>>1&7)*16+(e>>4)];if(e&0x0e)least=std::min(least,unsigned(e>>4));}   // kind 0: a screen's text (its fade) and kept (1)
                 for(const auto& l:frame.fighters.layers)for(unsigned y=0;y<l.height;++y)for(unsigned x=0;x<l.width;++x){   // the HUD over a fighter's opaque pixel
                     const int fx=l.x+int(x),fy=l.y+int(y);
                     over+=(l.pixels[size_t(y)*l.width+x]>>24)&&fx>=0&&fy>=0&&fx<int(frame.width)&&fy<int(frame.height)&&(frame.emissive[size_t(fy)*frame.width+unsigned(fx)]&0x0e);}
