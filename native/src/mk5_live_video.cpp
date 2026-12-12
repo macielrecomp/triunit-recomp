@@ -48,19 +48,26 @@ bool Shape(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& gfx,DmaS
 }
 // The pinned blitter: fixed-point source coordinates follow the scaled blitter; skip consumes source samples; the
 // destination starts at XSTART in either mode. put(dest, pen) for every pixel written inside the destination clip.
+// Every caller passes d from Shape over the same command, which bounds each source read inside gfx (byte + 1 included).
 template<class Put> void Blit(const std::array<uint16_t,18>& r,const DmaShape& d,const std::vector<uint8_t>& gfx,Put&& put,size_t stride=512){
     const uint16_t value=r[1];
     const unsigned start=(value&64)?r[0]&255:0,end=(value&64)?r[0]>>8:r[0];
     const uint16_t pal=r[8]&0x7f00,color=pal|(r[9]&255);unsigned sy=r[5]&511;
     const unsigned limit=(d.width>end?d.width-end:0)*256,first=((start*256)/d.xstep)*d.xstep;
-    for(unsigned iy=0;iy<d.height*256;iy+=d.ystep){unsigned sx=r[4]&1023;
-        for(unsigned ix=first;ix<limit;ix+=d.xstep){
-            if(sy>=(r[12]&511) && sy<=(r[13]&511) && sx>=(r[16]&1023) && sx<=(r[17]&1023)){
-                const uint32_t bit=d.source+((iy>>8)*d.width+(ix>>8))*d.bpp;
-                const unsigned pixel=d.fill?0:graphics_pixel(gfx,bit,d.bpp);
-                const unsigned mode=pixel?((value&8)?2:((value&2)?1:0)):((value&4)?2:((value&1)?1:0));
-                if(mode)put(size_t(sy)*stride+sx,mode==2?color:uint16_t(pal|pixel));
-            }sx=(sx+((value&16)?1023:1))&1023;
+    const unsigned zero_mode=(value&4)?2:((value&1)?1:0),pixel_mode=(value&8)?2:((value&2)?1:0);
+    if(!zero_mode && (d.fill || !pixel_mode))return;   // nothing it reads is ever written
+    const unsigned top=r[12]&511,bottom=r[13]&511,left=r[16]&1023,right=r[17]&1023,step=(value&16)?1023:1,mask=(1u<<d.bpp)-1;
+    const uint8_t* const bytes=gfx.data();
+    for(unsigned iy=0;iy<d.height*256;iy+=d.ystep){
+        if(sy>=top && sy<=bottom){unsigned sx=r[4]&1023;const uint32_t row=d.source+(iy>>8)*d.width*d.bpp;
+            for(unsigned ix=first;ix<limit;ix+=d.xstep){
+                if(sx>=left && sx<=right){
+                    unsigned pixel=0;
+                    if(!d.fill){const uint32_t bit=row+(ix>>8)*d.bpp;const size_t byte=bit/8;pixel=((bytes[byte]|(unsigned(bytes[byte+1])<<8))>>(bit&7))&mask;}
+                    const unsigned mode=pixel?pixel_mode:zero_mode;
+                    if(mode)put(size_t(sy)*stride+sx,mode==2?color:uint16_t(pal|pixel));
+                }sx=(sx+step)&1023;
+            }
         }sy=(sy+((value&32)?511:1))&511;
     }
 }

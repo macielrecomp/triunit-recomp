@@ -23,6 +23,10 @@ public:
     // F5 saves and F7 loads; the requests wait here until the game loop reaches a state boundary.
     std::vector<StateRequest> TakeStateRequests();
     BootDiInputs Inputs(BootDiInputs base)const;
+    // Work sections (issue #28): the time since the previous mark is the named section's; Present closes the frame with
+    // compose (the caller's picture) and offer (the window's own work before the deadline). The game's thread only.
+    enum Section : unsigned {kInput,kGame,kStatus,kOther,kCompose,kOffer,kAudio,kSections};   // kAudio: carved out of kGame (the sink's Push)
+    void Mark(Section section);
     // Run-ahead (launcher CONTROLS, MK1_CONTROLS): the loop presents the frame after the current one, run speculatively.
     bool RunAhead()const;
     // Training mode (launcher CONTROLS): Present draws the input history and the boxes it is given over the image.

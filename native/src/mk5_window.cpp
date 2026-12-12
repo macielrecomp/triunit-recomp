@@ -327,6 +327,9 @@ struct Mk5Window::Impl {
     // and the frames that reached Present after their deadline. A frame's work over the native 18.28 ms is a late frame
     // whatever the display does.
     mk5timing::Stats work_timing;LONGLONG work_from=0;uint64_t late_frames=0;bool producer_raised=false;
+    // The frame's work by section (Mark), each section's worst and total; a frame over 25 ms is written to stderr.
+    LONGLONG mark_at=0;bool marked=false;unsigned hitch_lines=0;ULONG64 cycles_from=0,cycles_sum=0;LONGLONG cycles_ticks=0;   // the thread's own CPU cycles: low MHz in a long frame = blocked, not computing
+    std::array<LONGLONG,Mk5Window::kSections> section_ticks{},section_max{},section_sum{};
     bool bezel=true,fullscreen=true,fill=false,legacy_pacing=false,high_refresh=false,tearing=false,immediate_headroom=false;
     unsigned across=4,down=3;   // the frame's physical aspect (Mk5Window)
     int sync_mode=1,color_mode=0,brightness=100;
@@ -1877,6 +1880,7 @@ struct Mk5Window::Impl {
         if(hwnd)DestroyWindow(hwnd.load());
     }
     void check_failure(){std::lock_guard<std::mutex> lock(state_mutex);if(!failure.empty())throw std::runtime_error(failure);}
+    void mark(unsigned section,LONGLONG now){if(mark_at)section_ticks[section]+=now-mark_at;mark_at=now;}
 };
 Mk5Window::Mk5Window(bool immediate_headroom,unsigned across,unsigned down):impl(std::make_unique<Impl>()){
     // MinGW sets up its float printing (gdtoa) on first use and registers an atexit cleanup then, under the runtime's exit
@@ -1907,6 +1911,7 @@ Mk5Window::~Mk5Window(){
     if(impl->compositor.joinable())impl->compositor.join();
 }
 bool Mk5Window::Pump(){impl->check_failure();return impl->running;}
+void Mk5Window::Mark(Section section){LARGE_INTEGER now{};QueryPerformanceCounter(&now);impl->marked=true;impl->mark(section,now.QuadPart);}
 std::vector<Mk5Window::StateRequest> Mk5Window::TakeStateRequests(){
     std::lock_guard<std::mutex> lock(impl->request_mutex);return std::exchange(impl->state_requests,{});
 }
@@ -1931,14 +1936,24 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
                                                           const std::vector<uint32_t>& backdrop,const std::vector<mk5training::Box>& boxes,
                                                           const mk5draw::Frame& draws,Fill&& fill){
     impl->check_failure();if(!impl->running)return;
+    {LARGE_INTEGER now{};QueryPerformanceCounter(&now);impl->mark(Mk5Window::kCompose,now.QuadPart);}
     if(impl->scenery_8x)for(const auto& context:draws.contexts){impl->screen_blocks+=context.world==-4;auto copy=context;impl->large_store->Offer(std::move(copy));}   // read, or left for the tool (F5: world -4, a screen's block)
     if(!width || !height || pixels.size()!=size_t(width)*height)throw std::runtime_error("MK5 window requires complete RGB frame");
     if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
     // The game's thread runs a step above normal: the picture's workers and the rest of the desktop do not hold a frame.
     if(!impl->producer_raised){impl->producer_raised=true;SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);}
-    {LARGE_INTEGER entry{};QueryPerformanceCounter(&entry);std::lock_guard<std::mutex> lock(impl->stats_mutex);
+    {LARGE_INTEGER entry{};QueryPerformanceCounter(&entry);ULONG64 cycles=0;QueryThreadCycleTime(GetCurrentThread(),&cycles);cycles-=impl->cycles_from;char hitch[288]="";
+        {std::lock_guard<std::mutex> lock(impl->stats_mutex);impl->mark(Mk5Window::kOffer,entry.QuadPart);
+        {const auto audio=std::min(mk5audio::push_ticks.exchange(0),impl->section_ticks[Mk5Window::kGame]);impl->section_ticks[Mk5Window::kGame]-=audio;impl->section_ticks[Mk5Window::kAudio]=audio;}
         if(impl->work_from&&impl->frames>=60){impl->work_timing.duration(uint64_t(entry.QuadPart-impl->work_from),uint64_t(impl->frequency));
-            impl->late_frames+=impl->next_due&&entry.QuadPart>impl->next_due;}}
+            impl->late_frames+=impl->next_due&&entry.QuadPart>impl->next_due;impl->cycles_sum+=cycles;impl->cycles_ticks+=entry.QuadPart-impl->work_from;
+            for(unsigned k=0;k<Mk5Window::kSections;++k){impl->section_max[k]=std::max(impl->section_max[k],impl->section_ticks[k]);impl->section_sum[k]+=impl->section_ticks[k];}
+            const auto ms=[&](LONGLONG ticks){return 1000.0*double(ticks)/double(impl->frequency);};
+            if(impl->marked&&impl->hitch_lines<200&&ms(entry.QuadPart-impl->work_from)>25.0){++impl->hitch_lines;const auto& t=impl->section_ticks;
+                std::snprintf(hitch,sizeof hitch,"{\"hitch_frame\":%llu,\"work_ms\":%.2f,\"input\":%.2f,\"game\":%.2f,\"status\":%.2f,\"other\":%.2f,\"compose\":%.2f,\"offer\":%.2f,\"audio\":%.2f,\"mhz\":%.0f}\n",
+                    static_cast<unsigned long long>(impl->frames),ms(entry.QuadPart-impl->work_from),ms(t[0]),ms(t[1]),ms(t[2]),ms(t[3]),ms(t[4]),ms(t[5]),ms(t[6]),double(cycles)/1000.0/ms(entry.QuadPart-impl->work_from));}}
+        impl->section_ticks={};}
+        if(*hitch)std::fputs(hitch,stderr);}
     if(!(impl->legacy_pacing&&mk5audio::GameAudioUsesOutputClock())){
     // Native raster clock, independent of audio packet boundaries. Never skip guest work.
     LARGE_INTEGER now{};QueryPerformanceCounter(&now);
@@ -1971,7 +1986,7 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
         }
     }
     LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(impl->stats_mutex);if(impl->frames>=60)impl->producer_timing.observe(stamp.QuadPart,impl->frequency);}
-    impl->work_from=stamp.QuadPart;
+    impl->work_from=impl->mark_at=stamp.QuadPart;QueryThreadCycleTime(GetCurrentThread(),&impl->cycles_from);
     ++impl->frames;SetEvent(impl->compose_wake?impl->compose_wake:impl->wake);
 }
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
@@ -2054,5 +2069,10 @@ std::string Mk5Window::presentation_json(bool live)const{
       <<",\"hdr\":\""<<std::array<const char*,4>{"off","hdr10","windows-sdr","unsupported"}[size_t(impl->hdr_state.load())]<<"\""
       <<",\"hdr_paper_nits\":"<<impl->hdr_settings.paper<<",\"hdr_peak_nits\":"<<impl->hdr_settings.peak<<",\"hdr_highlights\":"<<impl->hdr_settings.highlights
       <<",\"hdr_validation_frames\":"<<impl->hdr_validation_frames<<",\"hdr_validation_mismatches\":"<<impl->hdr_validation_mismatches
+      <<[&]{std::string s;if(live||!impl->marked)return s;   // the final report only: the live status holds 4096 bytes
+          static constexpr const char* names[]={"input","game","status","other","compose","offer","audio"};const double n=double(std::max<uint64_t>(impl->work_timing.n,1));
+          for(unsigned k=0;k<Mk5Window::kSections;++k){char item[96];std::snprintf(item,sizeof item,"%s\"%s\":[%.3f,%.2f]",k?",":"",names[k],
+              1000.0*double(impl->section_sum[k])/double(impl->frequency)/n,1000.0*double(impl->section_max[k])/double(impl->frequency));s+=item;}
+          return ",\"work_sections_mean_max_ms\":{"+s+"},\"hitch_lines\":"+std::to_string(impl->hitch_lines)+",\"game_thread_mhz\":"+std::to_string(impl->cycles_ticks?int(double(impl->cycles_sum)*double(impl->frequency)/double(impl->cycles_ticks)/1e6):0);}()
       <<",\"move_size_enter\":"<<impl->move_enter<<",\"move_size_exit\":"<<impl->move_exit<<",\"physical_aspect\":\""<<(impl->source_aspect?"source":impl->across*3==impl->down*4?"4:3":"wide")<<"\"}";return s.str();
 }

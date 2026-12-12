@@ -9,6 +9,8 @@ using AudioConsumer=std::function<void(const int16_t*,size_t)>;
 void SetGameAudioConsumer(AudioConsumer);
 // The live sink's queued PCM in percent of its startup reserve (-1: none playing); the run-ahead guard reads it.
 inline std::atomic<int> output_reserve_percent{-1};
+// QPC ticks the game's thread spent in WaveOutSink::Push (a full queue or the device waits there); the window takes them.
+inline std::atomic<int64_t> push_ticks{0};
 enum class WaveOutPacket : unsigned { Ms10=10, Ms20=20 };
 class WaveOutSink {
  struct Impl;std::unique_ptr<Impl> impl;

@@ -238,8 +238,9 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     const uint64_t call_limit=o.visual?(o.window_frames?20000ull+uint64_t(o.window_frames)*16:uint64_t(-1)):o.main_slices;
                     for(uint64_t call=0;call<call_limit;++call){
                         if(o.visual && !window && call>=20000){window_stop="window-start-budget";break;}
-                        if(window){if(!window->Pump()){window_stop="window-closed";break;}o.body.active_di=window->Inputs(*active_base);}
+                        if(window){window->Mark(Mk5Window::kOther);if(!window->Pump()){window_stop="window-closed";break;}o.body.active_di=window->Inputs(*active_base);window->Mark(Mk5Window::kInput);}
                         main=runner.ContinueMain(o.body,o.main_di_limit);main_executed=true;++main_calls;main_cycles+=main.reference_cycles;main_instructions+=main.instruction_count;main_yields+=main.yields;main_loops+=main.main_loops;
+                        if(window)window->Mark(Mk5Window::kGame);
                         if(o.visual && main.stop==TaskBodyStop::DecompressorComplete){window=std::move(prepared_window);window->TakeStateRequests();/* drop keys pressed while loading */o.body.stop_after_decompression=false;o.body.instruction_budget=10000;shown_frame=screen->frames();continue;}
                         if(window && screen->frames()>shown_frame){
                             // A bounded run (a test) keeps every frame's status; a session rewrites the file ten times a
@@ -253,14 +254,14 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                                 auto life=[&](unsigned player){return std::max(0,int(int16_t(word(player?0x010515e0:0x01051300)))-int(int16_t(word(player?0x010515f0:0x01051310))));};
                                 auto coordinate=[&](unsigned player){const auto actor=wide(player?0x01051510:0x01051230);return actor>=0x01000000u&&actor+0x300<0x01400000u&&!(actor&15)?std::to_string(int16_t(word(actor+0x90))):std::string("null");};
                                 std::ostringstream status;status<<"{\"scanout_frame\":"<<screen->frames()<<",\"presented_before\":"<<window->frames()<<",\"reference_cycles\":"<<s.reference_cycles<<",\"mode\":"<<wide(0x01051190)<<",\"p1\":"<<wide(0x01051200)<<",\"p2\":"<<wide(0x010514e0)<<",\"fighter1\":"<<word(0x01051290)<<",\"fighter2\":"<<word(0x01051570)<<",\"life1\":"<<life(0)<<",\"life2\":"<<life(1)<<",\"round_wins1\":"<<word(0x01051330)<<",\"round_wins2\":"<<word(0x01051610)<<",\"winner\":"<<word(0x010519e0)<<",\"tower_slot\":"<<word(0x01051a10)<<",\"tower_table\":"<<wide(0x010519f0)<<",\"reserve\":"<<word(0x01051a50)<<",\"in01\":"<<o.body.active_di->in01<<",\"credits\":"<<unsigned(uint8_t(f.cmos.at(270)))<<"}\n";
-                                auto metrics=status.str();metrics.resize(metrics.size()-2);metrics+=",\"x1\":"+coordinate(0)+",\"x2\":"+coordinate(1)+",\"presentation\":"+window->presentation_json(true)+"}\n";live_status.Write(metrics);
+                                auto metrics=status.str();metrics.resize(metrics.size()-2);metrics+=",\"x1\":"+coordinate(0)+",\"x2\":"+coordinate(1)+",\"presentation\":"+window->presentation_json(true)+"}\n";live_status.Write(metrics);window->Mark(Mk5Window::kStatus);
                             }
                             if(!run_ahead || !window->RunAhead()){
                                 present();
                                 shown_frame=screen->frames();if(o.window_frames && window->frames()>=o.window_frames){window_stop="window-frame-limit";break;}
                             }
                         }
-                        if(window){const auto trim=runner.CompactDiagnostics();discarded.writes+=trim.writes;discarded.returns+=trim.returns;discarded.cmos+=trim.cmos;discarded.irqs+=trim.irqs;discarded.scanlines+=trim.scanlines;discarded.dma+=trim.dma;discarded.completions+=trim.completions;mk5audio::TrimGameAudioDiagnostics();
+                        if(window){runner.KeepInstructionHistory(false);const auto trim=runner.CompactDiagnostics();discarded.writes+=trim.writes;discarded.returns+=trim.returns;discarded.cmos+=trim.cmos;discarded.irqs+=trim.irqs;discarded.scanlines+=trim.scanlines;discarded.dma+=trim.dma;discarded.completions+=trim.completions;mk5audio::TrimGameAudioDiagnostics();
                             const bool boundary=host.audio && host.gain && screen && (main.stop==TaskBodyStop::Budget || main.stop==TaskBodyStop::DiLimit);
                             if(boundary)for(const auto request:window->TakeStateRequests())state_request(request);
                             if(run_ahead && window->RunAhead() && boundary && screen->frames()>shown_frame){

@@ -2,8 +2,12 @@
 #include "mk5_fighter_bicubic.hpp"
 #include <map>
 #include <utility>
+#include <type_traits>
 
 namespace mk5presentation {
+// The save-state archives (native/mk2/mk2_state_io.hpp): Size, Raw and snapshot.
+template<class A,class=void> constexpr bool kStateArchive=false;
+template<class A> constexpr bool kStateArchive<A,std::void_t<decltype(std::declval<A&>().Size(uint64_t{})),decltype(std::declval<A&>().snapshot)>> =true;
 class FighterSlots {
     uint64_t next_=0;
     std::map<uint32_t,uint64_t> live_;
@@ -27,24 +31,32 @@ class FighterSurface {
     friend class FighterCapture;
     static constexpr unsigned stride=512;
     static constexpr size_t row_limit=stride*16;
-    struct Opaque { uint64_t order=0; uint32_t blood=0; uint16_t pen=0;
-        template<class A> friend void Fields(A& a,Opaque& o){a(o.order,o.blood,o.pen);} };
     struct Texel { uint64_t order; uint16_t x,pen;
         template<class A> friend void Fields(A& a,Texel& t){a(t.order,t.x,t.pen);} };
     struct Row { std::vector<Texel> texels; bool overflow=false;
         template<class A> friend void Fields(A& a,Row& r){a(r.texels,r.overflow);} };
-    std::vector<Opaque> opaque_;
+    // Per pixel, its latest opaque writer: the draw's order, the floor blood it covered and its pen (one column each).
+    std::vector<uint64_t> opaque_order_;std::vector<uint32_t> opaque_blood_;std::vector<uint16_t> opaque_pen_;
     std::vector<Row> rows_;
     uint64_t order_=0,owner_=0;
-    // Save-state value fields (native/mk2/mk2_save_state.hpp); presence (enabled) is part of the state.
-    template<class A> friend void Fields(A& a,FighterSurface& s){a(s.opaque_,s.rows_,s.order_,s.owner_);}
+    // Save-state value fields (native/mk2/mk2_save_state.hpp); presence (enabled) is part of the state. A file keeps each
+    // pixel's order, blood and pen in a row (the layout of the former per-pixel struct); a run-ahead snapshot the columns.
+    template<class A> void OpaqueFields(A& a){
+        if constexpr(kStateArchive<A>){
+            const auto size=size_t(a.Size(opaque_order_.size()));
+            if constexpr(A::reading){opaque_order_.resize(size);opaque_blood_.resize(size);opaque_pen_.resize(size);}
+            if(a.snapshot){if(size){a.Raw(opaque_order_.data(),size*8);a.Raw(opaque_blood_.data(),size*4);a.Raw(opaque_pen_.data(),size*2);}return;}
+            for(size_t i=0;i<size;++i){a.Raw(&opaque_order_[i],8);a.Raw(&opaque_blood_[i],4);a.Raw(&opaque_pen_[i],2);}
+        }else a(opaque_order_,opaque_blood_,opaque_pen_);
+    }
+    template<class A> friend void Fields(A& a,FighterSurface& s){s.OpaqueFields(a);a(s.rows_,s.order_,s.owner_);}
 public:
     struct DrawToken { uint64_t owner,order=0; };
-    explicit FighterSurface(size_t pixels=0):opaque_(pixels),rows_(pixels/stride){}
+    explicit FighterSurface(size_t pixels=0):opaque_order_(pixels),opaque_blood_(pixels),opaque_pen_(pixels),rows_(pixels/stride){}
     bool enabled() const {return !rows_.empty();}
     DrawToken Draw(uint64_t owner) const {return {owner};}
     // The floor blood an actor draw covered at `pixel` (its underlay where a texel covers it), 0 = none.
-    uint32_t Blood(size_t pixel) const {return enabled()?opaque_[pixel].blood:0;}
+    uint32_t Blood(size_t pixel) const {return enabled()?opaque_blood_[pixel]:0;}
 
     // Opaque pens use bit 15 for scenery; actor pens use the native palette index.
     void Write(DrawToken& draw,size_t pixel,uint16_t pen,uint32_t covered_blood=0){
@@ -54,12 +66,11 @@ public:
             owner_=draw.owner;
             draw.order=order_;
         }
-        auto& base=opaque_[pixel];
         if(!draw.owner){
-            base={draw.order,0,pen};
+            opaque_order_[pixel]=draw.order;opaque_blood_[pixel]=0;opaque_pen_[pixel]=pen;
             return;
         }
-        if(covered_blood)base.blood=covered_blood;
+        if(covered_blood)opaque_blood_[pixel]=covered_blood;
         auto& row=rows_[pixel/stride];
         if(row.texels.size()==row_limit)row.overflow=true;
         if(!row.overflow)row.texels.push_back({draw.order,uint16_t(pixel%stride),uint16_t(pen&0x7fff)});
@@ -81,7 +92,9 @@ public:
                 texels.erase(std::remove_if(texels.begin(),texels.end(),
                     [from,to](const Texel& p){return p.x>=from && p.x<to;}),texels.end());
             }
-            for(size_t i=first;i<last;++i)opaque_[i]={order_,0,pen(i-begin)};
+            std::fill(opaque_order_.begin()+first,opaque_order_.begin()+last,order_);
+            std::fill(opaque_blood_.begin()+first,opaque_blood_.begin()+last,0u);
+            for(size_t i=first;i<last;++i)opaque_pen_[i]=pen(i-begin);
             first=last;
         }
     }
@@ -146,7 +159,7 @@ public:
             const auto index=row+(column+x)%stride;
             frame_.underlay[dest+x]=presented[x]&0xffffff;
             frame_.backdrop[dest+x]=backdrop?backdrop[x]:0;
-            frame_.opaque_order[dest+x]=enabled?surface.opaque_[index].order:UINT64_MAX;
+            frame_.opaque_order[dest+x]=enabled?surface.opaque_order_[index]:UINT64_MAX;
         }
         if(!enabled)return;
         for(const auto& texel:layer_row.texels){
@@ -159,12 +172,12 @@ public:
             layer.samples.push_back({x,y,0xff000000|(rgb(texel.pen)&0xffffff)});
             if(x<0 || x>=int(width_))continue;
             if(texel.order<=frame_.opaque_order[dest+x] || frame_.covered[dest+x])continue;
-            const auto& base=surface.opaque_[row+texel.x];
-            const auto color=base.blood?base.blood:rgb(base.pen&0x7fff);
+            const uint32_t blood=surface.opaque_blood_[row+texel.x];const uint16_t pen=surface.opaque_pen_[row+texel.x];
+            const auto color=blood?blood:rgb(pen&0x7fff);
             frame_.covered[dest+x]=1;
             frame_.underlay[dest+x]=color&0xffffff;
-            if(base.blood)frame_.backdrop[dest+x]&=~mk5stage::scenery;
-            else if(base.pen&0x8000)frame_.backdrop[dest+x]=(color&0xffffff)|mk5stage::scenery;
+            if(blood)frame_.backdrop[dest+x]&=~mk5stage::scenery;
+            else if(pen&0x8000)frame_.backdrop[dest+x]=(color&0xffffff)|mk5stage::scenery;
         }
     }
 

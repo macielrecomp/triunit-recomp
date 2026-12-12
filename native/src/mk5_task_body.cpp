@@ -168,7 +168,7 @@ void Mk5TaskBodyRunner::shadow_failed(){
 }
 bool Mk5TaskBodyRunner::step_interrupt(uint32_t pc,uint32_t next,uint32_t cycles){
     if(shadow){s.next_original_pc=next;return false;}
-    if(!uncounted())result.instructions.push_back({pc,next,cycles});
+    if(instruction_history && !uncounted())result.instructions.push_back({pc,next,cycles});
     if(immediate_irq){immediate_irq=false;irq.AdvanceCycles(cycles);video_update();return true;}
     s.next_original_pc=next;irq.AdvanceCycles(cycles);
     video_update();
@@ -221,6 +221,18 @@ uint32_t Mk5TaskBodyRunner::port_read(uint32_t pc,uint32_t a,unsigned width){
     }
     return v;
 }
+namespace {
+// A RAM field of 1..32 bits at bit address a (inside 0x01000000..0x01400000): the 1..3 words it spans, as one value from bit 0
+// of the first word, and the field's mask over them.
+struct RamField {size_t word;unsigned count,shift;uint64_t mask;};
+RamField ram_field(uint32_t a,unsigned width){
+    const uint32_t rel=a-0x01000000u;
+    return {rel>>4,((rel+width-1)>>4)-(rel>>4)+1,rel&15,(width==32?0xffffffffull:((1ull<<width)-1))<<(rel&15)};
+}
+uint64_t ram_bits(const std::vector<uint16_t>& ram,const RamField& f){
+    uint64_t bits=0;for(unsigned k=0;k<f.count;++k)bits|=uint64_t(ram[f.word+k])<<(16*k);return bits;
+}
+}
 uint16_t Mk5TaskBodyRunner::vram_word(uint32_t a){
     if(video)return uint16_t(video->CpuRead(a,16));
     // T-Unit CPU view of VRAM: one byte per pixel word, low byte in the data
@@ -235,7 +247,7 @@ uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign
     if(shadow && ((a>=0x01400000 && a<0x01420000) || (a>=0x01600000 && a<0x01600050) || (a>=0x01d00000 && a<0x01d00010) ||
                   (a>=0x01b00000 && a<0x01b70000)))throw TaskBodyStop::Untranslated;
     if(a>=0x01000000 && uint64_t(a)+width<=0x01400000){
-        for(unsigned b=0;b<width;++b){uint32_t at=a+b;v|=uint32_t((m.ram.at((at-0x01000000)/16)>>(at&15))&1)<<b;}
+        const auto field=ram_field(a,width);v=uint32_t((ram_bits(m.ram,field)&field.mask)>>field.shift);
     }else if(a>=0x01400000 && a<0x01420000 && !(a&15) && width==8){v=uint8_t(f.cmos.at((a-0x01400000)/16));
     }else if(main_mode && ((a>=0x01400000 && uint64_t(a)+width<=0x01420000) || (a>=0x01800000 && uint64_t(a)+width<=0x01880000))){
         // Pinned main_map: cmos_r returns the nvram word and the palette is .ram(); neither read has side effects. The CPU
@@ -310,12 +322,16 @@ uint32_t Mk5TaskBodyRunner::read(uint32_t pc,uint32_t a,unsigned width,bool sign
     if(sign && width<32 && (main_mode || boot_graph || width==8 || (s.status&0x20)) && (v&(1u<<(width-1))))v|=~((1u<<width)-1);
     (void)pc;return v;
 }
+void Mk5TaskBodyRunner::ram_store(uint32_t a,unsigned width,uint32_t v){
+    const auto field=ram_field(a,width);const uint64_t bits=(ram_bits(m.ram,field)&~field.mask)|((uint64_t(v)<<field.shift)&field.mask);
+    for(unsigned k=0;k<field.count;++k)m.ram[field.word+k]=uint16_t(bits>>(16*k));
+}
 void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v){
     if(width<1 || width>32)throw TaskBodyStop::Untranslated;
     if(shadow){   // RAM through the journal; the DMA registers draw the wide layer only; nothing else
         if(a>=0x01000000 && uint64_t(a)+width<=0x01400000){
             for(uint32_t at=a&~15u;uint64_t(at)<uint64_t(a)+width;at+=16){const uint32_t i=(at-0x01000000)/16;shadow_journal.push_back({i,m.ram[i]});}
-            for(unsigned b=0;b<width;++b){uint32_t at=a+b;auto& word=m.ram[(at-0x01000000)/16];unsigned shift=at&15;word=uint16_t((word&~(1u<<shift))|(((v>>b)&1)<<shift));}
+            ram_store(a,width,v);
             return;
         }
         if(video && a>=0x01a80000 && a<0x01a80100 && !(a&15) && (width==16 || width==32)){
@@ -325,7 +341,7 @@ void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v){
         throw TaskBodyStop::Untranslated;
     }
     if(a>=0x01000000 && uint64_t(a)+width<=0x01400000){
-        for(unsigned b=0;b<width;++b){uint32_t at=a+b;auto& word=m.ram.at((at-0x01000000)/16);unsigned shift=at&15;word=uint16_t((word&~(1u<<shift))|(((v>>b)&1)<<shift));}
+        ram_store(a,width,v);
         if(width==32 && (a==0x01051230 || a==0x01051510 || a==0x01008000) && video)
             video->FighterRamWrite(pc,a,v);
         // Word events preserve packed-byte neighbours; source semantics remain
@@ -443,7 +459,7 @@ void Mk5TaskBodyRunner::native_block(uint32_t pc){
     }
     if(s.a[15]!=sp+32)throw TaskBodyStop::Untranslated;
     if(s.reference_cycles-before>max)throw std::runtime_error("MK5 power-on subroutine exceeded its IRQ-free horizon");
-    result.instructions.push_back({pc,s.next_original_pc,s.reference_cycles-before});
+    if(instruction_history)result.instructions.push_back({pc,s.next_original_pc,s.reference_cycles-before});
     if(pc==0xffe2a930)result.normalized_dsw=uint16_t(s.a[0]);
 }
 void Mk5TaskBodyRunner::execute(){

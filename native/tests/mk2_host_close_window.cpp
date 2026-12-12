@@ -17,6 +17,7 @@ bool Mk5Window::Pump(){
     if(impl->samples>=impl->close_after)impl->closed=true;
     return !impl->closed;
 }
+void Mk5Window::Mark(Section){}
 BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
     if(impl->closed)throw std::runtime_error("input queried after window close");
     ++impl->samples;base.in01=impl->input;return base;
@@ -70,7 +71,7 @@ bool Mk5Window::Training()const{return std::getenv("MK2_TEST_TRAINING")!=nullptr
 uint64_t Mk5Window::frames()const{return impl->presentations;}
 uint64_t Mk5Window::input_events()const{return impl->samples;}
 bool Mk5Window::GraphicsValidationEnabled()const{return false;}
-std::string Mk5Window::presentation_json()const{
+std::string Mk5Window::presentation_json(bool)const{
     return "{\"test_double\":true,\"closed\":"+std::string(impl->closed?"true":"false")+
         ",\"host_samples\":"+std::to_string(impl->samples)+",\"presentations\":"+std::to_string(impl->presentations)+"}";
 }

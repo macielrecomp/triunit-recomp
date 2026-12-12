@@ -155,6 +155,7 @@ struct Frame {
             const Box& b = boxes.front();   // one moon box per page (the probe's record lookboxes)
             constexpr float kMoon = 37.5f, kReach = 105;
             const float dx = float(b.Dx(column)) - float(b.width - 1) / 2, dy = float(b.Dy(line)) - float(b.height - 1) / 2;
+            if (std::fabs(dx) >= kReach || std::fabs(dy) >= kReach) return rgb;   // d >= |dx|, |dy| (exact squares)
             const float d = std::sqrt(dx * dx + dy * dy), f = Fade(pen);
             if (d >= kReach) return rgb;
             if (c == kCloud) { const float k = 1 - d / kReach; return mix(Apply(kMoonlit, rgb, f), .5f * k * std::sqrt(k)); }

@@ -5,11 +5,13 @@
 namespace {
 constexpr uint32_t ie=0x00200000;
 constexpr uint16_t int1=2,int2=4,hi=0x200,di=0x400,wv=0x800;
-void aligned(uint32_t pc){if(pc&15)throw std::runtime_error("MK 5.0 IRQ: unaligned translated PC");}
+// The checks run at every instruction boundary and never fail in play: the throw stays out of line, so they inline.
+[[noreturn,gnu::cold,gnu::noinline]] void fail(const char* message){throw std::runtime_error(message);}
+inline void aligned(uint32_t pc){if(__builtin_expect(pc&15,0))fail("MK 5.0 IRQ: unaligned translated PC");}
 }
-void Mk5IrqController::guard()const{
-    if(memory_.ram.size()!=262144 || memory_.vram.size()!=524288 || memory_.palette.size()!=32768 || (started_ && ((cpu_.a[15]&15) || cpu_.a[15]<0x01000000 || cpu_.a[15]>0x01400000)))
-        throw std::runtime_error("MK 5.0 IRQ: invalid exclusive CPU/buffer state");
+__attribute__((always_inline)) inline void Mk5IrqController::guard()const{
+    if(__builtin_expect(memory_.ram.size()!=262144 || memory_.vram.size()!=524288 || memory_.palette.size()!=32768 || (started_ && ((cpu_.a[15]&15) || cpu_.a[15]<0x01000000 || cpu_.a[15]>0x01400000)),0))
+        fail("MK 5.0 IRQ: invalid exclusive CPU/buffer state");
 }
 void Mk5IrqController::guard_advance(uint64_t cycles)const{
     guard();

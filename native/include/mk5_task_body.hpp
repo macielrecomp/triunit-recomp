@@ -105,6 +105,7 @@ class Mk5TaskBodyRunner {
     void sla(uint32_t& r,unsigned n);void rotate(uint32_t& r,unsigned n);void addc(uint32_t& r,uint32_t v);
     void xy(uint32_t& r,uint32_t v,bool subtract);
     uint32_t read(uint32_t pc,uint32_t a,unsigned width,bool sign=true);
+    void ram_store(uint32_t a,unsigned width,uint32_t v);   // a RAM field (0x01000000..0x01400000), by word
     void write(uint32_t pc,uint32_t a,unsigned width,uint32_t v);
     uint32_t port_read(uint32_t pc,uint32_t a,unsigned width);
     uint16_t vram_word(uint32_t a);
@@ -136,4 +137,9 @@ public:
     // Host-only history retention. The live CPU, memory, device state and
     // every continuation remain untouched; qualification keeps full histories.
     Mk5DiagnosticTrim CompactDiagnostics();
+    // Host-only: the results' executed-instruction lists (TaskBodyResult::instructions). The live window reads none of
+    // them and drops them off; qualification keeps them (the default).
+    void KeepInstructionHistory(bool on){instruction_history=on;}
+private:
+    bool instruction_history=true;
 };

@@ -53,10 +53,10 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         if(collecting && rows_==height_){
             for(auto pixel:blood_cover)work[pixel]=blood_shade.Apply(work[pixel]);
             frame_shade=blood_shade;
-            complete=work;
-            if(emissive_seen)emissive_complete=emissive_work;else emissive_complete.clear();
-            if(scenery_visible)backdrop_complete=backdrop_work;
-            else backdrop_complete.clear();
+            // The finished buffers change places with the last frame's, which the next frame overwrites whole before it
+            // reads them (every line writes every pixel; the wide ones are assigned at its first line).
+            complete.swap(work);work.resize(complete.size());   // the first frame's: no last frame yet
+            if(emissive_seen)emissive_complete.swap(emissive_work);else emissive_complete.clear();
             ++frames_;last_frame_quanta_=edge.at_quanta;
             if(presentation && presentation->FighterVideo().enabled()){
                 fighter_work.Complete(frames_,fighter_complete);
@@ -70,6 +70,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                     if(!fighter_complete.backdrop.empty())fighter_complete.backdrop[pixel]=backdrop_work[pixel];
                 }
             }
+            if(scenery_visible){backdrop_complete.swap(backdrop_work);backdrop_work.resize(complete.size());}   // non-empty: the backdrop is on
+            else backdrop_complete.clear();
             if(wide_video){
                 if(wide_soft_work&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
                     mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
@@ -80,8 +82,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                 if(draw_sampler.valid && !draw_sampler.work.stain.empty()){   // F4: the stains' pictures, their place among the draws, a fade
                     draw_sampler.work.stains=wide_video->StainPictures();draw_sampler.work.stain_order=wide_video->BloodOrder();draw_sampler.work.stain_shade=blood_shade.Factor();}
                 draw_sampler.Complete(wide_video->WideLayer().book,frames_,draw_frame_,wide_video->WideContexts(),wide_video->WideFight());   // serial 0 when the frame has no record (begun before a load)
-                wide_complete=wide_work;wide_centre_=wide_centre_work;wide_audit_=wide_audit_work;wide_shift_=wide_shift_work;wide_whole_=wide_whole_work;wide_soft_=wide_soft_work;
-                if(wide_present){wide_source=wide_source_work;wide_blood=wide_blood_work;wide_look=wide_look_work;wide_emit=wide_emit_work;wide_stale=true;}
+                wide_complete.swap(wide_work);wide_centre_=wide_centre_work;wide_audit_=wide_audit_work;wide_shift_=wide_shift_work;wide_whole_=wide_whole_work;wide_soft_=wide_soft_work;
+                if(wide_present){wide_source.swap(wide_source_work);wide_blood.swap(wide_blood_work);wide_look.swap(wide_look_work);wide_emit.swap(wide_emit_work);wide_stale=true;}
             }
         }
         collecting=false;return;
@@ -108,9 +110,10 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         const auto index=row+((col+x)&511);
         const auto pixel=rows_*width_+x;
         const auto blood=presentation && enabled?presentation->BloodPixel(index):0;
-        work.at(pixel)=blood?blood:enabled?placed(memory.vram.at(index),index):0;
+        const uint16_t pen=uint16_t(memory.vram.at(index));
+        const uint32_t pen_rgb=enabled?placed(pen,index):0;   // also the backdrop's, when it holds the same pen
+        work.at(pixel)=blood?blood:pen_rgb;
         if(marks){   // an emissive pen shown (not under the blood); the HUD's kind and fade above it
-            const uint16_t pen=uint16_t(memory.vram.at(index));
             emissive_work[pixel]=enabled && !blood?uint8_t((emit&&emit.Of(pen)==mk5look23::kEmit)|(hud_line?hud.Of(pen):0)):0;
         }
         if(blood){
@@ -120,7 +123,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         if(!backdrop_work.empty()){
             const uint16_t backdrop=enabled?presentation->BackdropPixel(index):0;
             const bool scenery=(backdrop&Mk5LiveVideo::backdrop_owner) && !blood;
-            backdrop_work[pixel]=enabled?placed(backdrop&~Mk5LiveVideo::backdrop_owner,index):0;
+            const uint16_t under=uint16_t(backdrop&~Mk5LiveVideo::backdrop_owner);
+            backdrop_work[pixel]=!enabled?0:under==pen?pen_rgb:placed(under,index);
             if(scenery)backdrop_work[pixel]|=mk5stage::scenery|look.Star(backdrop);
             scenery_visible|=scenery;
         }

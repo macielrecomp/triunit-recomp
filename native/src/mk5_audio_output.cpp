@@ -76,7 +76,8 @@ struct WaveOutSink::Impl {
  ~Impl(){cleanup();}
 };
 WaveOutSink::WaveOutSink(unsigned channels,WaveOutPacket packet):impl(std::make_unique<Impl>(channels,packet)){}WaveOutSink::~WaveOutSink()=default;
-void WaveOutSink::Push(const int16_t* data,size_t count){impl->push(data,count);}void WaveOutSink::Drain(){impl->drain();}
+void WaveOutSink::Push(const int16_t* data,size_t count){
+ LARGE_INTEGER from{},to{};QueryPerformanceCounter(&from);impl->push(data,count);QueryPerformanceCounter(&to);push_ticks+=to.QuadPart-from.QuadPart;}void WaveOutSink::Drain(){impl->drain();}
 uint64_t WaveOutSink::Submitted()const{return impl->submitted;}uint64_t WaveOutSink::Completed()const{return impl->completed;}
 uint64_t WaveOutSink::Underruns()const{return impl->underruns;}
 unsigned WaveOutSink::QueueCapacityMs()const{return unsigned(impl->active_slots*impl->packet_ms);}
