@@ -582,7 +582,9 @@ point of its program where it stopped.
 |---------|--------|
 | **Linux and macOS versions** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). Today the video, input and build are Windows-only. |
 
-Already shipped, most recent first: Mortal Kombat II's lost-life red in the
+Already shipped, most recent first: the stone around the dragon medallion in
+Mortal Kombat II's Armory lit like the rest of the wall, without a darker
+rectangle (Remastered), Mortal Kombat II's lost-life red in the
 life bars without dark specks along its top edge (Remastered), Hi-Res Art prepared from the launcher
 (**PREPARE HI-RES ART**) with a queue that starts at the selected game, Mortal
 Kombat 3's widescreen sky margins drawn from the sky itself, out of focus, no

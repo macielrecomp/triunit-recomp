@@ -47,6 +47,8 @@ inline constexpr Rule kRules2[] = {
     {Look::armory, 0xffa0a480, kHeat, Span(1, 3) | Span(5, 18) | Span(20, 27) | Bits({29, 30, 34, 37, 40, 44, 47, 51, 53, 54, 56, 63})},
     {Look::armory, 0xffabeda0, kHeat, Bits({25}) | Span(31, 33) | Bits({47})},
     {Look::armory, 0xffabdba0, kHeat, Span(1, 17) | Span(19, 24) | Bits({27, 28}) | Span(31, 44) | Bits({46})},
+    // the dragon medallion's block (the key palette): its wall stone takes the room's heat; the disc (19, 48..63) stays (13/12)
+    {Look::armory, 0xffabf580, kHeat, Span(1, 18) | Span(20, 47)},
 };
 // MK3 (each key: a palette of one arena index alone, over the arena indices 0..18).
 inline constexpr Key kKeys3[] = {{0xffc3a030, Look::street}, {0xffc3bda0, Look::sunset}, {0xffcc9710, Look::graveyard}};

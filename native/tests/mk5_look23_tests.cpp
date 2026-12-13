@@ -120,7 +120,9 @@ int main() {
                                  [&](unsigned p) { return ram[p]; }, 254);
         check(armory.look == Look::armory && armory.Of(0x0523) == kTint && armory.Of(0x0501) == kHeat && armory.Of(0x053c) == kHeat && armory.Of(0x000f) == kHeat,
               "the armory's lava and room pens");
-        negative(armory.Of(0x0524) == kPlain && armory.Of(0x003f) == kPlain && armory.Of(0x0301) == kPlain, "its other pens stay");
+        negative(armory.Of(0x0524) == kPlain && armory.Of(0x003f) == kPlain, "its other pens stay");
+        check(armory.Of(0x0301) == kHeat && armory.Of(0x032f) == kHeat, "the dragon medallion's stone takes the room's heat");
+        negative(armory.Of(0x0313) == kPlain && armory.Of(0x0330) == kPlain && armory.Of(0x033f) == kPlain, "the medallion's disc stays");
         for (const auto [key, look] : {std::pair{0xffaba3c0u, Look::wasteland}, std::pair{0xffafe9b0u, Look::tower}}) {
             const auto k = Read(kKeys2, kRules2, [key](unsigned s) -> uint32_t { return s == 0 ? kClear2 : s == 4 ? key : 0; }, rom, [&](unsigned p) { return ram[p]; }, 254);
             check(k.look == look && k.Of(0x003f) == kRamp && k.Of(0x0402) == kRamp, "the wasteland's and the tower's sky pens");
