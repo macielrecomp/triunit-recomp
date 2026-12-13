@@ -158,7 +158,8 @@ inline float ShadowOver(const PieceFrame& p,unsigned width,unsigned height,int q
     return cover;
 }
 // The blocks' colour over `under` (colour, 0..1, as the 4x picture holds it) at a pixel of the 8x frame: those among the
-// writers of the pixel's 3x3 neighbourhood at 1x whose rank is not below the pixel's own writer's, in their ranks' order,
+// writers of the pixel's 3x3 neighbourhood at 1x whose rank is not below the pixel's own writer's, in their writer words'
+// order (rank, then place: the shader's; two HUD letters of one rank with different fades overlap in their outlines),
 // each picture's colour times its place's dim / 256. sample(place, x, y): the place's picture at that point, premultiplied
 // BGRA. True when a block reached the pixel.
 template<class Sample>
@@ -166,15 +167,15 @@ bool PiecesOver(const PieceFrame& p,unsigned width,unsigned height,int qx,int qy
     const int x=qx/int(large_scale),y=qy/int(large_scale);
     if(x<0||y<0||x>=int(width)||y>=int(height))return false;
     const uint32_t own=p.writers[size_t(y)*width+x]>>16;
-    uint32_t chosen[9],ranks[9];int n=0;
+    uint32_t chosen[9],words[9];int n=0;
     for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
         const int cx=x+dx,cy=y+dy;
         if(cx<0||cy<0||cx>=int(width)||cy>=int(height))continue;
         const uint32_t w=p.writers[size_t(cy)*width+cx],index=w&0xffff,rank=w>>16;
         if(!index||rank<own||std::find(chosen,chosen+n,index)!=chosen+n)continue;
         int j=n++;
-        for(;j>0&&ranks[j-1]>rank;--j){chosen[j]=chosen[j-1];ranks[j]=ranks[j-1];}
-        chosen[j]=index;ranks[j]=rank;
+        for(;j>0&&words[j-1]>w;--j){chosen[j]=chosen[j-1];words[j]=words[j-1];}
+        chosen[j]=index;words[j]=w;
     }
     bool reached=false;
     for(int k=0;k<n;++k){
