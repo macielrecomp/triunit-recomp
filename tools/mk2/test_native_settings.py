@@ -123,6 +123,8 @@ class NativeSettingsTests(unittest.TestCase):
         event={'audio_underrun_sample':3840,'producer_gap_ms':125}
         text=json.dumps(event)+'\n'+json.dumps(observed)+'\n'
         self.assertEqual(native.diagnostic_output(text),(observed,[event]))
+        hitch='{"hitch_frame":61,"work_ms":31.56,"game":31.32,"mhz":2975}\n'   # stderr, merged: even inside a stdout line
+        self.assertEqual(native.diagnostic_output(hitch+text[:5]+hitch+text[5:]),(observed,[event]))
         for invalid in ('unexpected\n'+json.dumps(observed),json.dumps(observed),
                         json.dumps({'audio_underrun_sample':-1,'producer_gap_ms':0})+'\n'+json.dumps(observed),
                         text+json.dumps(observed)):

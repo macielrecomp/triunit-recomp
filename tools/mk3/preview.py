@@ -28,6 +28,7 @@ CMOS_PROFILE=ROOT/'build/native/mk3-native/profiles/player'   # own profile: not
 EDITIONS={'original':{'MK1_CRT_PRESET':'off','MK1_SCALEFX':'0','MK1_BEZEL':'1'},
           'remastered':{'MK1_CRT_PRESET':'bvm-1080','MK1_SCALEFX':'100','MK1_BEZEL':'1'}}
 UNDERRUN=re.compile(r'\{"audio_underrun_sample":\d+,"producer_gap_ms":\d+\}\r?\n?')
+HITCH=re.compile(r'\{"hitch_frame":[^{}]*\}\r?\n?')   # the window's stderr record of a frame over 25 ms (issue #28)
 LIBRARIES=['-l'+n for n in ('bcrypt','user32','gdi32','winmm','d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid')]
 
 
@@ -63,10 +64,10 @@ class Preview:
         if window_env is not None:env.update(window_env)
         run=q.command([self.exe,ROOT/'roms/mk3',reference.SEED,self.temp/'gfx.txt',*map(str,options)],self.temp,cwd=cwd,env=env,
                       timeout=timeout,output_limit=output_limit)
-        # mk5_audio_output writes its underrun records (with their CRLF) to std::clog, merged here: one can land inside a
-        # stdout line
+        # mk5_audio_output writes its underrun records (with their CRLF) to std::clog and the window its hitch records to
+        # stderr, merged here: one can land inside a stdout line
         lines=[];underruns=[u.strip() for u in UNDERRUN.findall(run['stdout'])]
-        for l in UNDERRUN.sub('',run['stdout']).splitlines():
+        for l in HITCH.sub('',UNDERRUN.sub('',run['stdout'])).splitlines():
             if not l.startswith('{'):continue
             try:lines.append(json.loads(l))
             except ValueError as e:raise RuntimeError(f'preview output line is not JSON ({e}): {l[:300]!r}') from None

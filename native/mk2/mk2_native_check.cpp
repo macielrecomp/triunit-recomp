@@ -215,6 +215,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
             }
         }
         if (window) {
+            window->Mark(Mk5Window::kGame);   // work sections (issue #28): the emulation up to this raster; Present adds compose
             if(cmos_host||cmos_live||test_switch) {
                 if(!pump_host(94875+uint64_t(edge.scanline_events-1)*6325))return;
             } else if (!window->Pump()) throw std::runtime_error("native diagnostic window closed");
@@ -265,7 +266,9 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
         if(cmos_live) {
             auto continuation=mk2::RunValidLiveHost(program,draw,*machine,[&](uint64_t tick) {
                 ++provider_requests;
+                window->Mark(Mk5Window::kGame);
                 if(pump_host(tick)) {last_host_input=window->Inputs({0xffffffffu,0xffffffffu}).in01;last_host_input_tick=tick;}
+                window->Mark(Mk5Window::kInput);
                 if(!speculating)replay.Observe(tick,last_host_input);
                 return last_host_input;
             },draw.ready.cycles+mk2::live_detail::kRequestCycles);
@@ -281,11 +284,14 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
                 if(!hold_frames) {
                     const auto target=continuation.State().ready.cycles+mk2::live_detail::kRequestCycles;
                     continuation=mk2::ResumeValidLiveHost(program,std::move(continuation),*machine,target);
+                    window->Mark(Mk5Window::kGame);
                     for(const auto request:window->TakeStateRequests())state_request(request,continuation);
+                    window->Mark(Mk5Window::kOther);
                     continue;
                 }
                 for(const auto real=scanout.frames();!stop_requested && scanout.frames()==real;)
                     continuation=mk2::ResumeValidLiveHost(program,std::move(continuation),*machine,frame_end());
+                window->Mark(Mk5Window::kGame);
                 for(const auto request:window->TakeStateRequests())state_request(request,continuation);
                 if(stop_requested)break;
                 // The next frame with the same live inputs: shown, never heard nor recorded, then undone.
@@ -293,10 +299,13 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
                 const auto fields=[&](auto& a){mk2::state::Session(a,continuation,*machine,scanout,live_audio);};
                 const auto host=std::make_tuple(raster_tick,last_host_input,last_host_input_tick,provider_requests);
                 ahead.Save(fields);speculating=true;mk5hitbox::strikes.clear();   // the shown frame's own
+                window->Mark(Mk5Window::kOther);
                 for(const auto real=scanout.frames();!stop_requested && scanout.frames()==real;)
                     continuation=mk2::ResumeValidLiveHost(program,std::move(continuation),*machine,frame_end());
+                window->Mark(Mk5Window::kGame);
                 ahead.Load(fields);speculating=false;
                 std::tie(raster_tick,last_host_input,last_host_input_tick,provider_requests)=host;
+                window->Mark(Mk5Window::kOther);
             }
             continuation.ValidateBoundary(program,*machine);live_boundary_validated=true;
             return continuation.State().ready;

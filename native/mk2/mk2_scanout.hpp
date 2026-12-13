@@ -322,14 +322,14 @@ public:
                 out[x]=rgb;
                 if(!shown)continue;
                 const auto blood=enabled?video.BloodPixel(row+at):0;
-                uint8_t moon=0;
-                shown[x]=blood?blood:look_&&enabled?Look(video.moons,pens[at]&0x7fff,rgb,page_line,int(at),&moon):rgb;
+                uint8_t moon=0;const bool looked=!blood&&look_&&enabled;   // Look is a function of the pen here: the backdrop reuses it
+                shown[x]=looked?Look(video.moons,pens[at]&0x7fff,rgb,page_line,int(at),&moon):blood?blood:rgb;
                 if(glow&&moon)glow[x]=moon==2;
                 if(blood){blood_cover_.push_back(first+x);shade_.Cover(video.BloodPen(row+at),video.BloodFloor(row+at),palette);}
                 if(behind) {
                     const uint16_t pen=enabled?video.BackdropPixel(row+at):0;
                     const bool scenery=(pen&BootVideo::backdrop_owner) && !blood;
-                    const uint32_t bg=!enabled?0:(look_?Look(video.moons,pen&0x7fff,ExpandRgb555(palette[pen&0x7fff]),page_line,int(at)):ExpandRgb555(palette[pen&0x7fff]))&0xffffff;
+                    const uint32_t bg=!enabled?0:(look_?looked&&(pen&0x7fff)==(pens[at]&0x7fff)?shown[x]:Look(video.moons,pen&0x7fff,ExpandRgb555(palette[pen&0x7fff]),page_line,int(at)):ExpandRgb555(palette[pen&0x7fff]))&0xffffff;
                     behind[x]=bg|(scenery?mk5stage::scenery:0);
                     scenery_seen|=scenery;
                 }

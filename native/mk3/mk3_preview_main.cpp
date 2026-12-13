@@ -479,6 +479,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             const uint16_t now[3] = {p.in0, p.in1, p.in2};
             for (int k = 0; k < 3; ++k) if (now[k] != last_in[k]) { ++input_changes; last_in[k] = now[k]; }
             b.o.ports[0] = p.in0; b.o.ports[1] = p.in1; b.o.ports[3] = p.in2;
+            window->Mark(Mk5Window::kInput);
         };
         const auto show = [&](const mk3::Scanout& s, bool scenery) {
             shown = layer2 ? s.presentation : s.frame;   // Remastered: with the floor blood
@@ -503,6 +504,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 ahead = 3;
                 if (hashes) std::printf("{\"ahead\":%llu,\"rgb\":\"%016llx\"}\n", (unsigned long long)s.frames, (unsigned long long)HashRgb(s.frame));
                 if (!window) return;
+                window->Mark(Mk5Window::kGame);
                 if (!window->Pump()) { stop = closed = true; return; }
                 show(s, layer2 && std::any_of(s.backdrop.begin(), s.backdrop.end(), [](uint32_t v) { return (v & mk3::Scanout::kSceneryRgb) != 0; }));
                 return;
@@ -524,6 +526,9 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 else audio.Feed(audio.SourceSamples(), block, n);
                 consumed += n;
             }
+            // Work sections (issue #28): the emulation and its audio up to here (the sink's Push is carved out as audio);
+            // the frame's bookkeeping below is other; Present adds compose.
+            if (window) window->Mark(Mk5Window::kGame);
             // Observation histories only (bus/IRQ/ADSP logs); nothing in the emulation reads them back.
             scan_dcs();
             if (census_on) census.CpuWrites(b.s.writes);
@@ -718,6 +723,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                         s.pens[size_t(y + mk3::Scanout::kTop) * mk3::Scanout::kWidth + size_t(x + mk3::Scanout::kLeft)];
 
             if (window) {
+                window->Mark(Mk5Window::kOther);
                 if (!window->Pump()) { stop = closed = true; return; }
                 if (!run_ahead) show(s, flagged != 0);
                 for (const auto r : window->TakeStateRequests())
@@ -748,7 +754,8 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 state_requests.clear();
                 for (const auto r : requests) state_request(r);
                 if (ahead == 1) { ahead_state.Save(ahead_fields); ahead = 2; mk5hitbox::strikes.clear(); }   // the shown frame's own
-                else if (ahead == 3) { ahead_state.Load(ahead_fields); ahead = 0; if (window) poll(); }
+                else if (ahead == 3) { ahead_state.Load(ahead_fields); ahead = 0; if (window) { window->Mark(Mk5Window::kOther); poll(); } }
+                if (window) window->Mark(Mk5Window::kOther);
             }
             if (ahead >= 2) { ahead_state.Load(ahead_fields); ahead = 0; }   // closed during the speculative frame
         } catch (const std::runtime_error& e) { frontier = e.what(); }

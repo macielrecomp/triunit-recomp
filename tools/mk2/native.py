@@ -11,6 +11,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -277,6 +278,8 @@ def environment(settings=None):
 
 
 def diagnostic_output(text):
+    # The window's hitch records (issue #28: a frame over 25 ms, on stderr, merged) are timing, not diagnostics.
+    text=re.sub(r'\{"hitch_frame":[^{}]*\}\r?\n?','',text)
     rows=[json.loads(line) for line in text.splitlines() if line.strip()]
     if (not rows or not isinstance(rows[-1],dict) or rows[-1].get('scope') not in
         ('mk2-native-first-draw-check','mk2-native-translated-continuation-check','mk2-native-host-controls-check','mk2-native-cmos-boot-check','mk2-native-cmos-startup-check','mk2-native-cmos-draw-check','mk2-native-cmos-host-check')):
