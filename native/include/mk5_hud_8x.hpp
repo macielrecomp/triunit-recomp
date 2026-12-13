@@ -311,8 +311,11 @@ inline uint64_t PlaceHudMask(const std::vector<uint8_t>& mask,unsigned width,uns
         for(size_t i=0;i<band;++i){m.mask[i]=mask[i]&0xfe;if(colours)m.shown[i]=face_colour(i);}}
     // MK2's frame art has notches of 1 to 3 px in its top and bottom rows (the scenery shows through); styled, their edges
     // round into drops. The Remastered bar is whole (the user's report of 11/12): such a gap, frame on both sides in its row
-    // and above or below each pixel, is the frame's.
-    std::vector<uint8_t> notch;
+    // and above or below each pixel, is the frame's. Its lost bar's art has darker pixels in its top row (a kept pen; the
+    // game's 520000 row with 420000 specks, hidden by the life above them) that stayed 4x in the bright gradient (the
+    // user's report of 13/12): a kept pixel under the frame with a bar right below it is that bar's (a name's outline has
+    // a letter below).
+    std::vector<uint8_t> notch;   // a pixel's kind in place of its mask's, 0: the mask's
     if(game==2){notch.assign(band,0);
         const auto frame=[&](size_t i){return (mask[i]>>1&7)==kHudFrame;};
         for(unsigned y=0;y<rows;++y)for(unsigned a=1,b;a+1<width;a=b+1){
@@ -321,9 +324,11 @@ inline uint64_t PlaceHudMask(const std::vector<uint8_t>& mask,unsigned width,uns
             while(b<width&&!(mask[r+b]&0x0e))++b;
             if(b-a>3||b>=width||!frame(r+b))continue;
             bool held=true;for(unsigned x=a;x<b;++x)held&=(y>0&&frame(r-width+x))||(y+1<rows&&frame(r+width+x));
-            if(held)std::fill(notch.begin()+ptrdiff_t(r+a),notch.begin()+ptrdiff_t(r+b),uint8_t(1));
-        }}
-    const auto kind=[&](size_t i){return !notch.empty()&&notch[i]?unsigned(kHudFrame):unsigned(mask[i]>>1&7);};
+            if(held)std::fill(notch.begin()+ptrdiff_t(r+a),notch.begin()+ptrdiff_t(r+b),uint8_t(kHudFrame));
+        }
+        for(size_t i=width;i+width<band;++i){const unsigned below=mask[i+width]>>1&7;
+            if((mask[i]>>1&7)==kHudKept&&frame(i-width)&&(below==kHudLife||below==kHudLost||below==kHudRun))notch[i]=uint8_t(below);}}
+    const auto kind=[&](size_t i){return !notch.empty()&&notch[i]?unsigned(notch[i]):unsigned(mask[i]>>1&7);};
     const auto bar=[](unsigned k){return k==kHudLife||k==kHudLost||k==kHudRun;};
     // The patches (pass 1), each kind's rows in them; then the gradients' rows: a bar kind's in the frame, a face's or
     // timer's over the patches whose same kind shares a row with it (its line of text); then the pictures (pass 2).

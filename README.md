@@ -582,7 +582,8 @@ point of its program where it stopped.
 |---------|--------|
 | **Linux and macOS versions** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). Today the video, input and build are Windows-only. |
 
-Already shipped, most recent first: Hi-Res Art prepared from the launcher
+Already shipped, most recent first: Mortal Kombat II's lost-life red in the
+life bars without dark specks along its top edge (Remastered), Hi-Res Art prepared from the launcher
 (**PREPARE HI-RES ART**) with a queue that starts at the selected game, Mortal
 Kombat 3's widescreen sky margins drawn from the sky itself, out of focus, no
 dark line at the margin seams under the 4x filter, the light behind the Dead Pool's air

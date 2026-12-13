@@ -309,6 +309,16 @@ int main(){
           const auto placed=[&](uint8_t game){HudPictures p;PieceFrame u;return std::pair{PlaceHudMask(f,W,H,shown,none,game,p,u,true),u.writers};};
           const auto [n2,w2]=placed(2);const auto [n3,w3]=placed(3);
           need(n3==23&&n2==26&&w2[12*W+23]&&!w2[12*W+29]&&!w2[12*W+34]&&!w3[12*W+23],"MK2: a frame's 3 px notch is filled; a wider gap, a hole and MK3's are not");}
+         // MK2: the lost bar's own darker pixels in its top row (kept, under the frame, the bar below) are the bar's: one
+         // patch; a kept pixel with a letter below (a name's outline) and MK3's stay the game's.
+         {std::vector<uint8_t> f(mask.size(),0);std::vector<uint32_t> lit(shown.size(),0xffffffu);
+          for(unsigned x=20;x<36;++x){f[11*W+x]=byte(kHudFrame,15);f[12*W+x]=f[13*W+x]=byte(kHudLost,15);}
+          for(const unsigned x:{24u,25u,27u})f[12*W+x]=byte(kHudKept,15);
+          f[12*W+31]=byte(kHudKept,15);f[13*W+31]=byte(kHudFace,15);
+          const auto placed=[&](uint8_t game){HudPictures p;PieceFrame u;PlaceHudMask(f,W,H,lit,none,game,p,u,true);return u;};
+          const auto u2=placed(2),u3=placed(3);const auto bar2=u2.writers[12*W+20];
+          need(bar2>>16==kPieceTop-2&&u2.writers[12*W+24]==bar2&&u2.writers[12*W+25]==bar2&&u2.writers[12*W+27]==bar2&&u2.writers[12*W+31]!=bar2&&
+               u3.writers[12*W+24]!=u3.writers[12*W+20],"MK2: the lost bar's dark specks under the frame are the bar's; a name's outline and MK3's are not");}
          // MK3's antialiased font: a face pixel under 60% of its patch's brightest stays the game's (kept), seen by the
          // memo too; a fade (every colour darker alike) keeps the picture.
          {HudPictures st6;PieceFrame a,b,c;const auto saved=shown;
