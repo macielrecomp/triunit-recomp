@@ -686,7 +686,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
                           "native/src/mk5_scanout.cpp", "native/src/mk5_irq.cpp", "native/src/mk5_program.cpp"],
                           ["-fno-access-control", "-lbcrypt"], [str(mk1_roms)]))
         from tools.mk3 import roms as mk3_roms   # the ROM_LOAD32_BYTE "video" rows (tools/mk3/reference_dma.py)
-        mk3_graphics = [(ROOT / "roms/mk3" / row["path"], row["offset_bytes"], row["size"]) for row in mk3_roms.definition() if row["region"] == "video"]
+        mk3_graphics = [(ROOT / "roms/mk3" / row["path"], row["offset_bytes"], row["size"]) for row in mk3_roms.definition() if row["region"] == "video"] if mk3_roms.SOURCE.is_file() else []   # the MAME driver (local only)
         if mk3_graphics and all(path.is_file() for path, _, _ in mk3_graphics) and (ROOT / "roms/mk3/mk321u54.bin").is_file():
             (scratch / "mk3-gfx.txt").write_text("".join(f"{o} {s} {p}\n" for p, o, s in mk3_graphics), encoding="utf-8")
             cases.append(("mk3-remastered-blood", ["native/tests/mk3_remastered_blood_tests.cpp",
