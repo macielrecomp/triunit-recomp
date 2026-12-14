@@ -20,6 +20,13 @@ template<class Integer> inline Integer ProfilePresentationValue(const std::strin
     return value;
 }
 inline void ValidateProfilePresentation(const std::string& json,bool clean_host_stop,bool validate_pixels) {
+#ifndef _WIN32
+    // SDL presenter (mk5_window_sdl.cpp): no GPU pixel validation and no HRESULT; the session must have been shown.
+    (void)validate_pixels;
+    if(json.find("\"renderer\":\"SDL_GPU-")==std::string::npos ||
+       (!clean_host_stop && !ProfilePresentationValue<uint64_t>(json,"displayed_frames")))
+        throw std::runtime_error("native profile shared SDL_GPU presentation failed or is incomplete");
+#else
     const auto frames=ProfilePresentationValue<uint64_t>(json,"gpu_validation_frames");
     const auto fighter_frames=ProfilePresentationValue<uint64_t>(json,"bicubic_fighter_validation_frames");
     if(json.find("\"renderer\":\"D3D12-DXGI-flip\"")==std::string::npos ||
@@ -30,4 +37,5 @@ inline void ValidateProfilePresentation(const std::string& json,bool clean_host_
        (!clean_host_stop && !ProfilePresentationValue<uint64_t>(json,"displayed_frames")) ||
        int32_t(ProfilePresentationValue<int64_t>(json,"last_present_hresult"))<0)
         throw std::runtime_error("native profile shared DX12 presentation failed or is incomplete");
+#endif
 }
