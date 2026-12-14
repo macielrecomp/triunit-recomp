@@ -530,16 +530,21 @@ def validate_headless(game, audio):
 
 
 # Off Windows: the fast cases and the hand-written TUs that still include windows.h (plan units 4-7 port them; a
-# not-ported TU that starts to compile fails the portable-units case, so the list only shrinks), and the TUs that
-# include the generator's output (made only on the user's machine, from the ROM: either outcome).
+# not-ported TU that starts to compile fails the portable-units case, so the list only shrinks). The TUs that include
+# the generator's output (made only on the user's machine, from the ROM) are left out by tools.setup.paths' rule.
 NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "backend", "setup-queue", "mk3-launcher",
                     "launcher-selection", "launcher-art", "operator-ui", "mk3-operator"}
 NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_backend.cpp", "launcher_main.cpp",
                     "launcher_operator.cpp", "launcher_renderer.cpp", "mk2_native_starter.cpp", "renderer_contract.cpp")} | {
                     "native/mk2/mk2_native_check.cpp", "native/mk2/mk2_profile.cpp", "native/src/mk5_audio_output.cpp",
                     "native/src/mk5_boot_flow_cli.cpp", "native/src/mk5_window.cpp"}
-FROM_GENERATOR_UNITS = {"native/mk2/mk2_adsp.cpp", "native/mk2/mk2_task_batch.cpp", "native/mk3/mk3_adsp.cpp",
-                        "native/src/mk5_main_loop.cpp", "native/src/mk5_task_body.cpp"}
+
+
+def generated_games(sources):
+    """The games whose generator output (made from the user's ROM; tools.setup.paths) these C++ sources include."""
+    from tools.setup import paths
+    found = {x.decode() for source in sources for x in paths.INCLUDE.findall((ROOT / source).read_bytes())}
+    return {game for game in ("mk1", "mk2", "mk3") if found & paths.generated_names(game)}
 
 
 def portable_units(flags, scratch, env):
@@ -550,7 +555,7 @@ def portable_units(flags, scratch, env):
     extra = ["-Wno-unused-parameter", "-Wno-missing-field-initializers", "-pthread", *SDL_FLAGS,
              *("-I" + str(ROOT / "native" / folder) for folder in ("audio", "mk2", "mk3"))]
     wrong = {}
-    names = [n for n in names if not n.startswith("native/tests/") and n not in FROM_GENERATOR_UNITS]
+    names = [n for n in names if not n.startswith("native/tests/") and not generated_games([n])]
     for name in names:
         result = command(flags + extra + ["-fsyntax-only", str(ROOT / name)], scratch, env=env, parallel_cpp=False)
         if result["passed"] == (name in NOT_PORTED_UNITS):
@@ -699,10 +704,11 @@ def fast(cc, sanitizer, scratch, graphics=False):
         cases.append(("sdl-seam", ["native/tests/platform_sdl_probe.cpp", *PLATFORM_SOURCES.values()],
                       [*SDL_FLAGS, "-pthread", *SDL_LIBRARIES], []))
         rows.append(portable_units(flags, scratch, env))
-    roms = str(ROOT / "roms")   # CI has no ROM: a case that reads one is skipped without it
-    rows += [{"name": c[0], "skipped": "needs the user's ROM"} for c in cases
-             if any(a.startswith(roms) and not Path(a).exists() for a in c[3])]
-    cases = [c for c in cases if not any(a.startswith(roms) and not Path(a).exists() for a in c[3])]
+    roms = str(ROOT / "roms")   # CI has no ROM: a case that reads one, or compiles the generator's output, waits for it
+    no_rom = [c[0] for c in cases if any(a.startswith(roms) and not Path(a).exists() for a in c[3])
+              or any(not any((ROOT / "roms" / game).glob("*")) for game in generated_games(c[1]))]
+    rows += [{"name": name, "skipped": "needs the user's ROM"} for name in no_rom]
+    cases = [c for c in cases if c[0] not in no_rom]
     for name, sources, extra, arguments in cases:
         exe = scratch / (name + ".exe")
         build = command(flags + [str(ROOT / path) for path in sources] + extra
