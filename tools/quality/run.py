@@ -9,6 +9,8 @@ import importlib.util
 import json
 import os
 import platform
+import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -25,6 +27,8 @@ STAGE = ROOT / "build/native/quality"
 CURRENT = "tools/mk1/product"
 PRODUCT = ROOT / "build/native/manual-temporary-8-20261025/product"
 VALIDATED_CC_PATH = Path("C:/msys64/mingw64/bin/g++.exe")   # the toolchain the routes were validated with
+SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+EXE = ".exe" if SYSTEM == "windows" else ""
 
 
 def mingw64(path):
@@ -38,9 +42,20 @@ def mingw64(path):
 
 def compiler_candidates():
     """Where the user's g++ is looked for, in order: TRIUNIT_CXX, MSYS2 MINGW64 (the validated toolchain), MSYS2 UCRT64
-    (what msys2.org installs by default), then every folder on PATH."""
+    (what msys2.org installs by default), then every folder on PATH. Linux and macOS: TRIUNIT_CXX, then g++ and clang++
+    on PATH; macOS also the Xcode clang++ (xcrun -f clang++)."""
     explicit = os.environ.get("TRIUNIT_CXX")
     found = [Path(explicit)] if explicit else []
+    if SYSTEM != "windows":
+        found = [Path(shutil.which(explicit) or explicit)] if explicit else []
+        found += [Path(p) for p in map(shutil.which, ("g++", "clang++")) if p]
+        if SYSTEM == "macos":
+            try:
+                xcode = subprocess.run(["xcrun", "-f", "clang++"], capture_output=True, text=True, timeout=30).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                xcode = ""
+            found += [Path(xcode)] if xcode else []
+        return list(dict.fromkeys(found))
     found += [VALIDATED_CC_PATH, VALIDATED_CC_PATH.parents[2] / "ucrt64/bin/g++.exe"]
     found += [Path(folder.strip('"')) / "g++.exe" for folder in os.environ.get("PATH", "").split(os.pathsep)
               if Path(folder.strip('"')).is_absolute()]
@@ -48,7 +63,10 @@ def compiler_candidates():
 
 
 def find_compiler():
-    """The first candidate that is a 64-bit MinGW-w64 g++. None: the validated location, reported as not found."""
+    """The first candidate that is a 64-bit MinGW-w64 g++ (elsewhere: an existing file). None: the validated location
+    (elsewhere /usr/bin/g++), reported as not found."""
+    if SYSTEM != "windows":
+        return next((p.absolute() for p in compiler_candidates() if p.is_file()), Path("/usr/bin/g++"))
     for path in compiler_candidates():
         if path.is_file() if path == VALIDATED_CC_PATH else mingw64(path):
             return path
@@ -96,9 +114,12 @@ def scratch_tree():
 
 
 def process_metrics(process):
-    """Windows counters for this process only; no heap/leak claims."""
+    """Windows counters for this process only; no heap/leak claims. POSIX: the wait4 rusage of the reaped root (its
+    peak includes the descendants it waited for)."""
     if os.name != "nt":
-        return {}
+        usage = getattr(process, "rusage", None)
+        return {} if usage is None else {"peak_working_set_bytes": usage.ru_maxrss * (1 if SYSTEM == "macos" else 1024),
+                                         "cpu_seconds": usage.ru_utime + usage.ru_stime}
     from ctypes import wintypes as w
 
     class Memory(ctypes.Structure):
@@ -124,8 +145,35 @@ def process_metrics(process):
     return result
 
 
+# Compiler arguments the build lists write for Windows, and what each other system links instead (the Windows lists stay
+# exactly as written: same commands, same executables). SDL3 and the macOS frameworks join in F3.
+WINDOWS_ONLY = {"-municode", "-mwindows", "-Wl,--no-insert-timestamp", *("-l" + name for name in (
+    "bcrypt", "user32", "gdi32", "winmm", "d3d12", "dxgi", "d3dcompiler", "dxguid", "windowscodecs", "ole32", "uuid",
+    "shell32", "xinput9_1_0", "mfreadwrite", "mfplat", "mfuuid", "xaudio2_9"))}
+LINK = {"linux": dict(static=["-static-libstdc++", "-static-libgcc"], libraries=["-lpthread", "-ldl", "-lm"]),
+        "macos": dict(static=[], libraries=[])}   # Apple allows no full -static: libc and libc++ stay dynamic
+COMPILE_ONLY = {"-c", "-S", "-E", "-M", "-MM", "-fsyntax-only"}
+
+
+def for_system(args):
+    """A compiler command written for Windows, for this system: unchanged on Windows; elsewhere without the Windows-only
+    arguments, with -static as the system allows it and, when the command links, the system libraries last."""
+    if SYSTEM == "windows":
+        return args
+    text = [str(value) for value in args]
+    links = "-o" in text and not COMPILE_ONLY.intersection(text)
+    out = []
+    for value, name in zip(args, text):
+        if name in WINDOWS_ONLY or (name == "-s" and SYSTEM == "macos"):   # Apple's ld: -s is obsolete
+            continue
+        out += (LINK[SYSTEM]["static"] if links else []) if name == "-static" else [value]
+    return out + (LINK[SYSTEM]["libraries"] if links else [])
+
+
 class ProcessJob:
     """Keep descendants owned after their root exits; close kills the whole job."""
+    popen = {"creationflags": 4}  # CREATE_SUSPENDED
+
     def __init__(self):
         from ctypes import wintypes as w
 
@@ -158,6 +206,15 @@ class ProcessJob:
         if not self.kernel.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
             self.kernel.CloseHandle(self.handle)
             raise ctypes.WinError(ctypes.get_last_error())
+
+    def poll(self, process):
+        return process.poll()
+
+    def wait(self, process, timeout):
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
 
     def assign(self, process):
         if not self.kernel.AssignProcessToJobObject(self.handle, ctypes.c_void_p(int(process._handle))):
@@ -232,6 +289,60 @@ class ProcessJob:
             self.kernel.CloseHandle(self.handle)
 
 
+class ProcessGroup:
+    """POSIX counterpart of ProcessJob, same interface: the child starts in its own session (a new process group), so its
+    descendants stay owned after it exits; close kills the whole group. Peak memory comes from the root's wait4 rusage,
+    which includes the descendants it waited for (cc1plus under the g++ driver)."""
+    popen = {"start_new_session": True}
+
+    def __init__(self):
+        import resource
+        # No core dumps (AGENTS.md: no heavy test files); children inherit the soft limit.
+        resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+        self.process = self.usage = None
+
+    def assign(self, process):
+        self.process = process
+
+    def resume(self, process):
+        pass   # start_new_session places the child in its group before it executes anything
+
+    def poll(self, process):
+        if process.returncode is None:
+            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            if pid:
+                process.returncode, self.usage = os.waitstatus_to_exitcode(status), usage
+                process.rusage = usage
+        return process.returncode
+
+    def wait(self, process, timeout):
+        time.sleep(timeout / 5)
+
+    def active(self):
+        try:
+            os.killpg(self.process.pid, 0)
+            return 1   # at least one member; POSIX gives no count
+        except ProcessLookupError:
+            return 0
+
+    def peak(self):
+        return self.usage.ru_maxrss * (1 if SYSTEM == "macos" else 1024)   # bytes on macOS, KiB on Linux
+
+    def close(self):
+        if self.process is None:
+            return
+        try:
+            if self.active():   # an empty group's id may already belong to someone else
+                os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 10
+        while self.poll(self.process) is None or self.active():   # the root stays a group member until reaped
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Owned process group did not become empty")
+            time.sleep(0.025)
+
+
 def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_LIMIT, *, unset_env=(), parallel_cpp=True):
     """Bound output in memory and reap the owned process tree on timeout."""
     if not WARNINGS_AS_ERRORS:
@@ -244,6 +355,8 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
         selected = route(args)
         if selected is not None:
             return build(**selected, scratch=scratch, env=env, timeout=timeout)
+    if args and Path(str(args[0])).name.lower().startswith(("g++", "clang++", "c++", "ccache")):
+        args = for_system(args)
     started = time.perf_counter()
     chunks = deque()
     size = 0
@@ -266,15 +379,12 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
     if env:
         environment.update(env)
     try:
-        if os.name == "nt":
-            job = ProcessJob()
+        job = ProcessJob() if os.name == "nt" else ProcessGroup()
         process = subprocess.Popen(list(map(str, args)), cwd=ROOT if cwd is None else cwd, env=environment,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT,
-                                   creationflags=4 if job else 0)  # CREATE_SUSPENDED
-        if job:
-            job.assign(process)
-            job.resume(process)
+                                   stderr=subprocess.STDOUT, **job.popen)
+        job.assign(process)
+        job.resume(process)
 
         def read_output():
             nonlocal size, discarded
@@ -288,17 +398,14 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
 
         reader = threading.Thread(target=read_output, daemon=True)
         reader.start()
-        while process.poll() is None:
+        while job.poll(process) is None:
             metrics.update(process_metrics(process))
             if time.perf_counter() - started > timeout:
                 result["timed_out"] = True
                 break
-            try:
-                process.wait(timeout=0.05)
-            except subprocess.TimeoutExpired:
-                pass
+            job.wait(process, 0.05)
         # A root that exits while leaving children behind must not pass.
-        if job and not result["timed_out"]:
+        if not result["timed_out"]:
             # ASan's symbolizer can finish just after the instrumented root.
             # Require normal shutdown within a bounded grace, then still fail
             # and terminate any surviving descendant (never ignore it).
@@ -359,7 +466,7 @@ def negative_control_detected(result, sanitizer):
     if (not isinstance(code, int) or code == 0 or result.get("error")
             or result.get("cleanup_error") or result.get("timed_out")
             or result.get("descendants_after_exit", 0)
-            or (os.name == "nt" and result.get("owned_job_empty") is not True)):
+            or result.get("owned_job_empty") is not True):
         return False
     if sanitizer == "undefined":
         return code in (3221225501, -4)  # Windows illegal instruction / POSIX SIGILL.

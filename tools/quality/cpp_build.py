@@ -30,7 +30,10 @@ MSYS_CCACHE = q.DEFAULT_CC.parent / 'ccache.exe'   # the user's own toolchain: p
 
 def ccache_tool():
     """The pinned project ccache (--setup), else the one installed with the user's MSYS2 g++, else None (nothing is
-    downloaded by a build)."""
+    downloaded by a build). Linux and macOS: the ccache on PATH (resolved: Homebrew installs a link)."""
+    if q.SYSTEM != 'windows':
+        found = shutil.which('ccache')
+        return Path(found).resolve() if found else None
     return CCACHE if CCACHE.is_file() else MSYS_CCACHE if MSYS_CCACHE.is_file() else None
 on_unit = None   # optional callable(done, total) after each unit compiles (setup --progress)
 MAX_WORKERS = 32
@@ -42,6 +45,16 @@ BYTES_MEMORY = 0.3
 
 
 def available_memory():
+    if q.SYSTEM != 'windows':
+        try:   # Linux: MemAvailable counts the reclaimable page cache, as Windows' available memory does
+            with open('/proc/meminfo') as rows:
+                return next(int(row.split()[1]) << 10 for row in rows if row.startswith('MemAvailable:'))
+        except (OSError, StopIteration, ValueError):
+            pass
+        try:
+            return os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
+        except (ValueError, OSError, AttributeError):   # shortcut: macOS has neither, one unit gate; measure on the Mac (F6)
+            return UNIT_MEMORY * 4
     import ctypes
     class Status(ctypes.Structure):
         _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32), ('total', ctypes.c_uint64),
@@ -120,7 +133,7 @@ def route(args):
         else:
             return None
     output = Path(args[-1]).absolute()
-    if output.suffix.lower() != '.exe':
+    if output.suffix.lower() not in ('.exe', q.EXE):
         return None
     return dict(compiler=args[0], flags=flags, sources=sources, link_flags=links, executable=output)
 
@@ -203,9 +216,13 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
     sources = [Path(p).absolute() for p in sources]
     if len(set(sources)) != len(sources):
         raise ValueError('Duplicate compilation source')
-    tool = ccache_tool() or CCACHE
-    enabled = tool.is_file() and compiler.resolve() == q.DEFAULT_CC.resolve() if use_cache is None else use_cache
+    tool = ccache_tool() or (CCACHE if q.SYSTEM == 'windows' else None)   # the pinned ccache is a Windows program
+    # shortcut: off by default outside Windows until a ccache on PATH passes test_cpp_build there (none in the WSL, 14/12)
+    enabled = (q.SYSTEM == 'windows' and tool is not None and tool.is_file() and compiler.resolve() == q.DEFAULT_CC.resolve()
+               if use_cache is None else use_cache)
     if enabled:
+        if tool is None:
+            raise ValueError('No ccache on PATH')
         unlinked(tool)
         if tool == CCACHE and q.sha(CCACHE) != CCACHE_SHA256:
             raise ValueError('ccache executable identity mismatch')
@@ -265,7 +282,10 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                         raise RuntimeError(found['stdout'])
                     path = Path(found['stdout'].strip())
                     if not path.is_absolute():
-                        path = Path(shutil.which(str(path), path=environment.get('PATH', os.environ.get('PATH'))) or path)
+                        located = shutil.which(str(path), path=environment.get('PATH', os.environ.get('PATH')))
+                        if located is None and q.SYSTEM != 'windows':
+                            continue   # clang has no separate cc1plus: the compiler itself is hashed above
+                        path = Path(located or path)
                     path = path.resolve(strict=True)
                     tool_files[str(path)] = q.sha(path)
                 fingerprint = objects / 'toolchain.json'

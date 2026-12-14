@@ -43,6 +43,8 @@ class CppBuildTests(unittest.TestCase):
         self.assertFalse(self.cleanup['exists_after'])
 
     def build(self, *, name='result', flags=None, cached=False, timeout=60, workers=2):
+        if cached and q.SYSTEM != 'windows' and builder.ccache_tool() is None:
+            self.skipTest('no ccache on this machine (Linux/macOS: the one on PATH)')
         executable = self.scratch / (name + '.exe')
         result = builder.build(q.DEFAULT_CC, self.flags if flags is None else flags,
             [self.main, self.other], [], executable, self.scratch, env=self.env,
@@ -74,7 +76,7 @@ class CppBuildTests(unittest.TestCase):
         self.assertFalse(list(self.scratch.rglob('*.o')))
 
     def test_recreated_generated_unit_hits_the_shared_cache(self):
-        if not builder.CCACHE.is_file():
+        if builder.ccache_tool() is None if q.SYSTEM != 'windows' else not builder.CCACHE.is_file():
             self.skipTest('Pinned compiler cache executable unavailable')
         for index, content in enumerate((17, 17, 29)):
             with q.scratch_tree() as (scratch, cleanup):

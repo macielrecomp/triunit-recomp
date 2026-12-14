@@ -83,7 +83,6 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(scratch.exists())
         self.assertFalse(cleanup["exists_after"])
 
-    @unittest.skipUnless(sys.platform == "win32", "Win32 process ownership")
     def test_root_exit_with_live_descendant_fails_and_reaps_job(self):
         script = ("import subprocess,sys,time; "
                   "subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
@@ -95,7 +94,7 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(result["owned_job_empty"])
         self.assertFalse(cleanup["exists_after"])
 
-    @unittest.skipUnless(sys.platform == "win32", "Win32 process ownership")
+    @unittest.skipUnless(sys.platform == "win32", "Win32 suspended start (POSIX joins the group before exec)")
     def test_assignment_failure_never_executes_unowned_child(self):
         with quality.scratch_tree() as (scratch, _):
             sentinel = scratch / "must-not-exist"
@@ -105,7 +104,6 @@ class RunnerTests(unittest.TestCase):
             self.assertFalse(result["passed"])
             self.assertFalse(sentinel.exists())
 
-    @unittest.skipUnless(sys.platform == "win32", "Win32 process ownership")
     def test_short_child_shutdown_is_allowed_but_must_complete(self):
         script = ("import subprocess,sys; "
                   "subprocess.Popen([sys.executable,'-c','import time; time.sleep(.1)'])")

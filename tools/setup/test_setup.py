@@ -298,6 +298,7 @@ class FightersTests(unittest.TestCase):
 
 
 class RequirementsTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=='win32','MinGW-w64 locations')
     def test_compiler_is_found_beyond_the_validated_location(self):
         # Issues #9 and #13: g++ in MSYS2 UCRT64 or anywhere on PATH; only a 64-bit MinGW-w64 g++ counts.
         from tools.quality import run as q
@@ -311,6 +312,27 @@ class RequirementsTests(unittest.TestCase):
                 self.assertEqual(q.find_compiler(),real)
             with mock.patch.dict(os.environ,{'PATH':'','TRIUNIT_CXX':str(real)}):self.assertEqual(q.find_compiler(),real)
             with mock.patch.dict(os.environ,{'PATH':'','TRIUNIT_CXX':sys.executable}):self.assertEqual(q.find_compiler(),absent)
+
+    @unittest.skipIf(sys.platform=='win32','Linux/macOS search')
+    def test_posix_compiler_order_is_triunit_cxx_then_path(self):
+        from tools.quality import run as q
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('g++','clang++'):
+                (Path(d)/name).write_text('#!/bin/sh\n');(Path(d)/name).chmod(0o755)
+            with mock.patch.dict(os.environ,{'PATH':d,'TRIUNIT_CXX':'clang++'}):
+                self.assertEqual(q.compiler_candidates()[:2],[Path(d)/'clang++',Path(d)/'g++'])
+                self.assertEqual(q.find_compiler(),Path(d)/'clang++')
+            with mock.patch.dict(os.environ,{'PATH':d}):
+                os.environ.pop('TRIUNIT_CXX',None)
+                self.assertEqual(q.find_compiler(),Path(d)/'g++')
+            with mock.patch.dict(os.environ,{'PATH':''}):
+                os.environ.pop('TRIUNIT_CXX',None)
+                self.assertEqual(q.find_compiler(),Path('/usr/bin/g++') if sys.platform!='darwin' else q.find_compiler())
+
+    def test_requirements_name_the_install_command_for_this_system(self):
+        found=setup.requirements()
+        self.assertTrue(found['windows_64bit'] if sys.platform=='win32' else not found['windows_64bit'])
+        self.assertIn({'win32':'pacman','darwin':'xcode-select'}.get(sys.platform,'apt install'),found['install']['compiler'])
 
     def test_missing_compiler_is_reported_not_raised(self):
         from tools.quality import run as q

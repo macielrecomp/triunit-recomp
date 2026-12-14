@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.quality import run as quality
 
+@unittest.skipUnless(sys.platform=='win32','waveOut sink: the platform layer of F3')
 class GameVolumeTests(unittest.TestCase):
     def test_actual_sink_gain_and_negative_control(self):
         with quality.scratch_tree() as (scratch,cleanup):

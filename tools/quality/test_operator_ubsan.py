@@ -87,6 +87,9 @@ int main(){
                  ['-municode',*backend,'-luser32'],[[q.ROOT,scratch/'backend-mk1','core'],[q.ROOT,scratch/'backend-mk2','mk2-core'],
                   [q.ROOT,scratch/'backend-mk2-presence','mk2-presence']],backend_sources),
             ]
+            if q.SYSTEM!='windows':   # Win32 sink, profile files and launcher: the platform layer of F3
+                receipt['skipped_win32']=[c[0] for c in cases if c[0]!='volume-helper']
+                cases=[c for c in cases if c[0]=='volume-helper']
             project_sources=[]
             for _,sources,_,_,extra_sources in cases:
                 project_sources.extend(q.ROOT/source for source in sources if isinstance(source,str))

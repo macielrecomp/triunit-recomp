@@ -30,23 +30,23 @@ def identity(cc=None):
 
 
 def command(cc,exe):
-    return [str(cc),'-std=c++17','-O2','-static','-I'+str(SOURCE/'shim'),'-I'+str(SOURCE/'upstream'),str(SOURCE/'disassemble.cpp'),
-            str(SOURCE/'upstream/34010dsm.cpp'),'-Wl,--no-insert-timestamp','-o',str(exe)]
+    return quality.for_system([str(cc),'-std=c++17','-O2','-static','-I'+str(SOURCE/'shim'),'-I'+str(SOURCE/'upstream'),str(SOURCE/'disassemble.cpp'),
+            str(SOURCE/'upstream/34010dsm.cpp'),'-Wl,--no-insert-timestamp','-o',str(exe)])
 
 
 def tms34010(cc=None):
     """Path of the decoder for the current inputs and compiler, built once into generated/tools/."""
     cc=Path(cc or quality.DEFAULT_CC);key=identity(cc)
-    exe=paths.TOOLS/f'tms34010-decoder-{key[:16]}.exe'
+    exe=paths.TOOLS/f'tms34010-decoder-{key[:16]}{quality.EXE}'
     if exe.is_file():return exe
     paths.TOOLS.mkdir(parents=True,exist_ok=True)
     if not paths.owned(paths.TOOLS):raise RuntimeError('generated/tools is linked outside the project')
-    partial=exe.with_suffix('.partial.exe')
+    partial=paths.TOOLS/f'tms34010-decoder-{key[:16]}.partial{quality.EXE}'
     env=dict(os.environ,PATH=str(cc.parent)+os.pathsep+os.environ['PATH'])
     built=subprocess.run(command(cc,partial),capture_output=True,text=True,env=env,timeout=180)
     if built.returncode:
         partial.unlink(missing_ok=True);raise RuntimeError('Decoder build failed: '+built.stderr[-2000:])
     os.replace(partial,exe)
-    for old in paths.TOOLS.glob('tms34010-decoder-*.exe'):
-        if old!=exe:old.unlink()
+    for old in paths.TOOLS.glob('tms34010-decoder-*'):   # this system's decoders only (a shared tree keeps the others)
+        if old!=exe and len(old.name)==len(exe.name) and old.suffix==exe.suffix:old.unlink()
     return exe

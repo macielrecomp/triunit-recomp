@@ -29,7 +29,19 @@ from tools.setup import paths
 ROOT=paths.ROOT
 GAMES=('mk1','mk2','mk3')
 ACCEPTED=ROOT/'tools/acceptance/generated.json'
-VALIDATED_CC='16.1.0'   # g++ version that validated the routes (docs/PUBLISHING.md)
+# Compiler version that validated the routes, per system: Windows docs/PUBLISHING.md; Linux the F1 harness parity with
+# Windows (14/12/2026, g++ 13.3; clang 18.1.3 also equal); macOS none yet (F6).
+VALIDATED_CC={'win32':'16.1.0','linux':'13.3.0'}.get(sys.platform)
+# The exact install command per system, for the setup's messages and --requirements.
+INSTALL=dict(win32=dict(compiler='Install MSYS2 and, in its terminal, run pacman -S mingw-w64-x86_64-gcc',
+                        python='Install Python 3.12 or newer from python.org'),
+             linux=dict(compiler='Install g++: sudo apt install g++ (Debian, Ubuntu), sudo dnf install gcc-c++ (Fedora) '
+                                 'or sudo pacman -S gcc (Arch)',
+                        python='Install Python 3.12 or newer: sudo apt install python3 (Debian, Ubuntu), '
+                               'sudo dnf install python3 (Fedora) or sudo pacman -S python (Arch)'),
+             darwin=dict(compiler='Install the Xcode command line tools: xcode-select --install',
+                         python='Install Python 3.12 or newer from python.org or with Homebrew: brew install python'))
+INSTALL=INSTALL.get(sys.platform,INSTALL['linux'])
 # Raised when a release changes what the setup builds: older records then ask for a new build (launcher_setup.hpp
 # kSetupVersion, recomplauncher.json prepare.version).
 SETUP_VERSION='40'
@@ -105,13 +117,15 @@ def compiler_version():
     import subprocess
     from tools.quality import run as q
     if not q.DEFAULT_CC.is_file():return None
-    try:return subprocess.run([str(q.DEFAULT_CC),'-dumpfullversion'],capture_output=True,text=True,timeout=30).stdout.strip() or None
+    try:   # clang has no -dumpfullversion; its -dumpversion is the full version
+        return next((v for flag in ('-dumpfullversion','-dumpversion') if (v:=subprocess.run([str(q.DEFAULT_CC),flag],
+                     capture_output=True,text=True,timeout=30).stdout.strip())),None)
     except (OSError,subprocess.SubprocessError):return None
 
 
 def requirements():
-    """What the setup needs on this machine: 64-bit Windows, this Python and a MinGW-w64 g++ (the validated one, or the
-    one found: q.find_compiler)."""
+    """What the setup needs on this machine: a 64-bit system (windows_64bit stays the launcher's field), this Python and
+    the C++ compiler q.find_compiler found (Windows: MinGW-w64 g++), with the exact install command per system."""
     import platform
     from tools.quality import run as q
     version=compiler_version()
@@ -119,8 +133,11 @@ def requirements():
                python_path=Path(sys.executable).as_posix(),
                compiler=dict(path=q.DEFAULT_CC.as_posix(),version=version,validated=VALIDATED_CC,
                              validated_path=q.VALIDATED_CC_PATH.as_posix()))
+    found['system']=q.SYSTEM
+    found['system_64bit']=platform.machine().lower() in ('amd64','x86_64','arm64','aarch64')
+    found['install']=INSTALL
     found['python_supported']=sys.version_info>=MIN_PYTHON
-    found['ok']=found['windows_64bit'] and found['python_supported'] and version==VALIDATED_CC
+    found['ok']=found['system_64bit'] and found['python_supported'] and version==VALIDATED_CC
     return found
 
 
@@ -280,7 +297,8 @@ def toolchain():
     cc=q.DEFAULT_CC
     if not cc.is_file():
         raise SetupError('compiler_missing','The C++ compiler (g++) was not found.',
-                         f'Install MSYS2 and, in its terminal, run pacman -S mingw-w64-x86_64-gcc (tested: {VALIDATED_CC}); the README has the steps.',
+                         f"{INSTALL['compiler']} (tested: {VALIDATED_CC}); the README has the steps.",
+                         'looked in '+', '.join(p.as_posix() for p in q.compiler_candidates()) if q.SYSTEM!='windows' else
                          f'looked in {q.VALIDATED_CC_PATH.parent.as_posix()}, {q.VALIDATED_CC_PATH.parents[2].as_posix()}/ucrt64/bin and on PATH')
     version=subprocess.run([str(cc),'--version'],capture_output=True,text=True).stdout.splitlines()[0]
     return dict(compiler=cc.name,version=version,sha256=_sha(cc))
