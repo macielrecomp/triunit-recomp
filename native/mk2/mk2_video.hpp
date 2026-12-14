@@ -86,6 +86,7 @@ struct BootVideo {
             if(pixel>=BloodPalette{}.size())throw std::runtime_error("MK2 invalid floor splash palette index");
             blood_pixels[y*width+x]=uint8_t(pixel);
         }
+        stain_memo.clear();
         blood_layer.resize(vram.size());
         blood_pen.resize(vram.size());
         blood_floor.resize(vram.size());
@@ -161,6 +162,7 @@ struct BootVideo {
     // and, once a session, its context for the 8x tool (the splash alone, kBorder empty pixels around). 0: no record.
     uint32_t StainTag(const std::array<uint16_t,12>& colors,bool flip){   // colors: a BloodPalette
         if(!wide.book.On())return 0;
+        if(const auto it=stain_memo.find({colors,flip});it!=stain_memo.end())return it->second;
         std::vector<uint32_t> argb(35*11,0u);
         for(unsigned y=0;y<11;++y)for(unsigned x=0;x<35;++x){const auto v=blood_pixels[y*35+(flip?34-x:x)];if(v)argb[y*35+x]=0xff000000u|(ExpandRgb555(colors[v])&0xffffff);}
         auto s=mk5draw::MakeStain(std::move(argb),35,11);
@@ -169,7 +171,7 @@ struct BootVideo {
             if(wide.Wants(s.key))wide.contexts.push_back(mk5draw::StainContext(s));
             stain_pictures.push_back(std::move(s));
         }
-        return (at->second+1)<<16;
+        return stain_memo[{colors,flip}]=(at->second+1)<<16;
     }
     uint32_t BloodTag(size_t index)const{return index<blood_tag.size()?blood_tag[index]:0u;}
     uint32_t WideBloodTag(size_t at)const{return at<wide_blood_tag.size()?wide_blood_tag[at]:0u;}
@@ -298,10 +300,10 @@ struct BootVideo {
             if(unchecked)return ((unsigned(bytes[bit/8])|(unsigned(bytes[bit/8+1])<<8))>>(bit&7))&bits;
             return ((unsigned(graphics.at(bit/8))|(unsigned(graphics.at(bit/8+1))<<8))>>(bit&7))&bits;
         };
-        // A single pass (check or write): every bit the draw reads lies before its source's end (the rows' headers and
-        // pixels), so no read fails when that end's bytes are inside the ROM and the reads go unchecked; a write that does not
-        // fit gets both passes. A row header read here fails as the validating pass would.
-        if(passes!=Passes::both && (!fill || skip)){
+        // Every bit the draw reads lies before its source's end (the rows' headers and pixels), so no read fails when that
+        // end's bytes are inside the ROM and the reads go unchecked; a write that does not fit gets both passes. A row header
+        // read here fails as the validating pass would.
+        if(!fill || skip){
             uint64_t end=source;
             if(scaled)end+=uint64_t(height)*width*bpp;
             else for(unsigned y=0;y<height;++y){
@@ -312,7 +314,10 @@ struct BootVideo {
             unchecked=end/8+1<graphics.size();
             if(!unchecked&&passes==Passes::write)passes=Passes::both;
         }
-        const bool check_pass=passes!=Passes::write,write_pass=passes!=Passes::check;
+        // Both passes over reads that cannot fail (or none: a plain fill): the validating one would change nothing, as the
+        // board's put only checks an index the masks keep inside the page (sy <= 0x1ff, sx <= 0x3ff, stride 512).
+        const bool sure=passes==Passes::both&&(unchecked||(fill&&!skip));
+        const bool check_pass=passes==Passes::check||(passes==Passes::both&&!sure),write_pass=passes!=Passes::check;
         const unsigned clip_top=r[12]&0x1ff,clip_bottom=r[13]&0x1ff,clip_left=r[16]&0x3ff,clip_right=r[17]&0x3ff,color=r[9]&0xff;
         if(scaled) {
             // D002 and E002 share the uncompressed scaler for nonzero pixels.
@@ -331,7 +336,7 @@ struct BootVideo {
                 }
             };
             if(check_pass)render_scaled(false);
-            if(write_pass){if(check_pass)between();render_scaled(true);}
+            if(write_pass){if(passes==Passes::both)between();render_scaled(true);}
             return ((width<<8)/xstep)*((height<<8)/ystep);
         }
         auto render=[&](bool write) {
@@ -369,7 +374,7 @@ struct BootVideo {
             }
         };
         if(check_pass)render(false);
-        if(write_pass){if(check_pass)between();render(true);}
+        if(write_pass){if(passes==Passes::both)between();render(true);}
         return width*height;
     }
 
@@ -847,6 +852,7 @@ private:
     // under a stain, its picture tag | its offset in the picture's box; the pictures made (StainTag); the Book's order then.
     std::vector<uint32_t> blood_tag,wide_blood_tag;
     std::unordered_map<uint64_t,uint32_t> stain_kinds;std::vector<mk5draw::Stain> stain_pictures;uint64_t blood_order=0;
+    std::map<std::pair<std::array<uint16_t,12>,bool>,uint32_t> stain_memo;   // StainTag's by (colours, flip), as blood_pixels since EnableBlood
     // Save-state value fields (mk2_save_state.hpp). Which layers exist is the edition, checked by the file header;
     // blood_pixels is decoded from the program ROM by EnableBlood and stays with the live session.
     template<class A> friend void Fields(A& a,BootVideo& v){
