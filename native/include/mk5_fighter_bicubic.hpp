@@ -60,7 +60,11 @@ inline std::vector<uint32_t> ScaleFighter4x(const FighterLayer& pose){
         const auto* d=horizontal.data()+size_t(t.index[3])*stride;
         auto* output=result.data()+size_t(y)*stride;
         for(unsigned x=0;x<stride;x+=scale)
+#ifdef MK5_BICUBIC_SSE2
             _mm_storeu_si128(reinterpret_cast<__m128i*>(output+x),mk5stage::BicubicTile<4>(a+x,b+x,c+x,d+x,t));
+#else
+            mk5stage::BicubicTile<4>(output+x,a+x,b+x,c+x,d+x,t);
+#endif
         for(unsigned x=0;x<stride;++x){
             const auto pixel=output[x];
             const auto alpha=pixel>>24;

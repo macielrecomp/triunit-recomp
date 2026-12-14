@@ -2,7 +2,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+// Without SSE2 (arm64), or with MK5_BICUBIC_SCALAR (the x64 proof of the scalar path), the same integers lane by lane.
+#if defined(__SSE2__) && !defined(MK5_BICUBIC_SCALAR)
+#define MK5_BICUBIC_SSE2 1
 #include <emmintrin.h>
+#endif
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
@@ -92,6 +96,7 @@ inline uint32_t BicubicPixel(uint32_t a,uint32_t b,uint32_t c,uint32_t d,const C
     static_assert(channels==3 || channels==4);
     constexpr uint32_t mask=channels==3?0x00ffffff:0xffffffff;
     if(tap.interior){
+#ifdef MK5_BICUBIC_SSE2
         // Exact dyadic weights fit the x64 SSE2 paired 16-bit multiply-add.
         const auto pairs=[](uint32_t x,uint32_t y){
             return _mm_unpacklo_epi8(_mm_unpacklo_epi8(_mm_cvtsi32_si128(int(x)),_mm_cvtsi32_si128(int(y))),
@@ -101,6 +106,17 @@ inline uint32_t BicubicPixel(uint32_t a,uint32_t b,uint32_t c,uint32_t d,const C
         const auto cd=_mm_madd_epi16(pairs(c,d),_mm_set1_epi32(int(tap.last_pair)));
         const auto result=_mm_srai_epi32(_mm_add_epi32(_mm_add_epi32(ab,cd),_mm_set1_epi32(512)),10);
         return uint32_t(_mm_cvtsi128_si32(_mm_packus_epi16(_mm_packs_epi32(result,result),result)))&mask;
+#else
+        // The SSE2 lanes: signed 16-bit weights, exact 32-bit sums, +512, arithmetic >>10, saturated to a byte.
+        const int w[4]={int16_t(tap.first_pair),int16_t(tap.first_pair>>16),int16_t(tap.last_pair),int16_t(tap.last_pair>>16)};
+        uint32_t lanes=0;
+        for(unsigned shift=0;shift<32;shift+=8){
+            const int value=(int((a>>shift)&255)*w[0]+int((b>>shift)&255)*w[1]+int((c>>shift)&255)*w[2]
+                             +int((d>>shift)&255)*w[3]+512)>>10;
+            lanes|=uint32_t(std::clamp(value,0,255))<<shift;
+        }
+        return lanes&mask;
+#endif
     }
     const auto& weights=tap.weight;
     uint32_t rgb=0;
@@ -116,6 +132,7 @@ inline uint32_t BicubicRgb(uint32_t a,uint32_t b,uint32_t c,uint32_t d,const Cub
     return BicubicPixel<3>(a,b,c,d,tap);
 }
 
+#ifdef MK5_BICUBIC_SSE2
 template<unsigned channels>
 inline __m128i BicubicTile(const uint32_t* a,const uint32_t* b,const uint32_t* c,const uint32_t* d,const CubicTap& tap){
     if(!tap.interior)
@@ -140,6 +157,14 @@ inline __m128i BicubicTile(const uint32_t* a,const uint32_t* b,const uint32_t* c
     if constexpr(channels==3)return _mm_and_si128(result,_mm_set1_epi32(0xffffff));
     else return result;
 }
+#else
+// Four pixels written in place (the SSE2 callers store the vector the function above returns).
+template<unsigned channels>
+inline void BicubicTile(uint32_t* target,const uint32_t* a,const uint32_t* b,const uint32_t* c,const uint32_t* d,
+                        const CubicTap& tap){
+    for(unsigned i=0;i<4;++i)target[i]=BicubicPixel<channels>(a[i],b[i],c[i],d[i],tap);
+}
+#endif
 
 // Into result (every pixel written; a result of the same size keeps its memory: a frame's buffers are reused, not faulted in
 // again each frame).
@@ -172,8 +197,13 @@ inline void Bicubic4x(const std::vector<uint32_t>& original,const std::vector<ui
         for(unsigned x=0;x<width;++x){
             const unsigned left=x*scale;
             if(backdrop[base+x]&scenery){
+#ifdef MK5_BICUBIC_SSE2
                 const auto rgb=BicubicTile<3>(a+left,b+left,c+left,d+left,tap);
                 _mm_storeu_si128(reinterpret_cast<__m128i*>(target+left),_mm_or_si128(rgb,_mm_set1_epi32(int(scenery))));
+#else
+                BicubicTile<3>(target+left,a+left,b+left,c+left,d+left,tap);
+                for(unsigned i=0;i<scale;++i)target[left+i]|=scenery;
+#endif
             }else{
                 std::fill_n(target+left,scale,original[base+x]&0xffffff);
             }
