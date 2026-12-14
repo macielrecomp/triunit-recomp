@@ -6,11 +6,11 @@ from tools.mk2 import run,profile
 from tools.quality import run as q
 from tools.launcher_backend_build import arguments
 ROOT=q.ROOT
-SOURCES=[p for p in run.SOURCES if p!='native/tests/mk2_foundation_tests.cpp']+[
-    'native/mk2/mk2_native_check.cpp','native/mk2/mk2_music.cpp','native/src/mk5_window.cpp','native/src/mk5_audio_output.cpp']
+SOURCES=q.platform_sources([p for p in run.SOURCES if p!='native/tests/mk2_foundation_tests.cpp']+[
+    'native/mk2/mk2_native_check.cpp','native/mk2/mk2_music.cpp','native/src/mk5_window.cpp','native/src/mk5_audio_output.cpp'])
 FLAGS=['-std=c++17','-O2','-ffp-contract=off','-Wall','-Wextra','-Werror','-Wno-unused-parameter',
-       '-Wno-missing-field-initializers','-pthread','-municode','-Inative/include']
-LIBRARIES=['-l'+n for n in ('bcrypt','user32','gdi32','winmm','d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid')]
+       '-Wno-missing-field-initializers','-pthread','-municode','-Inative/include',*q.SDL_FLAGS]
+LIBRARIES=['-l'+n for n in ('bcrypt','user32','gdi32','winmm','d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid')]+q.SDL_LIBRARIES
 
 def unlinked(path):
     for p in (path,*path.parents):

@@ -21,15 +21,15 @@ from tools.quality import run as q
 from tools.mk3 import reference,reference_dma,roms
 
 ROOT=Path(__file__).resolve().parents[2]
-SOURCES=['native/mk3/mk3_preview_main.cpp','native/mk3/mk3_host.cpp','native/mk3/mk3_adsp.cpp','native/mk2/mk2_dcs.cpp',
-         'native/src/mk5_program.cpp','native/src/mk5_window.cpp','native/src/mk5_audio_output.cpp']
+SOURCES=q.platform_sources(['native/mk3/mk3_preview_main.cpp','native/mk3/mk3_host.cpp','native/mk3/mk3_adsp.cpp','native/mk2/mk2_dcs.cpp',
+         'native/src/mk5_program.cpp','native/src/mk5_window.cpp','native/src/mk5_audio_output.cpp'])
 CMOS_PROFILE=ROOT/'build/native/mk3-native/profiles/player'   # own profile: not the seed, the installed product or MK1/MK2
 # Layer 1 video profiles per edition (the MK1/MK2 host presets: native/include/mk5_video_presets.hpp, bezel, ScaleFX).
 EDITIONS={'original':{'MK1_CRT_PRESET':'off','MK1_SCALEFX':'0','MK1_BEZEL':'1'},
           'remastered':{'MK1_CRT_PRESET':'bvm-1080','MK1_SCALEFX':'100','MK1_BEZEL':'1'}}
 UNDERRUN=re.compile(r'\{"audio_underrun_sample":\d+,"producer_gap_ms":\d+\}\r?\n?')
 HITCH=re.compile(r'\{"hitch_frame":[^{}]*\}\r?\n?')   # the window's stderr record of a frame over 25 ms (issue #28)
-LIBRARIES=['-l'+n for n in ('bcrypt','user32','gdi32','winmm','d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid')]
+LIBRARIES=['-l'+n for n in ('bcrypt','user32','gdi32','winmm','d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid')]+q.SDL_LIBRARIES
 
 
 class Preview:
@@ -46,7 +46,7 @@ class Preview:
             cc=q.DEFAULT_CC;self.env={'PATH':str(cc.parent)+os.pathsep+os.environ['PATH']}
             self.exe=self.temp/'mk3.exe'
             from tools.setup import mk3 as setup_mk3
-            flags=[*generate.FLAGS,'-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/mk3'),'-I'+str(ROOT/'native/mk2'),setup_mk3.include()]
+            flags=[*generate.FLAGS,'-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/mk3'),'-I'+str(ROOT/'native/mk2'),setup_mk3.include(),*q.SDL_FLAGS]
             sources=[ROOT/p for p in SOURCES]+[ROOT/'native/mk3'/n for n in generate.RUNTIME]+list(units)
             self.build=cpp_build.build(cc,flags,sources,LIBRARIES,self.exe,self.temp,env=self.env,timeout=1800,compile_from_scratch=True)
             if not self.build['passed']:raise RuntimeError('preview build failed: '+json.dumps(q.compact(self.build))[:3000])

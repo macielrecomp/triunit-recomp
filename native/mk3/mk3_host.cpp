@@ -1,4 +1,5 @@
 #include "mk3_host.hpp"
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -6,6 +7,15 @@
 #include <windows.h>
 #include "mk5_gamepad.hpp"
 #include "mk5_hid.hpp"
+#else
+// Linux/macOS: the SDL window's keyboard and gamepads (mk5_sdl_input.hpp), POSIX files.
+#include "mk5_sdl_input.hpp"
+#include <fcntl.h>
+#include <fstream>
+#include <sys/file.h>
+#include <unistd.h>
+using namespace mk5sdl::winapi;
+#endif
 #include "mk5_window.hpp"
 #include <cstdio>
 #include <cwchar>
@@ -15,6 +25,7 @@
 namespace mk3host {
 namespace {
 namespace fs = std::filesystem;
+#ifdef _WIN32
 HWND Window() {
     static HWND cached = nullptr;
     if (cached && IsWindow(cached)) return cached;
@@ -31,6 +42,7 @@ HWND Window() {
     }, reinterpret_cast<LPARAM>(&cached));
     return cached;
 }
+#endif
 // The shared word of Mk5KeyboardInputs / mk5pad::map (MK2 layout: IN0 in bits 0-15, MK2 IN1 in 16-31) -> Wolf-Unit ports.
 Ports FromShared(uint32_t shared) {
     return {uint16_t((shared & 0x7f7f) | 0x8080),                                       // joysticks, HP, Block, HK
@@ -50,9 +62,14 @@ Ports Held(const std::array<uint32_t, 2>& held, const std::array<bool, 256>& key
     return out;
 }
 uint32_t PadHeld(const mk5controls::Config& c, unsigned player, const Pad& p) {
+#ifndef _WIN32
+    const mk5sdl::XInputPad g{p.buttons, p.left_trigger, p.right_trigger, p.lx, p.ly};
+    return mk5controls::from_pad(c, player, mk5sdl::buttons(g), mk5sdl::directions(g));
+#else
     XINPUT_GAMEPAD g{};
     g.wButtons = p.buttons; g.bLeftTrigger = p.left_trigger; g.bRightTrigger = p.right_trigger; g.sThumbLX = p.lx; g.sThumbLY = p.ly;
     return mk5controls::from_pad(c, player, mk5pad::buttons(g), mk5pad::directions(g));
+#endif
 }
 }
 
@@ -96,6 +113,26 @@ std::string InputMapJson() {
     return out + row;
 }
 
+#ifndef _WIN32
+struct Input::Impl { unsigned pads = 0; mk5controls::Config controls; std::array<mk5controls::Socd, 2> socd{}; };
+Input::Input() : impl(std::make_unique<Impl>()) {
+    // MK1_CONTROLS: the launcher's player controls; absent: the original layout.
+    const char* text = std::getenv("MK1_CONTROLS");
+    if (text && *text && (std::string(text).size() >= 4096 || !mk5controls::parse(text, impl->controls))) throw std::runtime_error("MK1_CONTROLS is invalid");
+}
+Input::~Input() = default;
+unsigned Input::pads() const { return impl->pads; }
+Ports Input::Poll() {
+    const auto& c = impl->controls;
+    const auto keys = mk5sdl::Keys();   // all released while the window is not in the foreground, as below
+    std::array<uint32_t, 2> held{{mk5controls::from_keys(c, 0, keys), mk5controls::from_keys(c, 1, keys)}};
+    const auto pads = mk5sdl::Pads();
+    impl->pads = unsigned(std::min<size_t>(pads.size(), 2));
+    for (unsigned p = 0; p < impl->pads; ++p) held[p] |= mk5controls::from_pad(c, p, pads[p].buttons, pads[p].directions);
+    for (unsigned p = 0; p < 2; ++p) mk5training::held[p] = held[p] = mk5controls::clean(held[p], c.socd, impl->socd[p]);
+    return Held(held, keys);
+}
+#else
 struct Input::Impl {
     mk5pad::Devices devices; mk5pad::Ports slots; unsigned pads = 0;
     mk5controls::Config controls; std::array<mk5controls::Socd, 2> socd{};
@@ -138,17 +175,52 @@ Ports Input::Poll() {
     for (unsigned p = 0; p < 2; ++p) mk5training::held[p] = held[p] = mk5controls::clean(held[p], c.socd, impl->socd[p]);
     return Held(held, keys);
 }
+#endif
 
 namespace {
 constexpr size_t kCmosBytes = 0xc000;
 void Unlinked(const fs::path& path) {
+#ifndef _WIN32
+    // shortcut: the profile directory and file only (/home and /tmp are links on macOS and some Linux systems); the
+    // ancestors' links are trusted, as tiny_json.hpp does off Windows.
+    if (fs::is_symlink(fs::symlink_status(path))) throw std::runtime_error("MK3 CMOS profile: linked path " + path.u8string());
+#else
     for (fs::path c = fs::absolute(path);; c = c.parent_path()) {
         const DWORD a = GetFileAttributesW(c.c_str());
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) throw std::runtime_error("MK3 CMOS profile: linked path " + c.u8string());
         if (c == c.parent_path()) return;
     }
+#endif
 }
 }
+#ifndef _WIN32
+// The lock is an flock on DIRECTORY/.cmos.lock: released when the process ends, also when it dies (as DELETE_ON_CLOSE).
+// The file stays (removing it would let two sessions each lock a different one); lock_ holds the descriptor + 1.
+CmosProfile::CmosProfile(const std::wstring& directory) : dir_(fs::absolute(directory).wstring()), lock_(nullptr) {
+    Unlinked(dir_);
+    fs::create_directories(dir_);
+    Unlinked(dir_);
+    const int fd = open((fs::path(dir_) / ".cmos.lock").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0) { if (fd >= 0) close(fd); throw std::runtime_error("MK3 CMOS profile is in use (.cmos.lock exists)"); }
+    lock_ = reinterpret_cast<void*>(intptr_t(fd) + 1);
+}
+CmosProfile::~CmosProfile() {
+    if (lock_) close(int(reinterpret_cast<intptr_t>(lock_) - 1));
+}
+std::vector<uint8_t> CmosProfile::Load(const std::vector<uint8_t>& seed, bool& from_profile) const {
+    const fs::path file = fs::path(dir_) / "cmos.bin";
+    std::error_code error;
+    from_profile = fs::exists(fs::symlink_status(file, error));
+    if (!from_profile) return seed;
+    Unlinked(file);
+    std::ifstream in(file, std::ios::binary);
+    std::vector<uint8_t> image(kCmosBytes + 1);
+    in.read(reinterpret_cast<char*>(image.data()), std::streamsize(image.size()));
+    if (!in.eof() || in.gcount() != std::streamsize(kCmosBytes)) throw std::runtime_error("MK3 CMOS profile image must be exactly 49152 bytes (never repaired)");
+    image.resize(kCmosBytes);
+    return image;
+}
+#else
 CmosProfile::CmosProfile(const std::wstring& directory) : dir_(fs::absolute(directory).wstring()), lock_(INVALID_HANDLE_VALUE) {
     Unlinked(dir_);
     fs::create_directories(dir_);
@@ -173,6 +245,7 @@ std::vector<uint8_t> CmosProfile::Load(const std::vector<uint8_t>& seed, bool& f
     image.resize(kCmosBytes);
     return image;
 }
+#endif
 void CmosProfile::Save(const std::vector<uint16_t>& words) const {
     const fs::path file = fs::path(dir_) / L"cmos.bin";
     Unlinked(file);
@@ -185,6 +258,17 @@ std::vector<uint8_t> CmosImage(const std::vector<uint16_t>& words) {
     return image;
 }
 bool ReplaceFileBytes(const std::filesystem::path& file, const std::vector<uint8_t>& bytes) {
+#ifndef _WIN32
+    const fs::path pending = file.parent_path() / (".pending-" + std::to_string(getpid()) + "-" + file.filename().string());
+    const int fd = open(pending.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+    bool ok = fd >= 0 && write(fd, bytes.data(), bytes.size()) == ssize_t(bytes.size()) && fsync(fd) == 0;
+    if (fd >= 0) ok = close(fd) == 0 && ok;
+    std::error_code error;
+    if (ok) fs::rename(pending, file, error);
+    if (ok && !error) return true;
+    if (fd >= 0) fs::remove(pending, error);
+    return false;
+#else
     const fs::path pending = file.parent_path() / (L".pending-" + std::to_wstring(GetCurrentProcessId()) + L"-" + file.filename().wstring());
     HANDLE h = CreateFileW(pending.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, nullptr);
     DWORD written = 0;
@@ -194,8 +278,20 @@ bool ReplaceFileBytes(const std::filesystem::path& file, const std::vector<uint8
     if (ok && MoveFileExW(pending.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     if (h != INVALID_HANDLE_VALUE) DeleteFileW(pending.c_str());
     return false;
+#endif
 }
 
+#ifndef _WIN32
+void SetTitle(const std::wstring& title) {   // the process's SDL window (Mk5Window), on the game's thread
+    int count = 0;
+    SDL_Window** windows = SDL_GetWindows(&count);
+    if (windows && count) SDL_SetWindowTitle(windows[0], Narrow(title).c_str());
+    SDL_free(windows);
+}
+// UTF-8 <-> UTF-32 by std::filesystem's own conversion (the narrow encoding of Linux and macOS paths).
+std::wstring Widen(const std::string& text) { return fs::path(text).wstring(); }
+std::string Narrow(const std::wstring& text) { return fs::path(text).string(); }
+#else
 void SetTitle(const std::wstring& title) { if (HWND h = Window()) SetWindowTextW(h, title.c_str()); }
 
 std::wstring Widen(const std::string& text) {
@@ -211,4 +307,5 @@ std::string Narrow(const std::wstring& text) {
     if (n > 0) WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), n, nullptr, nullptr);
     return out;
 }
+#endif
 }

@@ -846,3 +846,14 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
     }
     return 0;
 }
+#ifndef _WIN32
+// Linux/macOS: UTF-8 arguments, widened for the same entry point.
+int main(int argc, char** argv) {
+    std::vector<std::wstring> wide;
+    for (int n = 0; n < argc; ++n) wide.push_back(mk3host::Widen(argv[n]));
+    std::vector<wchar_t*> args;
+    for (auto& w : wide) args.push_back(w.data());
+    args.push_back(nullptr);
+    return wmain(argc, args.data());
+}
+#endif

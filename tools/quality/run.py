@@ -153,6 +153,26 @@ WINDOWS_ONLY = {"-municode", "-mwindows", "-Wl,--no-insert-timestamp", *("-l" + 
 LINK = {"linux": dict(static=["-static-libstdc++", "-static-libgcc"], libraries=["-lpthread", "-ldl", "-lm"]),
         "macos": dict(static=[], libraries=[])}   # Apple allows no full -static: libc and libc++ stay dynamic
 COMPILE_ONLY = {"-c", "-S", "-E", "-M", "-MM", "-fsyntax-only"}
+# The platform seam (F3): mk5_window.hpp and mk5_audio_output.hpp. Windows compiles its own files behind them; Linux and
+# macOS compile the SDL3 ones and add the static SDL3 of the pinned tag (generated/, never in Git; the release asset
+# carries it prebuilt, plan F5).
+# Empty on Windows, so the Windows commands stay as written. Only the games and the launcher use these.
+SDL3 = ROOT / "generated/tools" / f"sdl3-3.4.22-{SYSTEM}"
+PLATFORM_SOURCES = {} if SYSTEM == "windows" else {"native/src/mk5_window.cpp": "native/src/mk5_window_sdl.cpp",
+                                                   "native/src/mk5_audio_output.cpp": "native/src/mk5_audio_output_sdl.cpp"}
+SDL_FLAGS = [] if SYSTEM == "windows" else ["-isystem", str(SDL3 / "include")]
+# shortcut: the macOS frameworks SDL3 needs are not listed yet; add them with the first Mac build (F6).
+SDL_LIBRARIES = [] if SYSTEM == "windows" else [str(SDL3 / "lib/libSDL3.a")]
+
+
+def platform_sources(sources):
+    """A game's source list (strings or paths under ROOT) with the seam's files of this system."""
+    out = []
+    for source in sources:
+        name = Path(source).resolve().relative_to(ROOT).as_posix() if Path(source).is_absolute() else str(source)
+        out.append(source if name not in PLATFORM_SOURCES else
+                   (ROOT / PLATFORM_SOURCES[name] if Path(source).is_absolute() else PLATFORM_SOURCES[name]))
+    return out
 
 
 def for_system(args):

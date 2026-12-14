@@ -368,7 +368,7 @@ def setup_mk3(roms,compile_exe):
     if compile_exe:
         from tools.quality import cpp_build,run as q
         progress('compile');t=time.perf_counter();scratch=out/'build'
-        flags=[*generate.FLAGS,'-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/mk3'),'-I'+str(ROOT/'native/mk2'),mk3.include()]
+        flags=[*generate.FLAGS,'-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/mk3'),'-I'+str(ROOT/'native/mk2'),mk3.include(),*q.SDL_FLAGS]
         sources=[ROOT/p for p in preview.SOURCES]+[ROOT/'native/mk3'/n for n in generate.RUNTIME]+sorted(units_dir.glob('*.cpp'))
         key=compile_inputs([*flags,*sources,*preview.LIBRARIES],[*units_dir.glob('*'),*(adsp/n for n in mk3.ADSP_INCS)])
         old=previous('mk3',key,out/'mk3.exe')
