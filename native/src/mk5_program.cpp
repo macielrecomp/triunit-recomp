@@ -1,45 +1,12 @@
 #include "mk5_machine.hpp"
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <bcrypt.h>
+#include "mk5_digest.hpp"
+#include "mk5_file.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iterator>
-#include <limits>
 #include <stdexcept>
 
 namespace {
-struct Algorithm {
-    BCRYPT_ALG_HANDLE value=nullptr;
-    ~Algorithm(){if(value)BCryptCloseAlgorithmProvider(value,0);}
-};
-struct Hash {
-    BCRYPT_HASH_HANDLE value=nullptr;
-    ~Hash(){if(value)BCryptDestroyHash(value);}
-};
-void checked(NTSTATUS result){if(result<0)throw std::runtime_error("MK 5.0: Windows hash operation failed");}
-std::string digest(const std::vector<uint8_t>& bytes,LPCWSTR algorithm){
-    Algorithm provider;
-    checked(BCryptOpenAlgorithmProvider(&provider.value,algorithm,nullptr,0));
-    DWORD object_size=0,digest_size=0,returned=0;
-    checked(BCryptGetProperty(provider.value,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&object_size),sizeof(object_size),&returned,0));
-    checked(BCryptGetProperty(provider.value,BCRYPT_HASH_LENGTH,reinterpret_cast<PUCHAR>(&digest_size),sizeof(digest_size),&returned,0));
-    std::vector<uint8_t> object(object_size),output(digest_size);
-    Hash hash;
-    checked(BCryptCreateHash(provider.value,&hash.value,object.data(),object_size,nullptr,0,0));
-    // ROM images here are <=1 MiB, but keep the Windows ULONG length boundary explicit.
-    size_t pos=0;
-    while(pos<bytes.size()){
-        ULONG length=static_cast<ULONG>(std::min(bytes.size()-pos,size_t(std::numeric_limits<ULONG>::max())));
-        checked(BCryptHashData(hash.value,const_cast<PUCHAR>(bytes.data()+pos),length,0));
-        pos+=length;
-    }
-    checked(BCryptFinishHash(hash.value,output.data(),digest_size,0));
-    constexpr char hex[]="0123456789abcdef";
-    std::string text; text.reserve(output.size()*2);
-    for(auto byte:output){text.push_back(hex[byte>>4]);text.push_back(hex[byte&15]);}
-    return text;
-}
 std::vector<uint8_t> read(const std::filesystem::path& path){
     std::ifstream input(path,std::ios::binary);
     if(!input)throw std::runtime_error("MK 5.0: program ROM cannot be opened");
@@ -49,7 +16,7 @@ std::vector<uint8_t> read(const std::filesystem::path& path){
 }
 }
 
-std::string Sha256(const std::vector<uint8_t>& bytes){return digest(bytes,BCRYPT_SHA256_ALGORITHM);}
+std::string Sha256(const std::vector<uint8_t>& bytes){return mk5digest::sha256(bytes.data(),bytes.size());}
 
 VerifiedMk5Program LoadMk5Program(const std::filesystem::path& root){
     namespace fs=std::filesystem;
@@ -63,7 +30,7 @@ VerifiedMk5Program LoadMk5Program(const std::filesystem::path& root){
     for(const auto& path:candidates){
         auto bytes=read(path);
         if(bytes.size()!=524288)continue;
-        auto sha1=digest(bytes,BCRYPT_SHA1_ALGORITHM);
+        auto sha1=mk5digest::sha1(bytes.data(),bytes.size());
         if(even.empty() && sha1=="796ec84d37c8d20ca36d6439c14dee626fb8481e"){
             even=std::move(bytes);program.even_source=path;
         }else if(odd.empty() && sha1=="f66655eeab67c8cf5e496ae42dbae54d6400586f"){
@@ -100,12 +67,6 @@ std::vector<uint16_t> LoadMk5CmosSnapshot(const std::filesystem::path& path){
 void SaveMk5CmosSnapshot(const std::filesystem::path& path,const std::vector<uint16_t>& words){
     if(words.size()!=8192)throw std::runtime_error("CMOS output requires exactly 8192 words");
     const auto bytes=Mk5CmosBytes(words);
-    // CREATE_NEW atomically refuses existing files, including original ROMs.
-    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(file==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot create CMOS snapshot: existing file or invalid output path");
-    DWORD written=0;BOOL ok=WriteFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr);
-    CloseHandle(file);
-    if(!ok || written!=bytes.size()){
-        DeleteFileW(path.c_str());throw std::runtime_error("Cannot write complete CMOS snapshot");
-    }
+    if(!mk5file::WriteNew(path,bytes.data(),bytes.size()))
+        throw std::runtime_error("Cannot create complete CMOS snapshot: existing file, invalid output path or failed write");
 }

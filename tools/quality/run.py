@@ -397,7 +397,7 @@ def validate_headless(game, audio):
 
 
 def fast(cc, sanitizer, scratch, graphics=False):
-    flags = [str(cc), "-std=c++17", "-O1" if sanitizer != "none" else "-O2",
+    flags = [str(cc), "-std=c++17", "-O1" if sanitizer != "none" else "-O2", "-ffp-contract=off",
              "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "native/include"),
              "-I" + str(ROOT / "native/launcher")]
     env = {"PATH": str(cc.parent) + os.pathsep + os.environ.get("PATH", "")}

@@ -4,6 +4,7 @@
 #include "mk5_task_body.hpp"
 #include "mk5_scanout.hpp"
 #include "mk5_live_video.hpp"
+#include "mk5_digest.hpp"
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -24,6 +25,18 @@ struct Evidence{
  uint64_t layers=0,covered=0,projected=0;
 };
 static void require(bool value,const char* issue){if(!value)throw std::runtime_error(issue);}
+// One SHA-256 per raw field, so two hosts compare the runs themselves, not only Original == Remastered.
+static void print_raw(const char* name,const Evidence& e){
+ const auto field=[&](const char* label,const void* data,size_t size){
+  std::cout<<' '<<label<<'='<<mk5digest::sha256(static_cast<const uint8_t*>(data),size);};
+ const auto vec=[&](const char* label,const auto& v){field(label,v.data(),v.size()*sizeof(v[0]));};
+ const uint64_t scalars[]={e.pc,e.status,e.cycles,e.quanta,e.di_count,e.pcm_samples};
+ std::string chunks;for(const auto& c:e.pcm_chunks)chunks+=c;
+ std::cout<<"RAW "<<name;
+ vec("a",e.a);vec("b",e.b);field("scalars",scalars,sizeof(scalars));vec("io",e.io);vec("shift",e.shift);vec("cmos",e.cmos);
+ vec("ram",e.m.ram);vec("vram",e.m.vram);vec("palette",e.m.palette);vec("rasters",e.rasters);vec("pcm",e.pcm);
+ field("pcm_chunks",chunks.data(),chunks.size());std::cout<<'\n';
+}
 static std::vector<uint8_t> bytes(const std::filesystem::path& p){
  std::ifstream f(p,std::ios::binary);require(bool(f),"cannot open chip ROM");
  return {std::istreambuf_iterator<char>(f),{}};
@@ -145,7 +158,11 @@ static Evidence run(const std::filesystem::path& root,const std::filesystem::pat
  evidence.io=irq.io();evidence.shift=di.shiftreg;evidence.cmos=f.cmos;
  return evidence;
 }
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv){
+#else
+int main(int argc,char** argv){
+#endif
  try{
   require(argc==6,"root tape scratch end seed");
   const unsigned end=std::stoul(argv[4]);
@@ -180,6 +197,7 @@ int wmain(int argc,wchar_t** argv){
             <<scene.with_layers<<','<<scene.first<<','<<scene.last<<']';
   }
   std::cout<<"]}\n";
+  print_raw("original",original);print_raw("remastered",fighter);
   return state&&raster&&pcm&&fighter.covered?0:1;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

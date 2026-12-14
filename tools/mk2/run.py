@@ -17,7 +17,8 @@ HEADERS = ["native/mk2/mk2_task_batch.hpp", "native/mk2/mk2_task_batch.inc", "na
            "native/include/mk5_stage_bicubic.hpp", "native/include/mk5_fighter_bicubic.hpp", "native/include/mk5_fighter_video.hpp", "native/include/mk5_blood_shade.hpp", "native/include/mk5_wide.hpp",
            "native/mk2/mk2_boot_ops.hpp",
            "native/mk2/mk2_protection.hpp", "native/mk2/mk2_dcs.hpp", "native/mk2/mk2_adsp.hpp",
-           "native/mk2/mk2_adsp_boot.inc", "native/mk2/mk2_video_irq.inc", "native/include/mk5_program.hpp"]
+           "native/mk2/mk2_adsp_boot.inc", "native/mk2/mk2_video_irq.inc", "native/include/mk5_program.hpp",
+           "native/include/mk5_digest.hpp", "native/include/mk5_file.hpp"]
 VERIFIERS = ["tools/mk2/batch_reference.py", "tools/mk2/test_task_batch.py", "tools/mk2/stream_transport.py", "tools/mk2/test_stream_transport.py", "tools/mk2/generate_task_batch.py", "tools/mk2/generate_task_draw.py", "tools/mk2/test_task_draw.py", "tools/mk2/generate_task_palette.py", "tools/mk2/test_task_palette.py", "tools/mk2/generate_task_queue.py", "tools/mk2/test_task_queue.py", "tools/mk2/generate_task_resume.py", "tools/mk2/test_task_resume.py", "tools/mk2/generate_dispatcher.py", "tools/mk2/test_dispatcher.py", "tools/mk2/run.py", "tools/mk2/reference.py", "tools/mk2/test_reference.py",
              "native/tests/mk2_adsp_resume_tests.cpp",
              "native/tests/mk2_boot_ops_tests.cpp",

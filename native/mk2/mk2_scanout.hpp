@@ -4,6 +4,7 @@
 #include "../include/mk5_projectiles.hpp"
 #include "../include/mk5_hud_pens.hpp"
 #include <bitset>
+#include <climits>
 
 namespace mk2 {
 class Scanout {

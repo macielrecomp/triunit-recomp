@@ -23,7 +23,7 @@ ROOT=q.ROOT
 HERE=Path(__file__).resolve().parent
 EXPECTED=HERE/'route_expected.json'
 EXCLUDE=('probe_audio_main','mk5_boot_flow_cli','mk5_window','mk5_audio_output')
-FLAGS=['-std=c++17','-O2','-DUNICODE','-D_UNICODE','-municode','-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/audio'),
+FLAGS=['-std=c++17','-O2','-ffp-contract=off','-DUNICODE','-D_UNICODE','-municode','-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/audio'),
        '-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-missing-field-initializers','-pthread']
 
 
@@ -43,8 +43,8 @@ const std::vector<uint32_t>& DiagnosticRawRaster(const Mk5Scanout& screen){retur
     for marker,insertion in [
         ('work.resize(width_*height_);','raw_rasters[this]=DiagnosticRaster{std::vector<uint32_t>(work.size()),{}};'),
         ('void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>& io){','\n    auto& raw=raw_rasters.at(this);'),
-        ('complete=work;','raw.complete=raw.work;'),
-        ('work.at(pixel)=blood?blood:expand_rgb(color);','raw.work.at(pixel)=expand_rgb(color);')]:
+        ('complete.swap(work);','raw.complete=raw.work;'),
+        ('work.at(pixel)=blood?blood:pen_rgb;','raw.work.at(pixel)=expand_rgb(enabled?memory.palette.at(pen&0x7fff):0);')]:
         if cpp.count(marker)!=1:raise ValueError('mk5_scanout.cpp marker: '+marker)
         cpp=cpp.replace(marker,marker+insertion)
     return cpp

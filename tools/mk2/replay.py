@@ -138,9 +138,7 @@ def read_capture(text):
 
 def recovery_source(*,audio=False,fighter_observation=False):
     source=(q.ROOT/'native/tests/mk2_recovery_tests.cpp').read_text()
-    source=source.replace('#include "../mk2/mk2_native_check.cpp"',
-        '#include "'+(q.ROOT/'native/mk2/mk2_native_check.cpp').as_posix()+'"').replace(
-        '#include "../mk2/mk2_factory_seed.hpp"','#include "'+(q.ROOT/'native/mk2/mk2_factory_seed.hpp').as_posix()+'"')
+    source=source.replace('#include "../mk2/','#include "'+(q.ROOT/'native/mk2').as_posix()+'/')
     marker='    try {\n'
     assert source.count(marker)==1
     source=source.replace(marker,marker+'        if(argc!=10)throw std::runtime_error("Replay harness requires validated timeline/CMOS/hash");\n')
@@ -171,7 +169,7 @@ def recovery_source(*,audio=False,fighter_observation=False):
         };
 '''+source[last:]
     # Discovery does not retain raster/memory snapshots; only the final in-memory state summary.
-    source=source.replace('        const bool controls=argc>4 && std::wstring(argv[4])==L"controls";','')
+    source=source.replace('        const bool controls=argc>4 && arg(4)=="controls";','')
     assert source.count('        return 0;')==1
     source=source.replace('        return 0;','        runtime_capture.Write(std::cout);return 0;')
     progress=[line for line in source.splitlines()if 'std::cerr<<"progress PC="'in line]

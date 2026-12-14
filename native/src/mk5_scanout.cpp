@@ -2,9 +2,8 @@
 #include "mk5_live_video.hpp"
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_widescreen.hpp"
+#include "mk5_file.hpp"
 #include <stdexcept>
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 namespace {
 // Each 5-bit channel v as (v<<3)|(v>>2). Asked several times per shown pixel: a table of the 32768 colours.
 constexpr std::array<uint32_t,32768> kRgb555=[]{
@@ -253,10 +252,5 @@ void Mk5Scanout::SavePpm(const std::filesystem::path& path)const{
     if(!frames_)throw std::runtime_error("MK5 no complete scanout frame");
     std::string bytes="P6\n"+std::to_string(width_)+" "+std::to_string(height_)+"\n255\n";
     for(auto rgb:complete){bytes.push_back(char(rgb>>16));bytes.push_back(char(rgb>>8));bytes.push_back(char(rgb));}
-    if(bytes.size()>MAXDWORD)throw std::runtime_error("MK5 scanout export too large");
-    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(file==INVALID_HANDLE_VALUE)throw std::runtime_error("MK5 scanout output must be a new file");
-    DWORD written=0;bool ok=WriteFile(file,bytes.data(),DWORD(bytes.size()),&written,nullptr)!=0;
-    bool closed=CloseHandle(file)!=0;
-    if(!ok || written!=bytes.size() || !closed){DeleteFileW(path.c_str());throw std::runtime_error("MK5 scanout export failed");}
+    if(!mk5file::WriteNew(path,bytes.data(),bytes.size()))throw std::runtime_error("MK5 scanout export must be a new, completely written file");
 }

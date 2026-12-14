@@ -464,6 +464,11 @@
       "reason": "protection-device response table of the board, from MAME midtunit_m.cpp (BSD-3, also versioned in docs/investigation/sources/); hardware semantics, not ROM content; listed in THIRD_PARTY_NOTICES.md"
     },
     {
+      "rule": "hex-run",
+      "path": "native/include/mk5_digest.hpp",
+      "reason": "SHA-256 round constants K (FIPS 180-4, section 4.2.2), a public standard; replaces BCrypt for Linux/macOS; not ROM content"
+    },
+    {
       "rule": "pc-density",
       "path": "tools/mk1/partitions.json",
       "reason": "fact table of the MK1 generator (section 3 of the legal plan): only code addresses of the partitions, no instruction bytes or text"

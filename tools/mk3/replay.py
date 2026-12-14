@@ -43,7 +43,7 @@ class Native:
             base=self.temp/'src';self.source_identity=snapshot(self.revision,base)
         source=base/'native/mk3'
         if self.revision:
-            build=q.command([cc,'-std=c++17','-O2','-Wall','-Wextra','-Werror','-static','-I'+str(base/'native/include'),'-I'+str(source),
+            build=q.command([cc,'-std=c++17','-O2','-ffp-contract=off','-Wall','-Wextra','-Werror','-static','-I'+str(base/'native/include'),'-I'+str(source),
                              '-I'+str(base/'native/mk2'),setup_mk3.include(),ROOT/'native/tests/mk3_replay_main.cpp',*(source/n for n in SOURCES),
                              base/'native/mk2/mk2_dcs.cpp',base/'native/src/mk5_program.cpp','-lbcrypt','-o',self.exe],self.temp,cwd=ROOT,env=self.env,timeout=600)
         else:   # working tree: the whole-image TMS units of tools/mk3/generate.py with the bounded object cache

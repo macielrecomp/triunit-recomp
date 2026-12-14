@@ -18,7 +18,7 @@ LIBRARIES=('d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid',
 
 
 def command(cc,output):
-    return [cc,'-std=c++17','-O2','-s','-Wall','-Wextra','-Werror','-static','-municode','-mwindows',
+    return [cc,'-std=c++17','-O2','-ffp-contract=off','-s','-Wall','-Wextra','-Werror','-static','-municode','-mwindows',
             *[ROOT/'native/launcher'/p for p in SOURCES],*['-l'+n for n in LIBRARIES],*arguments(ROOT),
             '-Wl,--no-insert-timestamp','-o',output]
 

@@ -1,14 +1,44 @@
-#define wmain Mk2DiagnosticMain
-#include "../mk2/mk2_native_check.cpp"
+// The headless replay core: the product's headers without its window, audio device or entry point.
+#include "../mk2/mk2_task_batch.hpp"
+#include "../mk2/mk2_executor.hpp"
+#include "../mk2/mk2_scanout.hpp"
+#include "../mk2/mk2_music.hpp"
+#include "../mk2/mk2_cmos_image.hpp"
+#include "../mk2/mk2_profile.hpp"
+#include "../mk2/mk2_live_host.hpp"
+#include "../mk2/mk2_save_state.hpp"
+#include "../mk2/mk2_replay.hpp"
+#include "../mk2/mk2_valid_cmos_boot.hpp"
+#include "../mk2/mk2_valid_cmos_continuation.hpp"
+#include "../mk2/mk2_valid_cmos_startup.hpp"
+#include "../mk2/mk2_valid_cmos_draw.hpp"
 #include "../mk2/mk2_factory_seed.hpp"
-#undef wmain
+#include "mk5_audio_link.hpp"
+#include "mk5_hitbox.hpp"
+#include "mk5_program.hpp"
+#include "mk5_profile_presentation.hpp"
+#include <cstdio>
+#include <cstring>
+#include <charconv>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <set>
+#include <thread>
 
+#ifdef _WIN32
 int wmain(int argc,wchar_t** argv) {
-    if(argc<3 || std::wstring(argv[2])!=L"--smoke")return Mk2DiagnosticMain(argc,argv);
+#else
+int main(int argc,char** argv) {
+#endif
+    const auto arg=[&](int n){return std::filesystem::path(argv[n]).string();};
     try {
+        if(argc<3 || arg(2)!="--smoke")throw std::runtime_error("usage: mk2-replay ROM_DIRECTORY --smoke [CYCLES ...]");
         const uint64_t end=argc>3 ? std::stoull(argv[3]) : 100000000;
-        const bool controls=argc>4 && std::wstring(argv[4])==L"controls";
-        const std::filesystem::path output=argc>5?argv[5]:L"";
+        const bool controls=argc>4 && arg(4)=="controls";
+        const std::filesystem::path output=argc>5?std::filesystem::path(argv[5]):std::filesystem::path();
         const uint64_t request=argc>6?std::stoull(argv[6]):2000000;
         if(!request || request>mk2::live_detail::kRequestCycles)
             throw std::runtime_error("Recovery request exceeds the unchanged live limit");
