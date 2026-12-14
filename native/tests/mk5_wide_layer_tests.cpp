@@ -17,6 +17,13 @@
 #include "../include/mk5_wide.hpp"
 #include <cstdio>
 #include <stdexcept>
+#ifndef _WIN32
+#include <cstdlib>
+#include <string>
+// The Windows _putenv("NAME=") removes NAME; the record switch only asks whether it is set.
+static int _putenv(const char* entry){const std::string s(entry);const auto eq=s.find('=');const auto name=s.substr(0,eq);
+    return eq+1==s.size()?unsetenv(name.c_str()):setenv(name.c_str(),s.c_str()+eq+1,1);}
+#endif
 
 namespace {
 using namespace mk5wide;

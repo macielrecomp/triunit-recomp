@@ -161,8 +161,14 @@ SDL3 = ROOT / "generated/tools" / f"sdl3-3.4.22-{SYSTEM}"
 PLATFORM_SOURCES = {} if SYSTEM == "windows" else {"native/src/mk5_window.cpp": "native/src/mk5_window_sdl.cpp",
                                                    "native/src/mk5_audio_output.cpp": "native/src/mk5_audio_output_sdl.cpp"}
 SDL_FLAGS = [] if SYSTEM == "windows" else ["-isystem", str(SDL3 / "include")]
-# shortcut: the macOS frameworks SDL3 needs are not listed yet; add them with the first Mac build (F6).
-SDL_LIBRARIES = [] if SYSTEM == "windows" else [str(SDL3 / "lib/libSDL3.a")]
+# macOS: the static SDL3's Libs.private (sdl3.pc of the pinned tag, printed by the CI); the sdl-seam case links them.
+SDL_LIBRARIES = [] if SYSTEM == "windows" else [str(SDL3 / "lib/libSDL3.a")] + ([] if SYSTEM != "macos" else [
+    "-liconv", *(f"-Wl,-{kind},{name}" for kind, name in (
+        ("framework", "CoreMedia"), ("framework", "CoreVideo"), ("framework", "Cocoa"),
+        ("weak_framework", "UniformTypeIdentifiers"), ("framework", "IOKit"), ("framework", "ForceFeedback"),
+        ("framework", "Carbon"), ("framework", "CoreAudio"), ("framework", "AudioToolbox"), ("framework", "AVFoundation"),
+        ("framework", "Foundation"), ("weak_framework", "GameController"), ("framework", "Metal"),
+        ("framework", "QuartzCore"), ("weak_framework", "CoreHaptics")))])
 
 
 def platform_sources(sources):
@@ -472,7 +478,7 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
 
 
 def all_passed(rows):
-    return bool(rows) and all(row.get("passed") is True for row in rows)
+    return bool(rows) and all(row.get("passed") is True or "skipped" in row for row in rows)
 
 
 def compact(result):
@@ -521,6 +527,35 @@ def validate_headless(game, audio):
             and audio.get("submitted", 0) > 0
             and audio.get("submitted") == audio.get("completed")
             and audio.get("submitted") == audio.get("pcm_48k_s16_mono"))
+
+
+# Off Windows: the fast cases and the hand-written TUs that still include windows.h (plan units 4-7 port them; a
+# not-ported TU that starts to compile fails the portable-units case, so the list only shrinks), and the TUs that
+# include the generator's output (made only on the user's machine, from the ROM: either outcome).
+NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "backend", "setup-queue", "mk3-launcher",
+                    "launcher-selection", "launcher-art", "operator-ui", "mk3-operator"}
+NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_backend.cpp", "launcher_main.cpp",
+                    "launcher_operator.cpp", "launcher_renderer.cpp", "mk2_native_starter.cpp", "renderer_contract.cpp")} | {
+                    "native/mk2/mk2_native_check.cpp", "native/mk2/mk2_profile.cpp", "native/src/mk5_audio_output.cpp",
+                    "native/src/mk5_boot_flow_cli.cpp", "native/src/mk5_window.cpp"}
+FROM_GENERATOR_UNITS = {"native/mk2/mk2_adsp.cpp", "native/mk2/mk2_task_batch.cpp", "native/mk3/mk3_adsp.cpp",
+                        "native/src/mk5_main_loop.cpp", "native/src/mk5_task_body.cpp"}
+
+
+def portable_units(flags, scratch, env):
+    """Off Windows: -fsyntax-only on every tracked hand-written TU (native/, not the tests) with the fast flags and the
+    games' include folders; one row that lists each TU whose outcome breaks the lists above."""
+    names = subprocess.run(["git", "ls-files", "native/*.cpp"], cwd=ROOT, capture_output=True, text=True,
+                           check=True).stdout.split()
+    extra = ["-Wno-unused-parameter", "-Wno-missing-field-initializers", "-pthread", *SDL_FLAGS,
+             *("-I" + str(ROOT / "native" / folder) for folder in ("audio", "mk2", "mk3"))]
+    wrong = {}
+    names = [n for n in names if not n.startswith("native/tests/") and n not in FROM_GENERATOR_UNITS]
+    for name in names:
+        result = command(flags + extra + ["-fsyntax-only", str(ROOT / name)], scratch, env=env, parallel_cpp=False)
+        if result["passed"] == (name in NOT_PORTED_UNITS):
+            wrong[name] = "compiles: take it off NOT_PORTED_UNITS" if result["passed"] else compact(result)["output_tail"][-600:]
+    return {"name": "portable-units", "passed": not wrong, "checked": len(names), "wrong": wrong}
 
 
 def fast(cc, sanitizer, scratch, graphics=False):
@@ -657,6 +692,17 @@ def fast(cc, sanitizer, scratch, graphics=False):
             cases.append(("mk3-remastered-blood", ["native/tests/mk3_remastered_blood_tests.cpp",
                           "native/mk3/mk3_program.cpp", "native/src/mk5_program.cpp"],
                           ["-lbcrypt"], [str(ROOT / "roms/mk3"), str(scratch / "mk3-gfx.txt")]))
+    rows += [{"name": c[0], "skipped": "includes windows.h (not ported yet)"} for c in cases
+             if SYSTEM != "windows" and c[0] in NOT_PORTED_CASES]
+    cases = [c for c in cases if SYSTEM == "windows" or c[0] not in NOT_PORTED_CASES]
+    if SYSTEM != "windows" and not graphics:
+        cases.append(("sdl-seam", ["native/tests/platform_sdl_probe.cpp", *PLATFORM_SOURCES.values()],
+                      [*SDL_FLAGS, "-pthread", *SDL_LIBRARIES], []))
+        rows.append(portable_units(flags, scratch, env))
+    roms = str(ROOT / "roms")   # CI has no ROM: a case that reads one is skipped without it
+    rows += [{"name": c[0], "skipped": "needs the user's ROM"} for c in cases
+             if any(a.startswith(roms) and not Path(a).exists() for a in c[3])]
+    cases = [c for c in cases if not any(a.startswith(roms) and not Path(a).exists() for a in c[3])]
     for name, sources, extra, arguments in cases:
         exe = scratch / (name + ".exe")
         build = command(flags + [str(ROOT / path) for path in sources] + extra
@@ -672,7 +718,9 @@ def fast(cc, sanitizer, scratch, graphics=False):
                 row.update(crt_run=compact(crt), passed=row["passed"] and crt["passed"])
         rows.append(row)
         print(f"{'PASS' if row['passed'] else 'FAIL'} {name}", flush=True)
-    if not graphics:
+    if not graphics and SYSTEM != "windows":
+        rows.append({"name": "mk2-python-tests", "skipped": "Windows tools over the user's ROM (Linux: the F1 gate)"})
+    if not graphics and SYSTEM == "windows":
         for name in ("test_foundation.py", "test_executor.py", "test_reference.py", "test_adsp.py", "test_dsp_branch_closure.py", "test_attract_dma.py", "test_video_irq.py", "test_dispatcher.py", "test_task_resume.py", "test_task_queue.py", "test_task_palette.py", "test_task_draw.py", "test_task_batch.py", "test_coin_queue.py", "test_coin_accounting.py", "test_coin_pair.py", "test_start_wait.py", "test_next_wait.py", "test_prestart_wait.py", "test_start_input.py", "test_start_release.py", "test_selection.py", "test_first_fight.py", "test_architectural_dispatch.py", "test_replay.py", "test_coverage.py", "test_replay_state.py", "test_qualification.py", "test_live_suspend.py", "test_save_state.py", "test_first_fight_controls.py", "test_first_fight_ops.py", "test_first_fight_video.py", "test_first_fight_adsp.py", "test_stream_transport.py", "test_native_json.py", "test_native.py", "test_scanout_reference.py", "test_native_settings.py", "test_dac_timeline.py", "test_dac_reference.py", "test_audio.py", "test_batch_cli.py", "test_continuation.py", "test_native_continuation.py", "test_profile.py", "test_valid_cmos_boot.py", "test_host_controls.py", "test_host_runtime.py", "test_native_dependencies.py", "test_compact_dsp.py", "test_offline_decode.py", "test_host_resume.py", "test_profile_session.py", "test_first_boot_sport.py", "test_launcher_lifecycle.py", "test_native_launcher.py", "test_static_cfg.py", "test_valid_cmos_startup.py", "test_valid_cmos_draw.py", "test_valid_cmos_draw_generator.py", "test_valid_host_session.py", "test_host_close.py", "test_valid_host_edges.py", "test_profile_cpp.py", "test_cmos_file_cpp.py", "test_cmos_rename_retry.py"):
             script = ROOT / "tools/mk2" / name
             classes = ["GuardTests"] if name == "test_offline_decode.py" else ["ExternalIrqTests","PairWindowTests"] if name == "test_coin_pair.py" else ["NativeSettingsTests"] if name == "test_native_settings.py" else []
@@ -697,6 +745,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
                    "script_sha256": sha(script), "run": compact(result)}
             rows.append(row)
             print(f"{'PASS' if row['passed'] else 'FAIL'} {row['name']}", flush=True)
+    if not graphics:
         script = ROOT / "tools/setup/test_setup.py"
         result = command([sys.executable, "-B", script], scratch, timeout=60)
         rows.append({"name": "setup-cli", "passed": result["passed"], "script_sha256": sha(script), "run": compact(result)})

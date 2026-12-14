@@ -1,0 +1,101 @@
+name: platforms
+
+# Linux and macOS without ROMs: the pinned SDL3, the hand-written TUs (tools/quality/run.py, case portable-units), the
+# SDL3 seam linked against the static SDL3 (case sdl-seam: on macOS it proves the frameworks) and the fast tests.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SDL3_VERSION: "3.4.22"
+  SDL3_SHA256: "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            system: linux
+          - os: macos-14
+            system: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Linux build packages
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libx11-dev libxext-dev \
+            libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev libegl1-mesa-dev libdrm-dev libgbm-dev libpulse-dev libasound2-dev libpipewire-0.3-dev \
+            libudev-dev libdbus-1-dev
+      - name: macOS build packages
+        if: matrix.system == 'macos'
+        run: brew install ninja
+      - name: SDL3 cache
+        id: sdl3
+        uses: actions/cache@v4
+        with:
+          path: generated/tools/sdl3-${{ env.SDL3_VERSION }}-${{ matrix.system }}
+          key: sdl3-${{ env.SDL3_VERSION }}-${{ env.SDL3_SHA256 }}-${{ matrix.os }}-v1
+      - name: SDL3 (pinned by SHA-256, static)
+        if: steps.sdl3.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          curl -sSfL -o "$work/sdl3.tar.gz" \
+            "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz"
+          echo "$SDL3_SHA256  $work/sdl3.tar.gz" | shasum -a 256 -c -
+          tar xzf "$work/sdl3.tar.gz" -C "$work"
+          cmake -S "$work/SDL3-$SDL3_VERSION" -B "$work/b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF \
+            -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_TESTS=OFF \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$work/inst"
+          cmake --build "$work/b" --target install > "$work/build.log" || { tail -40 "$work/build.log"; exit 1; }
+          dest="generated/tools/sdl3-$SDL3_VERSION-${{ matrix.system }}"
+          mkdir -p "$dest/lib"
+          cp -R "$work/inst/include" "$dest/include"
+          cp "$work/inst/lib/libSDL3.a" "$dest/lib/libSDL3.a"
+          cp "$work/SDL3-$SDL3_VERSION/LICENSE.txt" "$dest/LICENSE.txt"
+          grep -h "^Libs" "$work/inst/lib/pkgconfig/sdl3.pc"
+          shasum -a 256 "$dest/lib/libSDL3.a"
+      - name: Python tests without ROM
+        run: |
+          python -m unittest tools.publish.test_audit
+          python -B tools/quality/test_cpp_build.py
+          python -B tools/quality/test_runner.py
+      - name: Fast suite (C++ tests without ROM, portable units, SDL3 seam, setup CLI)
+        run: python tools/quality/run.py fast
+      - name: Rows that did not pass
+        if: always()
+        run: |
+          python - <<'EOF'
+          import json, pathlib
+          path = pathlib.Path("build/native/quality/fast.json")
+          receipt = json.loads(path.read_text()) if path.is_file() else {}
+          print("compiler:", receipt.get("compiler", {}).get("output_tail", "")[:200])
+          for row in receipt.get("cases", []):
+              if row.get("passed") is not True:
+                  print(json.dumps(row, indent=1)[:3000])
+          print("error:", receipt.get("error"))
+          EOF
+      - name: Receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fast-${{ matrix.system }}
+          path: build/native/quality/fast.json
+          if-no-files-found: ignore
