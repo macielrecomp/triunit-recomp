@@ -3,13 +3,13 @@
 </p>
 
 <p align="center">
-  <strong>Static recompilation of 1990s TMS34010 arcade boards into native C++ for Windows.</strong><br>
+  <strong>Static recompilation of 1990s TMS34010 arcade boards into native C++ for Windows, Linux and macOS.</strong><br>
   Y-Unit · T-Unit · Wolf Unit, with their sound hardware. No emulator. No game files.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-e53935?style=flat-square"></a>
-  <img alt="Platform: Windows 10/11 x64" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-e53935?style=flat-square&logo=windows&logoColor=white">
+  <img alt="Platform: Windows 10/11 x64, Linux x64, macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-e53935?style=flat-square">
   <img alt="Graphics: DirectX 12" src="https://img.shields.io/badge/GPU-DirectX%2012-e53935?style=flat-square">
   <img alt="Language: C++" src="https://img.shields.io/badge/C%2B%2B-MinGW--w64%20g%2B%2B-e53935?style=flat-square&logo=cplusplus&logoColor=white">
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-e53935?style=flat-square&logo=python&logoColor=white">
@@ -37,7 +37,7 @@
 ## Overview
 
 TriUnit Recomp is a set of tools that turns the program of a 1990s arcade
-board into native C++ for Windows. It covers three board families built on the
+board into native C++ for Windows, Linux and macOS. It covers three board families built on the
 **TMS34010** graphics processor (Y-Unit, T-Unit and Wolf Unit), with their sound
 hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
 
@@ -81,7 +81,13 @@ hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
 > Nothing is downloaded. Everything the setup writes stays on your machine
 > (`roms/`, `generated/`, `build/`, `logs/`, all ignored by Git).
 
+On **Linux and macOS**, unpack the release and start the app with `./triunit`
+from that folder (or install it with [RecompLauncher](#recomplauncher)). The
+steps are the same. See [Linux and macOS](#linux-and-macos) first.
+
 ## Requirements
+
+### Windows
 
 | Component | Requirement |
 |-----------|-------------|
@@ -106,6 +112,56 @@ the setup says which one and what it found.
 Build time: the setup compiles on every core it has memory for, heaviest units
 first, and a game whose inputs did not change is not compiled again (its last
 build is reused).
+
+### Linux and macOS
+
+Release assets: `TriUnit-Recomp-<version>-Linux-x64.tar.gz` and
+`TriUnit-Recomp-<version>-macOS-arm64.zip`. Each carries the app (`triunit`)
+and the SDL3 library the games are compiled against, so SDL3 does not have to
+be installed.
+
+| Component | Linux x64 | macOS (Apple silicon) |
+|-----------|-----------|-----------------------|
+| OS | A 64-bit distribution with glibc 2.35 or later (Ubuntu 22.04 or later) | macOS 11 or later |
+| Compiler | g++ 13 or later (`sudo apt install g++`, `sudo dnf install gcc-c++`, `sudo pacman -S gcc`) or clang 17 or later. Tested: g++ **13.3.0** (clang 18.1.3 gives the same results) | Apple clang from the Xcode command line tools: `xcode-select --install` |
+| Python | `python3` 3.12 or later on `PATH` (`sudo apt install python3`, `sudo dnf install python3`, `sudo pacman -S python`) | 3.12 or later from python.org or Homebrew (`brew install python`); the `python3` that comes with macOS is too old |
+| Compiler cache (optional) | `ccache` on `PATH` | `brew install ccache` |
+
+The compiler is `TRIUNIT_CXX` when it is set, then `g++` and `clang++` on
+`PATH` (on macOS also the Xcode `clang++`). A version other than the tested one
+works and is reported as not tested.
+
+At the end of each game's build, the setup runs a short, fixed stretch of the
+compiled game without a window and compares its picture and machine state
+(MK1 and MK3 also the sound, MK1 also the CMOS) with digests pinned in
+[`tools/acceptance/generated.json`](tools/acceptance/generated.json). The
+result (`self-check mk3: picture equal, …`) is in `logs/setup-<game>.log`. A
+difference stops the setup with an error, and **Copy report** carries it.
+
+What this first Linux and macOS release does not have yet:
+
+- the GPU filters of the games (CRT, ScaleFX, CAS, SMAA), the TV frame, HDR10
+  and VRR: the picture is scaled with sharp pixels, at the game's aspect;
+- Hi-Res Art (fighters at 8x), which needs DirectML.
+
+> [!WARNING]
+> **macOS was not tested on a Mac** before this release. The asset is built and
+> started by the CI on GitHub's macOS runners, without ROM files. The Linux
+> build was checked in WSL (Ubuntu): the same digests as Windows, the setup from
+> the release asset and the self-check of the three games. Logs and **Copy
+> report** from real Linux desktops and Macs are welcome in an issue.
+
+**macOS Gatekeeper.** The app is not signed with an Apple Developer ID, so
+macOS blocks it the first time. Either remove the quarantine from the unpacked
+folder in Terminal:
+
+```sh
+xattr -dr com.apple.quarantine <the unpacked TriUnit-Recomp folder>
+```
+
+or open `triunit` once, then go to **System Settings → Privacy & Security** and
+press **Open Anyway**. On macOS 15 or later, right-click → Open is not enough.
+The games compiled on your Mac are not quarantined.
 
 ## Compatibility
 
@@ -495,7 +551,8 @@ counts and timings. `roms/` and `generated/` are ignored by Git.
 
 ## RecompLauncher
 
-A release carries `recomplauncher.json` next to `triunit.exe`, so
+A release carries `recomplauncher.json` next to `triunit.exe` (`triunit` on
+Linux and macOS), so
 [RecompLauncher](https://recomplauncher.com) can install TriUnit Recomp and
 run its setup. The player picks the folder with their own ROM files and ticks
 the same ROM ownership confirmation as the Legal page; the launcher then runs

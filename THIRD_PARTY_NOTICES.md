@@ -102,6 +102,46 @@ packaging as `native/runtime/LICENSE-audio.txt`) and
 - License: MIT. Copyright (c) 2016 Sp00kyFox. Text: header of
   `native/include/mk5_scalefx_shader.hpp`.
 
+## Distributed in the Linux and macOS release assets
+
+Not in this repository: the CI builds them from pinned sources and puts them in
+`TriUnit-Recomp-<version>-Linux-x64.tar.gz` and
+`TriUnit-Recomp-<version>-macOS-arm64.zip` (`.github/workflows/platforms.yml`).
+The Windows asset has neither.
+
+### SDL3
+
+- Files: `generated/tools/sdl3-3.4.22-<system>/` (static `libSDL3.a`, headers
+  and `LICENSE.txt`), linked into the launcher `triunit` and into the games
+  that the setup compiles on the user's machine. The games' windows, sound and
+  controllers use it on Linux and macOS.
+- Origin: https://github.com/libsdl-org/SDL, release `release-3.4.22`, source
+  archive `SDL3-3.4.22.tar.gz` with SHA-256
+  `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427`, built
+  unmodified as a static library.
+- License: zlib. Copyright (C) 1997-2026 Sam Lantinga. Text:
+  `generated/tools/sdl3-3.4.22-<system>/LICENSE.txt` in the asset.
+
+### stb_truetype
+
+- File: `stb_truetype.h` v1.28 (https://github.com/nothings/stb, commit
+  `9f755b604db3492df2cbeb39bf84b81e3e3932e3`, SHA-256
+  `428cfe93520f2aed5e413a220b0db5bba5b17e2ebe5a64e4a8efa9eeeb67ec5f`),
+  compiled into the launcher `triunit` only, to draw its text with a font of
+  the system. The header itself is not in the asset, and no font file is.
+- License: public domain or MIT, at the user's choice. Copyright (c) 2017
+  Sean Barrett. Text: end of `stb_truetype.h`.
+
+### Launcher shaders
+
+- Files: `generated/tools/launcher-shaders/` (SPIR-V; also MSL in the macOS
+  asset), read by the launcher beside `triunit`.
+- Origin: the project's own HLSL (`native/launcher/launcher_renderer.cpp`),
+  compiled in the CI by the DirectX Shader Compiler (pinned release
+  `v1.10.2611`, under its LLVM and Microsoft licenses) and translated to
+  MSL by SPIRV-Cross (Apache-2.0). Those tools only produce the files; no code
+  of theirs is in the asset.
+
 ## Project code that looks third-party but is not
 
 - CRT presets and shader (`native/include/mk5_crt.hpp`,
@@ -148,3 +188,8 @@ runtime and winpthreads (permissive licenses); a published binary of the
 launcher or setup must carry those notices. Embedding a fixed toolchain and
 an embeddable Python is planned; when it happens their notices will be added
 here.
+
+On Linux and macOS the setup uses the system's g++ or clang and `python3`. The
+Linux launcher and games link libstdc++ and libgcc statically (GPL with the GCC
+Runtime Library Exception); on macOS libc++ and the system libraries stay
+dynamic.
