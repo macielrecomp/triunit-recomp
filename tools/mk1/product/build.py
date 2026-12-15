@@ -7,6 +7,7 @@ backend_arguments=runpy.run_path(ROOT/'tools/launcher_backend_build.py')['argume
 STAGE=ROOT/'build/native/manual-temporary-8-20261025';PRODUCT=STAGE/'product'
 OLD=ROOT/'build/native/manual-temporary-7-20261025/product'
 CC=Path('C:/msys64/mingw64/bin/g++.exe')
+WINDOWS=os.name=='nt';ENGINE='mk5-native-audio'+('.exe' if WINDOWS else '')   # off Windows: session.py, no .exe
 def SEED():
  import sys;sys.path.insert(0,str(ROOT))
  from tools.setup import mk1;return mk1.seed_path()
@@ -18,7 +19,7 @@ def sha(p):
  return h.hexdigest()
 def unlinked(p):
  for part in (p.absolute(),*p.absolute().parents):
-  if part.is_symlink() or part.is_junction():raise RuntimeError('Linked build path: '+str(part))
+  if part.is_symlink() or (WINDOWS and part.is_junction()):raise RuntimeError('Linked build path: '+str(part))
 def write(p,v):
  unlinked(p);p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(v,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
 def guard():
@@ -51,33 +52,37 @@ def main(action,engine=None):
    rec.update(launcher=destination.name,launcher_sha256=sha(destination),launcher_bytes=destination.stat().st_size)
   else:
    if action=='setup':
-    built=Path(engine);target=PRODUCT/'mk5-native-audio.exe';unlinked(built);unlinked(target)
+    built=Path(engine);target=PRODUCT/ENGINE;unlinked(built);unlinked(target)
     shutil.copy2(built,temp/target.name);os.replace(temp/target.name,target);engine=target
     assert sha(engine)==sha(built),'engine copy differs'
    else:
     build=json.loads((STAGE/'build.json').read_text());assert build['passed']
-    engine=PRODUCT/'mk5-native-audio.exe';assert sha(engine)==build['sha256']
+    engine=PRODUCT/ENGINE;assert sha(engine)==build['sha256']
    old=json.loads((OLD/'manifest.json').read_text()) if (OLD/'manifest.json').is_file() else json.loads((ROOT/'tools/mk1/runtime-inputs.json').read_text())
    for name,want in old.get('files',{}).items():
     assert Path(name).name==name and sha(OLD/name)==want,'Predecessor integrity: '+name
    for name in ('LICENSE-audio.txt','LICENSE-ymfm.txt','LICENSE-video.txt'):shutil.copy2(ROOT/'native/runtime'/name,PRODUCT/name)
    seed=SEED();shutil.copy2(seed,PRODUCT/'factory-default-control-input.bin')   # CMOS seed written by the setup
-   template=(HERE/'session.ps1').read_text(encoding='utf-8-sig');assert template.count('@@ENGINE_SHA256@@')==1
-   (PRODUCT/'session.ps1').write_text(template.replace('@@ENGINE_SHA256@@',sha(engine)),encoding='utf-8-sig')
-   shutil.copy2(HERE/'LogStore.cs',PRODUCT/'LogStore.cs')
-   ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-   # Precompile the bounded logger once, avoiding C# compilation on each game start.
-   compile_script=temp/'compile.ps1'
-   compile_script.write_text("$ErrorActionPreference='Stop'\nAdd-Type -Path '"+str(HERE/'LogStore.cs').replace("'","''")+"' -OutputAssembly '"+str(temp/'LogStore.dll').replace("'","''")+"' -OutputType Library\n",encoding='utf-8-sig')
-   run=subprocess.run([str(ps),'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(compile_script)],capture_output=True,text=True,env=env,timeout=60)
-   assert run.returncode==0,run.stderr[-3000:]
-   shutil.copy2(temp/'LogStore.dll',PRODUCT/'LogStore.dll')
+   if not WINDOWS:   # Linux/macOS: the Python session (session.ps1 + LogStore.cs), same files and rules
+    template=(HERE/'session.py').read_text(encoding='utf-8');assert template.count('@@ENGINE_SHA256@@')==1
+    (PRODUCT/'session.py').write_text(template.replace('@@ENGINE_SHA256@@',sha(engine)),encoding='utf-8')
+   else:
+    template=(HERE/'session.ps1').read_text(encoding='utf-8-sig');assert template.count('@@ENGINE_SHA256@@')==1
+    (PRODUCT/'session.ps1').write_text(template.replace('@@ENGINE_SHA256@@',sha(engine)),encoding='utf-8-sig')
+    shutil.copy2(HERE/'LogStore.cs',PRODUCT/'LogStore.cs')
+    ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    # Precompile the bounded logger once, avoiding C# compilation on each game start.
+    compile_script=temp/'compile.ps1'
+    compile_script.write_text("$ErrorActionPreference='Stop'\nAdd-Type -Path '"+str(HERE/'LogStore.cs').replace("'","''")+"' -OutputAssembly '"+str(temp/'LogStore.dll').replace("'","''")+"' -OutputType Library\n",encoding='utf-8-sig')
+    run=subprocess.run([str(ps),'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(compile_script)],capture_output=True,text=True,env=env,timeout=60)
+    assert run.returncode==0,run.stderr[-3000:]
+    shutil.copy2(temp/'LogStore.dll',PRODUCT/'LogStore.dll')
    profile=STAGE/'profile';unlinked(profile);profile.mkdir(exist_ok=True)
    if not(profile/'cmos.bin').exists():
     source=OLD.parent/'profile/cmos.bin'
     if not source.is_file():source=seed
     assert source.stat().st_size==16384;shutil.copy2(source,profile/'cmos.bin')
-   manifest={'version':'temporaria-8','renderer':'D3D12-DXGI-flip','video_profiles':1,'engine_sha256':sha(engine),'engine_rebuilt':True,'roms_included':False,'roms_required':old['roms_required'],'game_rules_changed':False,'full_fidelity_certified':False,'crt_presets':['off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor'],'files':{p.name:sha(p) for p in sorted(PRODUCT.iterdir()) if p.is_file() and p.name!='manifest.json'}}
+   manifest={'version':'temporaria-8','renderer':'D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU','video_profiles':1,'engine_sha256':sha(engine),'engine_rebuilt':True,'roms_included':False,'roms_required':old['roms_required'],'game_rules_changed':False,'full_fidelity_certified':False,'crt_presets':['off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor'],'files':{p.name:sha(p) for p in sorted(PRODUCT.iterdir()) if p.is_file() and p.name!='manifest.json'}}
    write(PRODUCT/'manifest.json',manifest)
    source_paths=[p for directory in (ROOT/'native',HERE) for p in directory.rglob('*') if p.is_file() and '__pycache__' not in str(p)]
    write(STAGE/'source-manifest.json',{'files':{p.relative_to(ROOT).as_posix():sha(p) for p in sorted(source_paths)},'engine_source_changed':True,'game_rules_changed':False})

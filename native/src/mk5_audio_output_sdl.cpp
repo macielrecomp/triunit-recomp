@@ -64,11 +64,15 @@ struct WaveOutSink::Impl {
   output_reserve_percent=started?int((submitted-completed)*100/(startup_target*packet_samples)):0;
   const int16_t* out=data;
   if(volume!=100){scaled.resize(count);std::transform(data,data+count,scaled.begin(),[this](int16_t s){return ScaleVolume(s,volume);});out=scaled.data();}
-  wait_for_room(count/channels);
-  if(!SDL_PutAudioStreamData(stream,out,int(count*2)))throw std::runtime_error(std::string("SDL PCM write failed: ")+SDL_GetError());
-  submitted+=count/channels;since_pause+=count/channels;
-  // waveOut starts after startup_target whole packets since the last pause; the same reserve here.
-  if(!started&&since_pause>=uint64_t(startup_target)*packet_samples)start();
+  // Packet by packet, as waveOut fills its slots: a push longer than the queue waits for room one packet at a time.
+  for(size_t at=0;at<count;){
+   const size_t n=std::min(count-at,packet_samples*channels);
+   wait_for_room(n/channels);
+   if(!SDL_PutAudioStreamData(stream,out+at,int(n*2)))throw std::runtime_error(std::string("SDL PCM write failed: ")+SDL_GetError());
+   submitted+=n/channels;since_pause+=n/channels;at+=n;
+   // waveOut starts after startup_target whole packets since the last pause; the same reserve here.
+   if(!started&&since_pause>=uint64_t(startup_target)*packet_samples)start();
+  }
  }
  void drain(){
   start();const uint64_t due=now_ms()+2000;

@@ -12,11 +12,28 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+// Linux/macOS stand-ins for the Win32 calls below (the Windows text stays as written).
+#include <fcntl.h>
+#include <unistd.h>
+#include <chrono>
+namespace {
+using ULONGLONG=unsigned long long;
+constexpr unsigned MOVEFILE_REPLACE_EXISTING=1,MOVEFILE_WRITE_THROUGH=8;
+bool MoveFileExW(const std::filesystem::path& from,const std::filesystem::path& to,unsigned) {   // rename(2) replaces the target atomically
+    std::error_code error;std::filesystem::rename(from,to,error);return !error;
+}
+ULONGLONG GetTickCount64() {
+    return ULONGLONG(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+}
+#endif
 
 namespace {
 struct FlowOptions {
@@ -111,6 +128,7 @@ FlowOptions parse(int argc,wchar_t** argv){
     return o;
 }
 template<size_t N>void array(const std::array<uint32_t,N>& a){std::cout<<'[';for(size_t i=0;i<a.size();++i){if(i)std::cout<<',';std::cout<<a[i];}std::cout<<']';}
+#ifdef _WIN32
 class LiveStatus {
     HANDLE file=INVALID_HANDLE_VALUE;
 public:
@@ -125,6 +143,21 @@ public:
         if(!SetFilePointerEx(file,zero,nullptr,FILE_BEGIN) || !WriteFile(file,text.data(),DWORD(text.size()),&written,nullptr) || written!=text.size() || !SetEndOfFile(file))throw std::runtime_error("live status write failed");
     }
 };
+#else
+class LiveStatus {
+    int file=-1;
+public:
+    explicit LiveStatus(const std::filesystem::path&path){if(!path.empty()){file=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0644);if(file<0)throw std::runtime_error("cannot create exclusive live status file");}}
+    ~LiveStatus(){if(file>=0)close(file);}
+    LiveStatus(const LiveStatus&)=delete;LiveStatus&operator=(const LiveStatus&)=delete;
+    bool Enabled()const{return file>=0;}
+    void Write(const std::string&text){
+        if(!Enabled())return;
+        if(text.size()>4096)throw std::runtime_error("live status size bound");
+        if(pwrite(file,text.data(),text.size(),0)!=ssize_t(text.size()) || ftruncate(file,off_t(text.size()))!=0)throw std::runtime_error("live status write failed");
+    }
+};
+#endif
 }
 int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
     int error=2;

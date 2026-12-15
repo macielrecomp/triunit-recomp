@@ -537,7 +537,7 @@ NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", 
 NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_backend.cpp", "launcher_main.cpp",
                     "launcher_operator.cpp", "launcher_renderer.cpp", "mk2_native_starter.cpp", "renderer_contract.cpp")} | {
                     "native/src/mk5_audio_output.cpp",
-                    "native/src/mk5_boot_flow_cli.cpp", "native/src/mk5_window.cpp"}
+                    "native/src/mk5_window.cpp"}
 
 
 def generated_games(sources):

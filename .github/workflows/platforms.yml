@@ -77,6 +77,7 @@ jobs:
           python -m unittest tools.publish.test_audit
           python -B tools/quality/test_cpp_build.py
           python -B tools/quality/test_runner.py
+          python -B tools/mk1/product/test_session.py
       - name: Fast suite (C++ tests without ROM, portable units, SDL3 seam, setup CLI)
         run: python tools/quality/run.py fast
       - name: Rows that did not pass

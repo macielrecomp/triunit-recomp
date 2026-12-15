@@ -443,7 +443,7 @@ def setup_mk1(roms,compile_exe):
     receipt['generate_seconds']=round(time.perf_counter()-t,1)
     if compile_exe:
         from tools.mk1 import build
-        progress('compile');t=time.perf_counter();exe=out/'mk5-native-audio.exe'
+        progress('compile');t=time.perf_counter();exe=out/build.ENGINE
         key=compile_inputs([*build.FLAGS,*build.sources(),*build.LIBRARIES],[*out.glob('*.inc'),*out.glob('*.cpp')])
         old=previous('mk1',key,exe)
         if old:receipt['compile']=dict(old['compile'],reused=True)

@@ -33,8 +33,8 @@ def _retire(product):
 def mk1(out):
     from tools.mk1.product import build
     _retire(build.PRODUCT) # before the package manifest lists the product files
-    if not build.main('setup',out/'mk5-native-audio.exe'):raise RuntimeError('MK1 package failed (build/native/manual-temporary-8-20261025/package.json)')
-    engine=build.PRODUCT/'mk5-native-audio.exe'
+    if not build.main('setup',out/build.ENGINE):raise RuntimeError('MK1 package failed (build/native/manual-temporary-8-20261025/package.json)')
+    engine=build.PRODUCT/build.ENGINE
     return dict(product=build.PRODUCT.relative_to(ROOT).as_posix(),executable_sha256=q.sha(engine))
 
 

@@ -71,3 +71,14 @@ int wmain(int argc,wchar_t**argv){try{
  std::cout<<"{\"audio\":\"original-Williams-ADPCM\",\"native_6809\":true,\"command_count\":"<<counts.commands<<",\"pcm_48k_s16_mono\":"<<counts.samples<<",\"submitted\":"<<output.Submitted()<<",\"completed\":"<<output.Completed()<<",\"underruns\":"<<output.Underruns();std::cout<<","<<audio.RemasteredDiagnostics();std::cout<<",\"host_gain_db\":"<<20*std::log10(host_gain.Gain())<<",\"host_limited\":"<<host_gain.Limited()<<",\"host_clipped\":"<<host_gain.Clipped();std::cout<<",\"host_audio_capacity_ms\":"<<output.QueueCapacityMs()<<",\"host_audio_startup_ms\":"<<output.StartupReserveMs()<<",\"max_producer_gap_ms\":"<<output.MaxProducerGapMs();pcm_diagnostics.write(std::cout);std::cout<<",\"sound_frontier\":\""<<audio.Frontier()<<"\",\"physical_status_verified\":false,\"human_listening_verified\":false}\n";
  return result;
 }catch(const std::exception&e){std::cerr<<"Original audio: "<<e.what()<<'\n';return 4;}}
+#ifndef _WIN32
+// Linux/macOS: UTF-8 arguments, widened for the same entry point.
+int main(int argc,char**argv){
+ std::vector<std::wstring> wide;
+ for(int n=0;n<argc;++n)wide.push_back(std::filesystem::path(argv[n]).wstring());
+ std::vector<wchar_t*> args;
+ for(auto& w:wide)args.push_back(w.data());
+ args.push_back(nullptr);
+ return wmain(argc,args.data());
+}
+#endif

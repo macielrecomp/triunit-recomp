@@ -11,6 +11,7 @@ from tools.quality import run as q
 
 ROOT=q.ROOT
 INPUTS=ROOT/'tools/mk1/runtime-inputs.json'
+ENGINE='mk5-native-audio'+q.EXE   # no .exe off Windows (session.py names it the same way)
 FLAGS=['-std=c++17','-O2','-ffp-contract=off','-DUNICODE','-D_UNICODE','-Wall','-Wextra','-Werror','-Wno-unused-parameter',
        '-Wno-missing-field-initializers','-pthread','-municode','-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/audio'),*q.SDL_FLAGS]
 LIBRARIES=['-static','-lbcrypt','-luser32','-lgdi32','-lwinmm','-ld3d12','-ldxgi','-ld3dcompiler','-ldxguid','-lwindowscodecs',
@@ -34,9 +35,9 @@ def engine(out,*,timeout=3600):
     scratch.mkdir(parents=True)
     try:
         cc=q.DEFAULT_CC;env={'PATH':str(cc.parent)+os.pathsep+os.environ['PATH'],'TEMP':str(scratch),'TMP':str(scratch)}
-        built=cpp_build.build(cc,FLAGS,sources(),LIBRARIES,scratch/'mk5-native-audio.exe',scratch,env=env,timeout=timeout,
+        built=cpp_build.build(cc,FLAGS,sources(),LIBRARIES,scratch/ENGINE,scratch,env=env,timeout=timeout,
                               compile_from_scratch=True)
-        if built['passed']:os.replace(scratch/'mk5-native-audio.exe',out/'mk5-native-audio.exe')
+        if built['passed']:os.replace(scratch/ENGINE,out/ENGINE)
         return q.compact(built)
     finally:shutil.rmtree(scratch,ignore_errors=True)
 
@@ -44,6 +45,6 @@ def engine(out,*,timeout=3600):
 if __name__=='__main__':
     from tools.setup import paths,mk1
     mk1.inc_dir();out=paths.output('mk1');r=engine(out)
-    print(json.dumps(dict(passed=r['passed'],sha256=q.sha(out/'mk5-native-audio.exe') if r['passed'] else None,
+    print(json.dumps(dict(passed=r['passed'],sha256=q.sha(out/ENGINE) if r['passed'] else None,
                           wall_seconds=r.get('wall_seconds'),tail=None if r['passed'] else r.get('output_tail')),indent=1))
     raise SystemExit(0 if r['passed'] else 1)
