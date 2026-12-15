@@ -334,20 +334,25 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
         }
     }
     if(!backdrop.empty())LookBox(r,d,look_boxes);
+    // The buffers read once (the byte stores below would have them read again per pixel); vram.at keeps its range check.
+    uint16_t* const vram=m.vram.data();const size_t vram_size=m.vram.size();
+    uint8_t* const blood_out=blood_layer.empty()?nullptr:blood_layer.data();uint16_t* const scene=backdrop.empty()?nullptr:backdrop.data();
+    const bool record=wide.book.On();const auto layer=wide.Pens((r[8]>>8)&0x7f);
     Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
-        m.vram.at(dest)=pen;wide.VramAuthor(dest,vram_author);
-        fighters.Write(draw,dest,m.vram[dest]|(scenery?backdrop_owner:0),owner?BloodPixel(dest):0);
-        if(!blood_layer.empty())blood_layer[dest]=0;
-        if(!backdrop.empty()){
-            if(scenery)backdrop[dest]=m.vram[dest]|backdrop_owner;
-            else backdrop[dest]&=~backdrop_owner;
+        if(dest>=vram_size)(void)m.vram.at(dest);
+        vram[dest]=pen;if(record)wide.book.Write(true,dest,vram_author);
+        fighters.Write(draw,dest,uint16_t(pen|(scenery?backdrop_owner:0)),owner?BloodPixel(dest):0);
+        if(blood_out)blood_out[dest]=0;
+        if(scene){
+            if(scenery)scene[dest]=pen|backdrop_owner;
+            else scene[dest]&=~backdrop_owner;
         }
         ++pixels_written;
         if(mirror){
             const int column=int(dest&511);const auto at=wide.At(dest);
             if(at>=0 && (!merge || (column>=mk5wide::kMargin && column<mk5wide::kMargin+mk5wide::kVisible))){
-                const uint8_t under=owner?uint8_t(wide.fixed[size_t(at)]&mk5wide::Layer<uint8_t>::kActor):0;   // a shadow under a fighter
-                wide.Write(size_t(at),pen,!world);wide.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
+                const uint8_t under=owner?uint8_t(layer.fixed[size_t(at)]&mk5wide::Layer<uint8_t>::kActor):0;   // a shadow under a fighter
+                layer(size_t(at),pen,!world);layer.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
         }
     });
 }
@@ -459,9 +464,6 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     if(!backdrop.empty())LookBox(r,d,look_wide_boxes,mk5look::kChainArt);   // the blood on the chains the layer alone shows
     constexpr int first=mk5wide::kWideMargin,last=first+mk5wide::kVisible;
     const bool actor=mk5wide::Layer<uint8_t>::ActorDraw(r[1]);
-    const auto put=[&](size_t dest,uint16_t pen){
-        if(dest>=wide.pens.size())return;
-        wide.Write(dest,pen,e.fixed);if(actor)wide.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;};
     // The draw record: each part drawn is the draw at its layer x within that part's clip.
     const auto blit=[&]{
         if(wide.book.On()){
@@ -470,7 +472,10 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
             auto rec=Record(r,d,wide.booked[slot]?wide.booked_pointer[slot]:WidePalette(slot),cls,e.fixed);
             rec.layer=true;rec.booked=wide.booked[slot];rec.piece=e.piece;wide.Author(wide.book.Add(rec));
         }
-        Blit(r,d,gfx,put,mk5wide::kLayerWidth);
+        const auto layer=wide.Pens((r[8]>>8)&0x7f);const size_t size=wide.pens.size();
+        Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
+            if(dest>=size)return;
+            layer(dest,pen,e.fixed);if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
     };
     if((wide.whole || unmade) && !e.fixed){r[16]=0;r[17]=mk5wide::kLayerWidth-1;blit();return;}
     if(lo+mk5wide::kExtra<first){r[16]=0;r[17]=first-1;blit();}

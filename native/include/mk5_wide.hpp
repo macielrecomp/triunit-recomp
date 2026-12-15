@@ -867,6 +867,19 @@ struct Layer {
         pens[index]=booked[(pen>>8)&0x7f]?uint16_t(pen|kBooked):pen;fixed[index]=screen_fixed;if(!blood.empty())blood[index]=Blood{};
         Stamp(index);
     }
+    // Write for one blit's pixels (one palette slot), the layer's fields read once: each byte store (fixed, blood) would
+    // have them all read again per pixel. Taken after the draw's Draw; with debug or the draw record each pixel is Write.
+    struct Writer {
+        uint16_t* pens;uint8_t* fixed;Blood* blood;uint32_t* written;uint32_t serial;uint16_t booked;Layer* slow;
+        void operator()(size_t index,uint16_t pen,bool screen_fixed)const{
+            if(slow){slow->Write(index,pen,screen_fixed);return;}
+            pens[index]=uint16_t(pen|booked);fixed[index]=screen_fixed;if(blood)blood[index]=Blood{};written[index]=serial;
+        }
+    };
+    Writer Pens(unsigned slot){
+        return {pens.data(),fixed.data(),blood.empty()?nullptr:blood.data(),written.data(),serial,booked[slot&0x7f]?kBooked:uint16_t(0),
+                debug||book.On()?this:nullptr};
+    }
     // A palette slot the shadow pass booked this build (the game has not built the object, so its colours are not loaded):
     // a draw in it writes its pen | kBooked, whose colour is the palette's own in the ROM (the slot's pointer: a count word,
     // then the colours, as the game loads them), kept per page (the page it was drawn on). read: a ROM word at a bit address.
