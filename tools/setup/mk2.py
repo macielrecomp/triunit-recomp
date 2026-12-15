@@ -170,3 +170,30 @@ def source(relative):
     if relative.startswith('native/mk2/') and generated:return paths.output('mk2')/Path(relative).name
     if relative==SEED_LOGICAL:return seed_path()
     return ROOT/relative
+
+
+SELF_THROUGH='first-fight'   # self-check: the fixed measured route into the first fight (1313 frames; no audio headless)
+
+
+def self_check_digests(stdout):
+    """{logical name: sha256} of a headless --through first-fight run: every frame's SHA-256 and the TMS34010 state where
+    the route ends. Raises when the run did not reach the end of the route."""
+    line=next((l for l in reversed(stdout.splitlines()) if l.startswith('{"scope"')),None)
+    d=json.loads(line) if line else {}
+    shas=d.get('frame_sha256') or []
+    if d.get('through')!=SELF_THROUGH or d.get('termination')!='translated_frontier_reached' or not shas or len(shas)!=d.get('frames'):
+        raise RuntimeError('MK2 self-check run failed: '+stdout[-1500:])
+    return {'mk2/self-check/picture':hashlib.sha256(''.join(s+'\n' for s in shas).encode()).hexdigest(),
+            'mk2/self-check/state':hashlib.sha256(json.dumps([d['frames'],d['frontier_pc'],d['cpu34']]).encode()).hexdigest()}
+
+
+def self_check(exe,roms=ROMS):
+    """The compiled executable without a window through SELF_THROUGH: the TMS34010 core, DMA and scanout on this machine, as
+    digests the setup compares with tools/acceptance. MK2 has no headless audio, so its sound is not covered here."""
+    from tools.quality import run as q
+    started=time.perf_counter()
+    with q.scratch_tree() as (temp,cleanup):
+        run=q.command([exe,Path(roms),'--through',SELF_THROUGH],temp,cwd=ROOT,timeout=600,output_limit=1<<22)
+    if cleanup.get('exists_after'):raise RuntimeError('MK2 self-check scratch retained')
+    if not run['passed']:raise RuntimeError('MK2 self-check run failed: '+run['stdout'][-1500:])
+    return self_check_digests(run['stdout']),dict(through=SELF_THROUGH,seconds=round(time.perf_counter()-started,1))

@@ -22,6 +22,8 @@ SEED=paths.output('mk3')/'factory-default-cmos.bin'
 SEED_BYTES=0xc000                       # 48 KiB Wolf-Unit CMOS, 0x01400000-0x0145ffff (24576 little-endian words)
 SEED_PRESS,SEED_RELEASE,SEED_FRAMES=600,608,2400
 SEED_HIGH_PUNCH=0x10
+SELF_FRAMES=1200                        # self-check: 20 s of the attract from the seed (~5 s headless)
+SELF_UNSET=('MK3_WIDESCREEN','WIDE_HUD_CENSUS','WIDE_REST_CENSUS','WIDE_SCREEN_ROWS','WIDE_DRAW_PIECES')
 
 
 def _stamp(u2):
@@ -98,3 +100,34 @@ def seed():
     """SEED, once the setup wrote it."""
     if not SEED.is_file():raise FileNotFoundError(f'{SEED} is absent: run python tools/setup/setup.py --game mk3 --roms <folder>')
     return SEED
+
+
+def self_check_digests(stdout,frames=SELF_FRAMES):
+    """{logical name: sha256} of a headless --hashes --state-hash run: the per-frame picture (RGB and palette), host PCM
+    and machine-state hashes, taken from the parsed values (line ends differ by system). Raises when the run did not
+    reach `frames` frames or stopped at the translation frontier."""
+    lines=stdout.splitlines()
+    rows=[json.loads(l) for l in lines if l.startswith('{"frame"')]
+    summary=next((json.loads(l) for l in reversed(lines) if l.startswith('{"preview"')),None)
+    if not summary or summary.get('frontier')!='none' or summary.get('frames')!=frames or [r['frame'] for r in rows]!=list(range(1,frames+1)):
+        raise RuntimeError('MK3 self-check run failed: '+stdout[-1500:])
+    digest=lambda *keys:hashlib.sha256(''.join(' '.join(str(r[k]) for k in keys)+'\n' for r in rows).encode()).hexdigest()
+    return {'mk3/self-check/picture':digest('frame','rgb','palette'),'mk3/self-check/pcm':digest('frame','pcm'),
+            'mk3/self-check/state':digest('frame','cycle','state')}
+
+
+def self_check(exe,roms=ROMS):
+    """The compiled executable from the factory seed, without a window, for SELF_FRAMES frames: the TMS34010 and DCS core,
+    the scanout and the float audio chain on this machine, as digests the setup compares with tools/acceptance (the only
+    proof of the core on a system nobody tested before the release). Returns (digests, receipt)."""
+    from tools.mk3 import reference_dma
+    from tools.quality import run as q
+    started=time.perf_counter()
+    with q.scratch_tree() as (temp,cleanup):
+        (temp/'gfx.txt').write_text(''.join(f'{o} {s} {p}\n' for p,o,s in reference_dma.graphics_rows()),encoding='utf-8')
+        env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH']}
+        run=q.command([exe,Path(roms),seed(),temp/'gfx.txt','--frames',str(SELF_FRAMES),'--hashes','--state-hash'],temp,cwd=ROOT,
+                      env=env,timeout=600,output_limit=1<<23,unset_env=SELF_UNSET)
+    if cleanup.get('exists_after'):raise RuntimeError('MK3 self-check scratch retained')
+    if not run['passed']:raise RuntimeError('MK3 self-check run failed: '+run['stdout'][-1500:])
+    return self_check_digests(run['stdout']),dict(frames=SELF_FRAMES,seconds=round(time.perf_counter()-started,1))

@@ -387,6 +387,9 @@ def setup_mk3(roms,compile_exe):
         # The factory CMOS seed: the program's own restore from a cleared CMOS, run by the executable just built.
         progress('seed');receipt['seed']=kept_seed(old) or mk3.factory_seed(out/'mk3.exe')
         receipt['accept'].update(accept('mk3',{'native/runtime/mk3-factory-default-cmos.bin':receipt['seed']['sha256']}))
+        digests,receipt['self_check']=mk3.self_check(out/'mk3.exe')
+        receipt['self_check']['result']=accept('mk3',digests);receipt['accept'].update(receipt['self_check']['result'])
+        print('self-check mk3: '+', '.join(f"{n.rsplit('/',1)[1]} {v}" for n,v in receipt['self_check']['result'].items()),flush=True)
     return receipt
 
 
@@ -425,6 +428,9 @@ def setup_mk2(roms,compile_exe):
             receipt['compile']=dict(executable=str((out/'mk2-native.exe').relative_to(ROOT)).replace('\\','/'),
                                     sha256=_sha(out/'mk2-native.exe'),seconds=round(time.perf_counter()-t,1),
                                     workers=built.get('workers'),inputs=key)
+        digests,receipt['self_check']=mk2.self_check(out/'mk2-native.exe')
+        receipt['self_check']['result']=accept('mk2',digests);receipt['accept'].update(receipt['self_check']['result'])
+        print('self-check mk2: '+', '.join(f"{n.rsplit('/',1)[1]} {v}" for n,v in receipt['self_check']['result'].items()),flush=True)
     return receipt
 
 

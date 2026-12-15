@@ -151,6 +151,36 @@ class FailureTests(unittest.TestCase):
         self.assertEqual(ran['stdout'].strip(),"['-O2']")
 
 
+class SelfCheckTests(unittest.TestCase):
+    """The MK3 self-check digests come from parsed values, so line ends do not matter and each piece diverges alone."""
+    def output(self,pcm='0b',frontier='none',frames=(1,2,3),end='\n'):
+        rows=[json.dumps(dict(frame=f,cycle=f*10,rgb=f'{f:016x}',palette='aa',pcm=pcm if f==2 else '00',state='ff')) for f in frames]
+        return end.join([*rows,json.dumps(dict(preview=True,frontier=frontier,frames=3))])+end
+
+    def test_digests_ignore_line_ends_and_name_the_piece_that_differs(self):
+        from tools.setup import mk3
+        base=mk3.self_check_digests(self.output(),3)
+        self.assertEqual(base,mk3.self_check_digests(self.output(end='\r\n'),3))
+        other=mk3.self_check_digests(self.output(pcm='0c'),3)
+        self.assertEqual([n for n in base if base[n]!=other[n]],['mk3/self-check/pcm'])
+
+    def test_a_short_run_or_a_frontier_stop_is_a_failure_not_a_digest(self):
+        from tools.setup import mk3
+        for bad in (self.output(frontier='0xff800000'),self.output(frames=(1,3)),''):
+            with self.assertRaises(RuntimeError):mk3.self_check_digests(bad,3)
+
+    def test_mk2_digests_need_the_whole_route(self):
+        from tools.setup import mk2
+        line=lambda **k:json.dumps(dict(dict(scope='mk2',through='first-fight',termination='translated_frontier_reached',frontier_pc=7,
+                                             cpu34=[1,2],frames=2,frame_sha256=['a','b']),**k))
+        base=mk2.self_check_digests('log\r\n'+line()+'\r\n')
+        self.assertEqual(base,mk2.self_check_digests(line()))
+        other=mk2.self_check_digests(line(frame_sha256=['a','c']))
+        self.assertEqual([n for n in base if base[n]!=other[n]],['mk2/self-check/picture'])
+        for bad in (line(frames=3),line(termination='timeout'),''):
+            with self.assertRaises(RuntimeError):mk2.self_check_digests(bad)
+
+
 class ReuseTests(unittest.TestCase):
     """A second Build with nothing changed reuses the generated units, the executable and the seed."""
     def test_previous_build_is_reused_only_with_the_same_inputs_and_executable(self):
