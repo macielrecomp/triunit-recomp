@@ -180,6 +180,39 @@ class SelfCheckTests(unittest.TestCase):
         for bad in (line(frames=3),line(termination='timeout'),''):
             with self.assertRaises(RuntimeError):mk2.self_check_digests(bad)
 
+    def mk1_output(self,game=None,audio=None,end='\n'):
+        g=dict(dict(scope='mk5-decompressor',stop='decompressor-complete',a=[1,2],io=[3],live_cmos_sha256='c'*64),**(game or {}))
+        a=dict(audio='original-Williams-ADPCM',command_count=6,pcm_48k_s16_mono=9,submitted=9,underruns=0,max_producer_gap_ms=5,
+               music_mode='original',output_channels=1,host_gain_db=0.27,pcm_peak_abs=7,pcm_clipped=0,pcm_max_delta=3,
+               pcm_max_delta_sample=1,pcm_steps_ge_8192=0,pcm_windows_2s_first_120s=[],pcm_largest_steps=[],sound_frontier='')
+        return end.join([json.dumps(g),json.dumps(dict(a,**(audio or {})))])+end
+
+    def test_mk1_digests_keep_host_timing_out_and_name_the_piece_that_differs(self):
+        from tools.setup import mk1
+        base=mk1.self_check_digests(self.mk1_output(),'p')
+        self.assertEqual(base,mk1.self_check_digests(self.mk1_output(end='\r\n',audio=dict(underruns=3,max_producer_gap_ms=900,host_gain_db=0.3)),'p'))
+        for changed,piece in ((dict(audio=dict(pcm_peak_abs=8)),'audio'),(dict(game=dict(a=[1,3])),'state'),
+                              (dict(game=dict(live_cmos_sha256='d'*64)),'cmos')):
+            other=mk1.self_check_digests(self.mk1_output(**changed),'p')
+            self.assertEqual([n for n in base if base[n]!=other[n]],['mk1/self-check/'+piece])
+        for out,picture in ((self.mk1_output(game=dict(stop='frontier')),'p'),(self.mk1_output(audio=dict(sound_frontier='0x1234')),'p'),
+                            (self.mk1_output().splitlines()[0],'p'),(self.mk1_output(),None)):
+            with self.assertRaises(RuntimeError):mk1.self_check_digests(out,picture)
+
+    def test_mk1_without_an_audio_device_is_not_run_on_windows_and_a_failure_elsewhere(self):
+        from tools.setup import mk1
+        from tools.quality import run as q
+        failed=dict(passed=False,stdout='Original audio: Windows PCM output error 2\n')
+        with mock.patch.object(mk1,'seed_path',return_value=Path('seed.bin')),mock.patch.object(q,'command',return_value=failed):
+            with mock.patch.object(q,'SYSTEM','windows'):
+                digests,receipt=mk1.self_check('engine')
+                self.assertEqual(digests,{});self.assertIn('no audio output device',receipt['not_run'])
+                self.assertEqual(setup.accept('mk1',digests) or dict.fromkeys(mk1.SELF_PIECES,'not run'),dict.fromkeys(mk1.SELF_PIECES,'not run'))
+            with mock.patch.object(q,'SYSTEM','linux'),self.assertRaises(RuntimeError):mk1.self_check('engine')
+        with mock.patch.object(mk1,'seed_path',return_value=Path('seed.bin')),mock.patch.object(q,'SYSTEM','windows'), \
+                mock.patch.object(q,'command',return_value=dict(passed=False,stdout='boot-flow: unknown option\n')),self.assertRaises(RuntimeError):
+            mk1.self_check('engine')
+
 
 class ReuseTests(unittest.TestCase):
     """A second Build with nothing changed reuses the generated units, the executable and the seed."""

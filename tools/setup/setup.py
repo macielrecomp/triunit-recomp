@@ -464,6 +464,10 @@ def setup_mk1(roms,compile_exe):
             seed,digest=mk1.make_seed(exe)
             receipt['seed']=dict(file=str(seed.relative_to(ROOT)).replace('\\','/'),sha256=digest,seconds=round(time.perf_counter()-t,1))
         receipt['accept'].update(accept('mk1',{'mk1/factory-cmos':receipt['seed']['sha256']}))
+        digests,receipt['self_check']=mk1.self_check(exe)
+        receipt['self_check']['result']=accept('mk1',digests) or dict.fromkeys(mk1.SELF_PIECES,'not run')
+        receipt['accept'].update(receipt['self_check']['result'])
+        print('self-check mk1: '+', '.join(f"{n.rsplit('/',1)[1]} {v}" for n,v in receipt['self_check']['result'].items()),flush=True)
     return receipt
 
 

@@ -117,6 +117,54 @@ def make_seed(engine,roms_root=ROOT/'roms'):
     os.replace(partial,out/SEED);return out/SEED,digest
 
 
+# Self-check: the decompressor stage from the seed with the most main-loop slices it takes (64: 103 frames, ~3 s of
+# sound); the same cabinet snapshot as tools/oracle/mk1_oracle.py. Headless is as far as the product goes without a window.
+SELF_ARGS=('--irq-pending','0x400','--raster-next-line','1','--raster-quanta','6325','--body-sound-status-byte','128',
+           '--main-di-limit','64',*(a for p in ('','boot-','task-','body-','main-') for a in (f'--{p}dsw-word','65279')),
+           *(a for p in ('','body-','active-') for a in (f'--{p}irq-in01','0xffffffff',f'--{p}irq-in2-dsw','0xfeffffff')),
+           '--stage','decompressor','--main-slices','64')
+# The guest PCM statistics the engine prints (it prints no PCM digest); host timing, queue and float gain stay out.
+SELF_AUDIO=('command_count','pcm_48k_s16_mono','music_mode','output_channels','pcm_peak_abs','pcm_clipped','pcm_max_delta',
+            'pcm_max_delta_sample','pcm_steps_ge_8192','pcm_windows_2s_first_120s','pcm_largest_steps','sound_frontier')
+SELF_PIECES=tuple(f'mk1/self-check/{n}' for n in ('picture','audio','state','cmos'))
+NO_DEVICE=('Windows PCM output error','SDL audio init failed','SDL PCM output failed')   # the sink could not open
+
+
+def self_check_digests(stdout,picture_sha256):
+    """{logical name: sha256} of a headless decompressor run: the last scanout (PPM digest), the guest PCM statistics, the
+    machine state (CPU, IO, IRQ entries, RAM words, scanout) and the live CMOS. Raises when the run did not complete."""
+    rows=[json.loads(l) for l in stdout.splitlines() if l.startswith('{')]
+    game=next((r for r in rows if r.get('scope')=='mk5-decompressor'),None)
+    audio=next((r for r in rows if 'pcm_48k_s16_mono' in r),None)
+    if not picture_sha256 or not game or game.get('stop')!='decompressor-complete' or not audio or audio.get('sound_frontier') \
+            or not set(SELF_AUDIO)<=set(audio):
+        raise RuntimeError('MK1 self-check run failed: '+stdout[-1500:])
+    digest=lambda d:hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest()
+    return dict(zip(SELF_PIECES,(picture_sha256,digest({k:audio[k] for k in SELF_AUDIO}),
+                                 digest({k:v for k,v in game.items() if k!='live_cmos_sha256'}),game['live_cmos_sha256'])))
+
+
+def self_check(exe,roms_root=ROOT/'roms'):
+    """The compiled engine without a window (SELF_ARGS): the TMS34010 power-on and decompressor, the 6809 sound CPU and
+    the scanout on this machine, as digests the setup compares with tools/acceptance. The sink paces the run (~6 s), so it
+    plays silent (volume 0; off Windows the SDL dummy driver). Returns (digests, receipt); a Windows PC without an audio
+    output device returns no digests and receipt['not_run'] (not a divergence: the game cannot open its sound either)."""
+    from tools.quality import run as q
+    started=time.perf_counter()
+    env={'MK1_GAME_VOLUME':'0','MK1_MUSIC_MODE':'original'}
+    if q.SYSTEM!='windows':env.update(SDL_AUDIO_DRIVER='dummy',SDL_AUDIODRIVER='dummy')
+    with q.scratch_tree() as (temp,cleanup):
+        ppm=temp/'scanout.ppm'
+        run=q.command([exe,'--roms',roms_root,'--cmos-input',seed_path(),*SELF_ARGS,'--scanout-ppm',ppm],temp,cwd=ROOT,env=env,timeout=600)
+        picture=q.sha(ppm) if ppm.is_file() else None
+    if cleanup.get('exists_after'):raise RuntimeError('MK1 self-check scratch retained')
+    receipt=dict(slices=64,seconds=round(time.perf_counter()-started,1))
+    if not run['passed'] and q.SYSTEM=='windows' and any(m in run['stdout'] for m in NO_DEVICE):
+        return {},dict(receipt,not_run='no audio output device: '+run['stdout'][-300:].strip())
+    if not run['passed']:raise RuntimeError('MK1 self-check run failed: '+run['stdout'][-1500:])
+    return self_check_digests(run['stdout'],picture),receipt
+
+
 def source(relative):
     """Path of a source-tree name; a former native/src/mk5_*.inc of NAMES resolves to its generated file."""
     relative=Path(relative).as_posix()
