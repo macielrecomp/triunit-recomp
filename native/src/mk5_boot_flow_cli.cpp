@@ -9,9 +9,13 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -129,12 +133,12 @@ FlowOptions parse(int argc,wchar_t** argv){
 }
 template<size_t N>void array(const std::array<uint32_t,N>& a){std::cout<<'[';for(size_t i=0;i<a.size();++i){if(i)std::cout<<',';std::cout<<a[i];}std::cout<<']';}
 #ifdef _WIN32
-class LiveStatus {
+class LiveFile {
     HANDLE file=INVALID_HANDLE_VALUE;
 public:
-    explicit LiveStatus(const std::filesystem::path&path){if(!path.empty()){file=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(file==INVALID_HANDLE_VALUE)throw std::runtime_error("cannot create exclusive live status file");}}
-    ~LiveStatus(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
-    LiveStatus(const LiveStatus&)=delete;LiveStatus&operator=(const LiveStatus&)=delete;
+    explicit LiveFile(const std::filesystem::path&path){if(!path.empty()){file=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(file==INVALID_HANDLE_VALUE)throw std::runtime_error("cannot create exclusive live status file");}}
+    ~LiveFile(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+    LiveFile(const LiveFile&)=delete;LiveFile&operator=(const LiveFile&)=delete;
     bool Enabled()const{return file!=INVALID_HANDLE_VALUE;}
     void Write(const std::string&text){
         if(!Enabled())return;
@@ -144,12 +148,12 @@ public:
     }
 };
 #else
-class LiveStatus {
+class LiveFile {
     int file=-1;
 public:
-    explicit LiveStatus(const std::filesystem::path&path){if(!path.empty()){file=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0644);if(file<0)throw std::runtime_error("cannot create exclusive live status file");}}
-    ~LiveStatus(){if(file>=0)close(file);}
-    LiveStatus(const LiveStatus&)=delete;LiveStatus&operator=(const LiveStatus&)=delete;
+    explicit LiveFile(const std::filesystem::path&path){if(!path.empty()){file=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0644);if(file<0)throw std::runtime_error("cannot create exclusive live status file");}}
+    ~LiveFile(){if(file>=0)close(file);}
+    LiveFile(const LiveFile&)=delete;LiveFile&operator=(const LiveFile&)=delete;
     bool Enabled()const{return file>=0;}
     void Write(const std::string&text){
         if(!Enabled())return;
@@ -158,6 +162,38 @@ public:
     }
 };
 #endif
+// A session's status file is written by its own thread: a slow or scanned drive held the game's thread for 25-170 ms
+// (issue #34). A bounded run (a test) still writes each status before going on.
+class LiveStatus {
+    LiveFile file;std::mutex mutex;std::condition_variable wake;std::string next,failure;bool stop=false;double max_ms=0;std::thread writer;
+    void Run(){
+        std::unique_lock<std::mutex> lock(mutex);
+        for(;;){
+            wake.wait(lock,[&]{return stop||!next.empty();});
+            if(next.empty())return;   // the newest status is on disk before the thread ends
+            const std::string text=std::exchange(next,{});lock.unlock();
+            const auto from=std::chrono::steady_clock::now();std::string failed;
+            try{file.Write(text);}catch(const std::exception& e){failed=e.what();}
+            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-from).count();
+            lock.lock();max_ms=std::max(max_ms,ms);if(failure.empty())failure=failed;
+        }
+    }
+public:
+    explicit LiveStatus(const std::filesystem::path&path):file(path){if(file.Enabled())writer=std::thread([this]{Run();});}
+    ~LiveStatus(){if(writer.joinable()){{std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();writer.join();}}
+    LiveStatus(const LiveStatus&)=delete;LiveStatus&operator=(const LiveStatus&)=delete;
+    bool Enabled()const{return file.Enabled();}
+    // The slowest write, for the final report.
+    double MaxMs(){std::lock_guard<std::mutex> lock(mutex);return max_ms;}
+    void Write(std::string text,bool wait){
+        if(!Enabled())return;
+        if(text.size()>4096)throw std::runtime_error("live status size bound");
+        std::lock_guard<std::mutex> lock(mutex);
+        if(!failure.empty())throw std::runtime_error(failure);
+        if(wait){file.Write(text);return;}   // the writer is idle: a bounded run never leaves it a status
+        next=std::move(text);wake.notify_one();   // the newest status wins
+    }
+};
 }
 int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
     int error=2;
@@ -287,7 +323,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                                 auto life=[&](unsigned player){return std::max(0,int(int16_t(word(player?0x010515e0:0x01051300)))-int(int16_t(word(player?0x010515f0:0x01051310))));};
                                 auto coordinate=[&](unsigned player){const auto actor=wide(player?0x01051510:0x01051230);return actor>=0x01000000u&&actor+0x300<0x01400000u&&!(actor&15)?std::to_string(int16_t(word(actor+0x90))):std::string("null");};
                                 std::ostringstream status;status<<"{\"scanout_frame\":"<<screen->frames()<<",\"presented_before\":"<<window->frames()<<",\"reference_cycles\":"<<s.reference_cycles<<",\"mode\":"<<wide(0x01051190)<<",\"p1\":"<<wide(0x01051200)<<",\"p2\":"<<wide(0x010514e0)<<",\"fighter1\":"<<word(0x01051290)<<",\"fighter2\":"<<word(0x01051570)<<",\"life1\":"<<life(0)<<",\"life2\":"<<life(1)<<",\"round_wins1\":"<<word(0x01051330)<<",\"round_wins2\":"<<word(0x01051610)<<",\"winner\":"<<word(0x010519e0)<<",\"tower_slot\":"<<word(0x01051a10)<<",\"tower_table\":"<<wide(0x010519f0)<<",\"reserve\":"<<word(0x01051a50)<<",\"in01\":"<<o.body.active_di->in01<<",\"credits\":"<<unsigned(uint8_t(f.cmos.at(270)))<<"}\n";
-                                auto metrics=status.str();metrics.resize(metrics.size()-2);metrics+=",\"x1\":"+coordinate(0)+",\"x2\":"+coordinate(1)+",\"presentation\":"+window->presentation_json(true)+"}\n";live_status.Write(metrics);window->Mark(Mk5Window::kStatus);
+                                auto metrics=status.str();metrics.resize(metrics.size()-2);metrics+=",\"x1\":"+coordinate(0)+",\"x2\":"+coordinate(1)+",\"presentation\":"+window->presentation_json(true)+"}\n";live_status.Write(std::move(metrics),o.window_frames!=0);window->Mark(Mk5Window::kStatus);
                             }
                             if(!run_ahead || !window->RunAhead()){
                                 present();
@@ -374,7 +410,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
             auto raw_stack_words=uint32_t(word(0x010fffd0))|(uint32_t(word(0x010fffe0))<<16);
             std::cout<<",\"coin_start\":{\"credits\":"<<unsigned(uint8_t(f.cmos.at(270)))<<",\"mode\":"<<word(0x01051190)<<",\"p1\":"<<word(0x01051200)<<",\"p2\":"<<word(0x010514e0)<<",\"p1_character\":"<<word(0x01051290)<<",\"p2_character\":"<<word(0x01051570)<<",\"raw_stack_010fffd0\":"<<raw_stack_words<<'}';
         }
-        if(o.visual)std::cout<<",\"window\":{\"frames\":"<<window_frames<<",\"input_events\":"<<input_events<<",\"controls_connected\":true,\"presentation\":"<<window_presentation<<"}";
+        if(o.visual)std::cout<<",\"window\":{\"frames\":"<<window_frames<<",\"input_events\":"<<input_events<<",\"controls_connected\":true,\"live_status_write_max_ms\":"<<live_status.MaxMs()<<",\"presentation\":"<<window_presentation<<"}";
         if(!o.cmos_output.empty()){
             std::cout<<",\"cmos_saved\":"<<(cmos_saved?"true":"false");
             if(!cmos_saved){std::cout<<",\"cmos_refused\":\"";for(const char c:cmos_refused)std::cout<<(c=='"'||c=='\\'?'\'':c);std::cout<<'"';}

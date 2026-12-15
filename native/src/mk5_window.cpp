@@ -140,7 +140,7 @@ class LargeStore {
     static constexpr size_t kHeld=size_t(128)<<20;
     std::unordered_map<uint64_t,Ask> held;std::deque<uint64_t> held_order;size_t held_bytes=0;
     // Diagnostics (the log): pictures dropped for the budget; draws of a fighter layer whose picture was still being read.
-    std::unordered_set<uint64_t> reading;uint64_t evicted=0,fighter_waits=0;
+    std::unordered_set<uint64_t> reading;std::atomic<uint64_t> evicted{0},fighter_waits{0};   // read under stats_mutex: never wait on `mutex` there
     std::thread worker;
     static Art Read(IWICImagingFactory* factory,const std::filesystem::path& path,const Ask& ask){
         if(!std::filesystem::exists(path))return nullptr;
@@ -234,7 +234,7 @@ class LargeStore {
     }
 public:
     explicit LargeStore(std::filesystem::path where):folder(std::move(where)),worker([this]{Work();}){}
-    std::pair<uint64_t,uint64_t> Counters(){std::lock_guard<std::mutex> lock(mutex);return {evicted,fighter_waits};}
+    std::pair<uint64_t,uint64_t> Counters()const{return {evicted.load(),fighter_waits.load()};}
     ~LargeStore(){
         {std::lock_guard<std::mutex> lock(mutex);stop=true;}wake.notify_one();worker.join();
         if(!shown.empty())try{Count();}catch(...){}   // a full disk loses this session's counts, nothing else
