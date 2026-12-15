@@ -134,8 +134,8 @@ The Windows asset has neither.
 
 ### Launcher shaders
 
-- Files: `generated/tools/launcher-shaders/` (SPIR-V; also MSL in the macOS
-  asset), read by the launcher beside `triunit`.
+- Files: `generated/tools/launcher-shaders/` (SPIR-V and MSL), read by the
+  launcher beside `triunit`.
 - Origin: the project's own HLSL (`native/launcher/launcher_renderer.cpp`),
   compiled in the CI by the DirectX Shader Compiler (pinned release
   `v1.10.2611`, under its LLVM and Microsoft licenses) and translated to

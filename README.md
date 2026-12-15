@@ -138,11 +138,18 @@ compiled game without a window and compares its picture and machine state
 result (`self-check mk3: picture equal, …`) is in `logs/setup-<game>.log`. A
 difference stops the setup with an error, and **Copy report** carries it.
 
-What this first Linux and macOS release does not have yet:
+What this first Linux and macOS release does not have yet: the game window
+shows the game's own frame, scaled with sharp pixels at the game's aspect.
+Everything the Windows window adds on the GPU is off:
 
-- the GPU filters of the games (CRT, ScaleFX, CAS, SMAA), the TV frame, HDR10
-  and VRR: the picture is scaled with sharp pixels, at the game's aspect;
+- the filters (CRT, ScaleFX, CAS, SMAA, the bilateral filter), the TV frame,
+  HDR10, VRR and high refresh;
+- the Remastered picture work: the smooth scaling of the scenery and the
+  stage looks, and the light of emissive parts;
 - Hi-Res Art (fighters at 8x), which needs DirectML.
+
+The Remastered edition and widescreen have not been checked in a game window
+outside Windows yet.
 
 > [!WARNING]
 > **macOS was not tested on a Mac** before this release. The asset is built and
