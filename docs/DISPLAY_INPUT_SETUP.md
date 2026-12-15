@@ -1,5 +1,9 @@
 # Temporária 7 — tela cheia, controles e apresentação
 
+> Histórico e só do Windows (D3D12, DXGI, XInput). No Linux e no macOS a janela
+> do jogo usa SDL3 e SDL_GPU, com pixels nítidos e sem filtros, moldura, VRR ou
+> HDR10; ver [README](../README.md#linux-and-macos).
+
 Abra **MK1-TEMPORARIA-7.exe** na raiz. Launcher e MK1 abrem em tela cheia.
 Molduras metálicas vermelhas/douradas preenchem as margens sem cobrir a imagem.
 SETTINGS > VIDEO permite desligar a moldura nas duas telas.

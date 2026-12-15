@@ -9,6 +9,12 @@ necessários; um teste rápido aprovado não substitui comparação com MAME/ROM
 
 Executar na raiz com Python 3.13 e Windows. A suíte rápida usa o MinGW em
 `C:/msys64/mingw64/bin/g++.exe`; pode-se passar `--compiler CAMINHO`.
+No Linux e no macOS, `python3 tools/quality/run.py fast` usa o g++ ou o clang
+achado pelo setup e precisa do SDL3 estático e do `stb_truetype.h` em
+`generated/tools/`; os casos que incluem `windows.h` saem como pulados, e os
+que leem a ROM esperam por ela. O workflow `platforms`
+(`.github/workflows/platforms.yml`) roda essa suíte sem ROM em cada push, com
+os casos `portable-units` e `sdl-seam`.
 Nenhuma dependência Python adicional é necessária para estes comandos.
 Com `--sanitizer address`, o padrão é o Clang em
 `C:/msys64/clang64/bin/clang++.exe`; o GCC de release permanece independente.

@@ -45,16 +45,31 @@ and the first `push` need the maintainer's own account and are done by hand.
 ## Releases
 
 A release contains only the setup, the launcher and the tools: the repository
-tree, `TriUnit Setup.cmd` and a prebuilt `triunit.exe` (built from the tagged
-tree with `python tools/launcher/build.py`; it holds no game code). It never
+tree, `TriUnit Setup.cmd` and a prebuilt launcher, `triunit.exe` on Windows and
+`triunit` on Linux and macOS (built from the tagged tree with
+`python tools/launcher/build.py`; it holds no game code). It never
 contains generated code, a game executable, a launcher package
 (`build/native/…/product`), a CMOS seed, ROM data, captures or music. The
 game's C++ is always generated, compiled and installed on the user's machine by
 `tools/setup/setup.py`, which the app runs.
 
-Name the release zip `TriUnit-Recomp-<tag>-Windows-x64.zip` and keep
-`recomplauncher.json` at its top, next to `triunit.exe` (it is in the tree, so
-a zip of the tree carries it). When a release changes what the setup produces
+Each system has its own asset, made on that system by
+`python tools/publish/package.py <tag> <out_dir> --ref <tag>` (it prints the
+asset's path and SHA-256):
+
+| System | Asset | Contents |
+|--------|-------|----------|
+| Windows | `TriUnit-Recomp-<tag>-Windows-x64.zip` | The tree (`git archive`) and `triunit.exe` |
+| Linux | `TriUnit-Recomp-<tag>-Linux-x64.tar.gz` | The tree, `triunit`, the static SDL3 the games are compiled against (`generated/tools/sdl3-<version>-linux/`) and the launcher shaders (`generated/tools/launcher-shaders/`) |
+| macOS | `TriUnit-Recomp-<tag>-macOS-arm64.zip` | The same, with `triunit` universal (arm64 + x86_64) |
+
+File modes are kept (`triunit` 0755) and every date is the commit's. The
+`platforms` workflow (`.github/workflows/platforms.yml`) builds the Linux and
+macOS assets on every push, named after the tag on a tag push, unpacks each as
+a player gets it and starts it once without ROM files; download them from that
+run and check their SHA-256 against its log. The Windows zip is made locally.
+`recomplauncher.json` sits at the top of every asset, next to the launcher (it
+is in the tree). When a release changes what the setup produces
 for players who already built (generators, acceptance digests, install
 layout, or the game runtime: video, input, audio), raise `SETUP_VERSION` in
 `tools/setup/setup.py`, `kSetupVersion` in `native/launcher/launcher_setup.hpp`
@@ -68,8 +83,11 @@ Before tagging, check that the release folder holds no `roms/`, `generated/`,
 reports 0 findings.
 
 The toolchain is not bundled: the setup records the identity (version and
-SHA-256) of the MSYS2 g++ 16.1.0 that validated the routes. Bundling another
-compiler requires revalidating every route first.
+SHA-256) of the compiler it used and compares the version with the validated
+one of each system (`VALIDATED_CC` in `tools/setup/setup.py`: MSYS2 g++ 16.1.0
+on Windows, g++ 13.3.0 on Linux, the CI's Apple clang 17.0.0 on macOS, never
+run on a Mac). Bundling another compiler requires revalidating every route
+first.
 
 ## Rights notices
 

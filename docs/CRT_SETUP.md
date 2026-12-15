@@ -1,6 +1,7 @@
 O guia atual da Temporária 7 está em [DISPLAY_INPUT_SETUP.md](DISPLAY_INPUT_SETUP.md),
 com CRT Energia, cores, molduras, VRR e controles. O texto abaixo documenta a
-entrega histórica da Temporária 6 e seus parâmetros/testes específicos.
+entrega histórica da Temporária 6 e seus parâmetros/testes específicos, só do
+Windows (D3D12); no Linux e no macOS os filtros CRT ainda não existem.
 
 # CRT do MK1 — Temporária 6
 

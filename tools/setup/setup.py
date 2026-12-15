@@ -3,7 +3,7 @@
     python tools/setup/setup.py --game mk3 --roms <folder with the user's ROM files>
     python tools/setup/setup.py --game mk3 --roms <folder> --no-compile      # authenticate and generate only
     python tools/setup/setup.py --game mk3 --roms <folder> --verify-only     # per-file check report, nothing written
-    python tools/setup/setup.py --requirements                               # Windows, Python and compiler found here
+    python tools/setup/setup.py --requirements                               # system, Python and compiler found here
     python tools/setup/setup.py --fighters-8x                                # optional: what the 8x fighters need, fetched after a YES
     --progress <file>   keeps <file> (JSON, replaced atomically) at the current step; the launcher reads it
 
@@ -480,7 +480,7 @@ def main(argv=None):
     ap.add_argument('--roms',type=Path,help='folder with the ROM files of your own board')
     ap.add_argument('--no-compile',action='store_true',help='stop after generating and checking the C++')
     ap.add_argument('--verify-only',action='store_true',help='check every ROM file and report; nothing is written')
-    ap.add_argument('--requirements',action='store_true',help='report the Windows, Python and compiler found')
+    ap.add_argument('--requirements',action='store_true',help='report the system (64-bit), the Python and the compiler found, and this system\'s install commands')
     ap.add_argument('--progress',type=Path,help='JSON file kept at the current step (read by the launcher)')
     ap.add_argument('--fighters-8x',action='store_true',help='optional: fetch, after asking, the Python packages and network files the 8x pictures need (tools/remaster/provide.py)')
     ap.add_argument('--accept-download',action='store_true',help='with --fighters-8x: the consent given in the launcher (its CONFIRM), instead of typing YES')

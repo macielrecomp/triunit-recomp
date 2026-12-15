@@ -1,7 +1,8 @@
 # Launcher architecture
 
-`triunit.exe` is the setup, the launcher and the settings of TriUnit Recomp in
-one Win32 window. It holds no game code: it runs the setup on the user's ROM
+`triunit.exe` (`triunit` on Linux and macOS) is the setup, the launcher and the
+settings of TriUnit Recomp in one window: Win32 on Windows, SDL3 on Linux and
+macOS. It holds no game code: it runs the setup on the user's ROM
 files, then starts the game executables that setup built on this machine.
 
 ## Files
@@ -10,11 +11,14 @@ files, then starts the game executables that setup built on this machine.
 |------|------|
 | `native/launcher/launcher_main.cpp` | Window, pages, input (mouse, keyboard, XInput), drawing. |
 | `native/launcher/launcher_renderer.{hpp,cpp}` | D3D12 renderer of the launcher: quads, triangles, lines, rounded rectangles (signed distance), effects, text from a GDI glyph atlas, captures. |
+| `native/launcher/launcher_renderer_sdl.cpp` | Linux and macOS: the same renderer class on SDL_GPU (Vulkan on Linux, Metal on macOS), with the same HLSL compiled by `tools/launcher/shaders.py` to SPIR-V and MSL; text from the system font through `stb_truetype`. |
+| `native/launcher/launcher_sdl.hpp` | Linux and macOS: the Win32 window, input (SDL3 gamepads in XInput's four slots), clipboard and shell subset that `launcher_main.cpp` calls, written over SDL3. |
+| `native/launcher/launcher_posix.hpp` | Linux and macOS: the Win32 subset that the backend calls, written over POSIX (files, processes, the setup's process group as its "job"). |
 | `native/launcher/launcher_backend.{hpp,cpp}` | Preferences, setup queue, game availability, game processes and shutdown. |
 | `native/launcher/launcher_setup.hpp` | Reads the setup records `generated/<game>/<sha256>/setup.json`. |
 | `native/launcher/launcher_legal.hpp` | The only launcher file that names the games: compatibility list (title, revision, board, manifest) and the legal notice. |
-| `tools/launcher/build.py` | Builds `triunit.exe` at the project root (`--if-stale` skips an up-to-date build). |
-| `TriUnit Setup.cmd` | Double-click entry: finds Python, builds the app when needed, opens it. |
+| `tools/launcher/build.py` | Builds `triunit.exe` (`triunit` on Linux and macOS, with the static SDL3) at the project root (`--if-stale` skips an up-to-date build). |
+| `TriUnit Setup.cmd` | Windows double-click entry: finds Python, builds the app when needed, opens it. |
 
 All art is drawn in code; the launcher reads no image file
 (`native/tests/launcher_art_tests.cpp` checks it).
@@ -68,13 +72,15 @@ plain text, which RecompLauncher shows. A game that does not verify on that fold
 time:
 
 1. The first job is `setup.py --requirements`, run with `python.exe`, then
-   `py.exe -3`, looked up on `PATH` only (never in the launcher or working
-   folder). The first interpreter that answers is kept.
+   `py.exe -3` (Linux and macOS: `python3`, then `python`), looked up on `PATH`
+   only (never in the launcher or working folder). The first interpreter that
+   answers is kept.
 2. Each game runs `setup.py -I ... --game <id> --roms <folder> --progress
    logs/setup-<game>.progress.json` (`--verify-only` for Verify), with its
    output in `logs/setup-<game>.log`.
-3. Each run is in a kill-on-close Job Object: Cancel, or closing the launcher,
-   ends the whole process tree (compiler included).
+3. Each run is in a kill-on-close Job Object (Linux and macOS: a process
+   group of its own): Cancel, or closing the launcher, ends the whole process
+   tree (compiler included).
 4. The progress file (step, state, elapsed seconds, compiled units, verify
    report) is read every 250 ms with `FILE_SHARE_DELETE`, so `setup.py` can
    replace it atomically meanwhile.
