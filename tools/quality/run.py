@@ -704,9 +704,10 @@ def fast(cc, sanitizer, scratch, graphics=False):
         cases.append(("sdl-seam", ["native/tests/platform_sdl_probe.cpp", *PLATFORM_SOURCES.values()],
                       [*SDL_FLAGS, "-pthread", *SDL_LIBRARIES], []))
         rows.append(portable_units(flags, scratch, env))
+    ROM_FROM_ROOT = {"mk3-operator": {"mk3"}}   # cases that load roms/<game> from the repository root they are given
     roms = str(ROOT / "roms")   # CI has no ROM: a case that reads one, or compiles the generator's output, waits for it
     no_rom = [c[0] for c in cases if any(a.startswith(roms) and not Path(a).exists() for a in c[3])
-              or any(not any((ROOT / "roms" / game).glob("*")) for game in generated_games(c[1]))]
+              or any(not any((ROOT / "roms" / game).glob("*")) for game in generated_games(c[1]) | ROM_FROM_ROOT.get(c[0], set()))]
     rows += [{"name": name, "skipped": "needs the user's ROM"} for name in no_rom]
     cases = [c for c in cases if c[0] not in no_rom]
     for name, sources, extra, arguments in cases:
