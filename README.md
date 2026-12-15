@@ -10,8 +10,8 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-e53935?style=flat-square"></a>
   <img alt="Platform: Windows 10/11 x64, Linux x64, macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-e53935?style=flat-square">
-  <img alt="Graphics: DirectX 12" src="https://img.shields.io/badge/GPU-DirectX%2012-e53935?style=flat-square">
-  <img alt="Language: C++" src="https://img.shields.io/badge/C%2B%2B-MinGW--w64%20g%2B%2B-e53935?style=flat-square&logo=cplusplus&logoColor=white">
+  <img alt="Graphics: DirectX 12 on Windows, SDL_GPU on Linux and macOS" src="https://img.shields.io/badge/GPU-DirectX%2012%20%7C%20SDL__GPU-e53935?style=flat-square">
+  <img alt="Language: C++ (g++ or clang)" src="https://img.shields.io/badge/C%2B%2B-g%2B%2B%20%7C%20clang-e53935?style=flat-square&logo=cplusplus&logoColor=white">
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-e53935?style=flat-square&logo=python&logoColor=white">
 </p>
 
@@ -49,9 +49,9 @@ hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
 
 | | |
 |---|---|
-| ⚙️ **Native, not emulated** | Each game's program becomes C++ compiled into a Windows executable on your machine. The board's hardware is modelled in the project's own C++. |
+| ⚙️ **Native, not emulated** | Each game's program becomes C++ compiled on your machine into an executable for your system (Windows, Linux or macOS). The board's hardware is modelled in the project's own C++. |
 | 🕹️ **Two editions per game** | *Arcade Original* keeps the arcade's image and audio; *Remastered* adds presentation options. Rules, timing, voices and effects are the same in both. |
-| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, CRT and scanline presets, ScaleFX, CAS, SMAA, VRR, high refresh and HDR10. |
+| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, CRT and scanline presets, ScaleFX, CAS, SMAA, VRR, high refresh and HDR10 (the GPU filters, VRR, high refresh and HDR10 on Windows). |
 | 🔊 **Studio sound** | Remastered masters the board's own sound in stereo, in real time: rebuilt treble, equalizer, stereo width and a short room. Nothing is replaced. |
 | 🎮 **Made to be played** | Save states, run-ahead (one frame less input lag), training mode with the game's own hit boxes, arcade sticks, your own music. |
 | 🔒 **Local and verifiable** | Nothing is downloaded. Every ROM file is checked against a manifest, and the generated output is checked against pinned digests. |
@@ -131,12 +131,8 @@ The compiler is `TRIUNIT_CXX` when it is set, then `g++` and `clang++` on
 `PATH` (on macOS also the Xcode `clang++`). A version other than the tested one
 works and is reported as not tested.
 
-At the end of each game's build, the setup runs a short, fixed stretch of the
-compiled game without a window and compares its picture and machine state
-(MK1 and MK3 also the sound, MK1 also the CMOS) with digests pinned in
-[`tools/acceptance/generated.json`](tools/acceptance/generated.json). The
-result (`self-check mk3: picture equal, …`) is in `logs/setup-<game>.log`. A
-difference stops the setup with an error, and **Copy report** carries it.
+The setup checks each compiled game as on Windows (the
+[self-check](#build-a-game-from-the-command-line), step 7).
 
 What this first Linux and macOS release does not have yet: the game window
 shows the game's own frame, scaled with sharp pixels at the game's aspect.
@@ -144,8 +140,8 @@ Everything the Windows window adds on the GPU is off:
 
 - the filters (CRT, ScaleFX, CAS, SMAA, the bilateral filter), the TV frame,
   HDR10, VRR and high refresh;
-- the Remastered picture work: the smooth scaling of the scenery and the
-  stage looks, and the light of emissive parts;
+- the Remastered picture work: the smooth scaling of the scenery, the stage
+  looks, the HUD and text at 8x, and the light of emissive parts;
 - Hi-Res Art (fighters at 8x), which needs DirectML.
 
 The Remastered edition and widescreen have not been checked in a game window
@@ -199,17 +195,23 @@ The digests that the generated output must reproduce are in
 | Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
 | Floor blood that stays (Remastered) | ✅ | ✅ | ✅ |
 | Light behind the Dead Pool's air vents (Remastered) | — | ✅ | — |
-| Hi-Res Art: fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
+| Stage looks (Remastered; Windows) | ✅ | ✅ | ✅ |
+| HUD and text at 8x (Remastered; Windows) | ✅ | ✅ | ✅ |
+| Glowing light in HDR10 (Windows) | ✅ | ✅ | ✅ |
+| Hi-Res Art: fighters at 8x (Remastered, optional; Windows) | ✅ | ✅ | ✅ |
 | Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
-| Video filters, CRT presets, TV frame, VRR, HDR10 | ✅ | ✅ | ✅ |
+| Video filters, CRT presets, TV frame, VRR, HDR10 (Windows) | ✅ | ✅ | ✅ |
 | Save states, run-ahead, training mode | ✅ | ✅ | ✅ |
 | Your own music (Remastered) | ✅ | ✅ | — |
 | Arcade adjustments (difficulty, coinage, free play, reset high scores) | ✅ | ✅ | ✅ |
 
+Rows marked *Windows* are not in the Linux and macOS release yet (see
+[Linux and macOS](#linux-and-macos)).
+
 ### Native C++ games
 
-Each game's program becomes C++ generated from your own ROM and compiled into a
-Windows executable on your machine. The board's hardware (TMS34010 video, DCS
+Each game's program becomes C++ generated from your own ROM and compiled into an
+executable for your system (Windows, Linux or macOS) on your machine. The board's hardware (TMS34010 video, DCS
 ADSP-2105 / 6809 sound, CMOS, inputs) is modelled in the project's own C++.
 No emulator runs the game.
 
@@ -258,8 +260,8 @@ keeps its whole-line raster and is not stretched.
 - **Full to the edges.** At an arena's end the wide picture stops with the
   arena's art, so the sides stay full; far backdrops stop at their own ends.
   In Mortal Kombat 3 a far backdrop the size of the 4:3 screen (a skyline, a
-  sky) goes on soft to the edges: its own picture mirrored about its end and
-  shown out of focus and dimmed, so no object can be read twice.
+  sky) goes on to the edges: its own picture mirrored about its end, shown
+  sharp, pixel by pixel, and dimmed toward the screen's edge.
 - **Narrow layers go on to the edges.** A far layer whose art is narrower than
   the wide picture (a sky, a wall) has each of its lines continued to the
   screen's edge in the line's own colours, under whatever passes in front of
@@ -323,6 +325,26 @@ HUD) are the arcade's. The light follows the grates as the camera moves, in
 presentation layer: the game's state, rules and timing do not change, and the
 Arcade Original edition does not have it.
 
+### Stage looks, HUD and text at 8x, glowing light (Windows)
+
+- **Stage looks (Remastered).** Some arenas get a sky or a light of their own,
+  chosen pixel by pixel from the pen the game draws with: in Mortal Kombat a
+  sunset over the Courtyard, rain over the Palace Gates, a starry night in the
+  Throne Room's windows, a silver moon over the Pit and red eyes and blood in
+  Goro's lair; in Mortal Kombat II the second pit under the portal's moon, the
+  wasteland at dusk, a storm sky over the coliseum, night in the tower's window
+  and the Armory's forge alight; in Mortal Kombat 3 the street at crimson dusk,
+  a sunset in dark wine and a blood moon over the graveyard.
+- **HUD and text at 8x (Remastered).** The fight's HUD and the text of the
+  game's screens are drawn at 8x from the game's own letters and bars, in a
+  refined style.
+- **Glowing light (HDR10, ARCADE colour, both editions).** Glowing parts of the
+  scenery and the projectiles (fireballs, ice, rings, lasers, energy blades,
+  explosions) rise above paper white.
+
+All three are presentation: the game's state, rules and timing do not change,
+and the Arcade Original picture is the arcade's.
+
 ### Hi-Res Art: fighters at 8x (Remastered, optional)
 
 In the Remastered edition the fighters can be drawn from pictures eight times
@@ -334,7 +356,7 @@ arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
 value leaves the range of that pixel's neighbourhood. The networks only choose
 where an outline passes inside each original pixel; they cannot add a shape or
 a colour. It is a presentation layer: the game's state, rules and timing do
-not change.
+not change. Windows only: it needs DirectML.
 
 - **The game never runs a network.** A pose without a picture is drawn as
   before and left in `fighters_8x/<game>/pending`. While no game is running,
@@ -370,6 +392,9 @@ not change.
 
 ### Video filters and scaling
 
+On Windows (the Linux and macOS game window shows sharp pixels at the game's
+aspect):
+
 | Area | Options |
 |------|---------|
 | Scaling | Fit 4:3 or integer scaling (auto, 2x, 3x, 4x, integer lines) |
@@ -392,12 +417,16 @@ not change.
   [widescreen 16:9](#widescreen-169-remastered), also stretched over a screen
   of another shape.
 - The game draws in the monitor's own pixels under Windows display scaling.
+- On Linux and macOS the game window has V-Sync (mailbox when the system offers
+  it) and <kbd>Alt</kbd>+<kbd>Enter</kbd> between fullscreen and window; VRR,
+  high refresh and HDR10 are Windows only.
 
 ### Controls
 
 - Per-player keyboard keys and controller buttons for every action
   (*Settings > Controls*, shared by all games).
-- XInput pads and DirectInput / HID arcade sticks (Raw Input).
+- On Windows, XInput pads and DirectInput / HID arcade sticks (Raw Input); on
+  Linux and macOS, the controllers SDL3 recognizes as gamepads.
 - Opposite directions held together (SOCD) are neutral, as on an arcade lever,
   or last input wins.
 - **Run-ahead (off by default, all three games).** *Settings > Controls >
@@ -413,7 +442,7 @@ not change.
   body box, built by the game's own strike-check rule, in blue, and every
   attack box the strike check tests, in red. The overlay only reads the
   game's memory and registers; the game runs exactly as without it.
-- Keyboard and XInput controllers work in the games and in the app.
+- The games and the app read the keyboard and the controllers.
 
 ### Audio
 
@@ -472,21 +501,22 @@ the game, in real time:
   back the CMOS of that moment. A Remastered state of Mortal Kombat or Mortal
   Kombat II keeps its video layers and music mix, and loads only with the same
   music files in `custom_audio/<game>/`.
-- **Progress is written to the CMOS profile** only after a session the D3D12
-  window showed and that ended at no translation frontier, in all three games;
+- **Progress is written to the CMOS profile** only after a session the game
+  window showed (D3D12 on Windows, SDL_GPU on Linux and macOS) and that ended
+  at no translation frontier, in all three games;
   otherwise the profile keeps its previous image.
 
 ## Editions
 
-`triunit.exe` only offers games whose setup has finished (a record in
+The app (`triunit.exe`; `triunit` on Linux and macOS) only offers games whose setup has finished (a record in
 `generated/<game>/<sha256>/setup.json`), and accepts a game executable only by
 the SHA-256 that record holds. Each game has two modes:
 
 | | Arcade Original | Remastered |
 |---|---|---|
-| Image | Arcade image (video filters stay optional) | Video filters (scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter) and a TV frame drawn in code |
+| Image | Arcade image (video filters stay optional) | Video filters (scaling, CRT presets, ScaleFX, CAS, SMAA, bilateral filter) and a TV frame drawn in code (Windows) |
 | Audio | The board's audio exactly as the arcade produces it; never reads `custom_audio/` | The board's own sound mastered in stereo (rebuilt treble, equalizer, width, short room); optional music supplied by you in Mortal Kombat and Mortal Kombat II |
-| Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games); light behind the Dead Pool's air vents (Mortal Kombat II) |
+| Extras | — | Floor blood that stays for the whole fight (all three games); widescreen 16:9 (all three games); light behind the Dead Pool's air vents (Mortal Kombat II); stage looks and the HUD and text at 8x (Windows) |
 | Rules, timing, voices, effects | Arcade | Same as Arcade Original |
 
 `python tools/launcher/build.py` builds the app by hand (`--if-stale` skips an
@@ -494,8 +524,10 @@ up-to-date build).
 
 ## The app (`triunit.exe`)
 
-One window, drawn entirely in code (no image files), with keyboard, mouse and
-XInput controller navigation (<kbd>PgUp</kbd> / <kbd>PgDn</kbd> or
+One window, drawn entirely in code (no image files), the same on the three
+systems (Direct3D 12 on Windows, SDL3 and SDL_GPU on Linux and macOS), with
+keyboard, mouse and controller navigation (XInput on Windows, SDL3 gamepads on
+Linux and macOS) (<kbd>PgUp</kbd> / <kbd>PgDn</kbd> or
 <kbd>LB</kbd> / <kbd>RB</kbd> change pages):
 
 | Page | What it does |
@@ -508,16 +540,18 @@ XInput controller navigation (<kbd>PgUp</kbd> / <kbd>PgDn</kbd> or
 | **Settings** | The app's own settings: General (launcher window, frame rate, V-Sync, motion, menu music), Controls (shared by all games) and Support (logs). |
 | **Legal** | The legal notice, the ROM ownership confirmation and links to `DISCLAIMER.md`, `THIRD_PARTY_NOTICES.md` and `LICENSE`. |
 
-The app runs `tools/setup/setup.py` with the Python found on `PATH`, one game at
-a time, and offers a game only when its setup finished on this machine.
+The app runs `tools/setup/setup.py` with the Python found on `PATH` (`python3`
+on Linux and macOS), one game at a time, and offers a game only when its setup finished on this machine.
 
 ## Build a game from the command line
 
-```powershell
+```sh
 python tools/setup/setup.py --game mk1 --roms <folder with your own ROM files>
 python tools/setup/setup.py --game mk2 --roms <folder with your own ROM files>
 python tools/setup/setup.py --game mk3 --roms <folder with your own ROM files>
 ```
+
+On Linux and macOS, run `python3`.
 
 ```mermaid
 flowchart LR
@@ -527,7 +561,8 @@ flowchart LR
     D --> E[4 · Generate C++<br/>generated/&lt;game&gt;/&lt;sha256&gt;/]
     E --> F[5 · Compare with<br/>acceptance digests]
     F --> G[6 · Compile<br/>game executable]
-    G --> H[7 · Install<br/>launcher package]
+    G --> H[7 · Self-check<br/>pinned digests]
+    H --> I[8 · Install<br/>launcher package]
 ```
 
 The setup:
@@ -542,7 +577,15 @@ The setup:
    identifies the program image;
 5. compares the generated output with the acceptance digests;
 6. compiles the game executable into the same folder;
-7. installs the launcher package of the game from that executable
+7. runs a short, fixed stretch of the compiled game without a window and
+   compares its picture and machine state (Mortal Kombat and Mortal Kombat 3
+   also the sound, Mortal Kombat also the CMOS) with digests pinned in
+   [`tools/acceptance/generated.json`](tools/acceptance/generated.json). The
+   result (`self-check mk3: picture equal, …`) is in `logs/setup-<game>.log`;
+   a difference stops the setup with an error, and **Copy report** carries it.
+   On a Windows PC without an audio output device, Mortal Kombat's check is
+   recorded as not run;
+8. installs the launcher package of the game from that executable
    (`build/native/…/product`, local and ignored by Git); the player's saved
    profile is kept.
 
@@ -553,7 +596,7 @@ counts and timings. `roms/` and `generated/` are ignored by Git.
 |--------|--------|
 | `--no-compile` | Stops after step 5. |
 | `--verify-only` | Checks every ROM file on its own (missing, size, CRC32, SHA-1, SHA-256) and the program image, and leaves nothing written. |
-| `--requirements` | (no `--game`) Reports 64-bit Windows, the Python version and path, and the g++ found (path and version) against the validated one. |
+| `--requirements` | (no `--game`) Reports the system and whether it is 64-bit, the Python version and path, the compiler found (path and version) against the validated one, and this system's install commands. |
 | `--progress <file>` | Keeps a small JSON file at the current step, with the compiled-unit count during compilation; the launcher reads it. |
 
 ## RecompLauncher
@@ -564,15 +607,16 @@ Linux and macOS), so
 run its setup. The player picks the folder with their own ROM files and ticks
 the same ROM ownership confirmation as the Legal page; the launcher then runs
 
-```powershell
+```sh
 triunit.exe --prepare --roms <folder with your own ROM files> --confirm-roms
+./triunit --prepare --roms <folder with your own ROM files> --confirm-roms   # Linux and macOS
 ```
 
 which opens no window, verifies every game against the folder, builds the
 games it holds with the same setup queue as the app and prints
 `progress <0..1> <text>` lines. Without `--confirm-roms` it runs only when the
-confirmation was already given in the app. Play then opens `triunit.exe` as
-usual. Started without arguments, `triunit.exe` behaves exactly as before.
+confirmation was already given in the app. Play then opens the app as usual.
+Started without arguments, the app behaves exactly as before.
 
 | Exit code | Meaning |
 |:---------:|---------|
@@ -580,7 +624,8 @@ usual. Started without arguments, `triunit.exe` behaves exactly as before.
 | `1` | A build failed (`logs/setup-<game>.log`) |
 | `2` | No supported ROM set in the folder |
 | `3` | Ownership not confirmed |
-| `5` | Python or the compiler not found |
+| `4` | The app could not start (keep it in its folder, next to `native`, `build` and `tools`) |
+| `5` | Python 3.12 or later, or the compiler, not found |
 | `6` | The app is open |
 
 ## Your own music (`custom_audio/`)
@@ -606,18 +651,26 @@ and releases never contain generated code.
 
 ## Tests
 
-```powershell
+```sh
 python tools/quality/run.py fast
 ```
 
 `fast` needs no GPU or installed game, but several of its cases read your ROM
 files and the setup output: run the setup of the three games first.
 
+On every push, the `platforms` workflow
+([`.github/workflows/platforms.yml`](.github/workflows/platforms.yml)) runs
+`fast` on Linux and macOS without ROM files (the cases that need a ROM or
+Windows are listed as skipped), after fetching the pinned SDL3 and
+`stb_truetype.h`. It also builds the release asset of each system with
+`tools/publish/package.py` and starts it. The `audit` workflow runs
+`tools/publish/audit.py`.
+
 The widescreen acceptance tests (same game, exact centre away from an arena's
 ends, no duplicated margin pixels, parallax, nothing black over the picture)
 run with one command:
 
-```powershell
+```sh
 python tools/widescreen/acceptance.py
 ```
 
@@ -627,7 +680,7 @@ frame while the arcade's columns do not.
 ## Reporting a problem
 
 Open an [issue](https://github.com/macielrecomp/triunit-recomp/issues) with the
-release you play (the zip's name) and what you saw. Each session leaves a log
+release you play (the asset's name, which names the system) and what you saw. Each session leaves a log
 folder that shows where it ended; attach it, zipped:
 
 | Game | Logs |
@@ -637,21 +690,29 @@ folder that shows where it ended; attach it, zipped:
 | Mortal Kombat 3 | `logs/mk3-native/launcher-latest.log` |
 | A build | `logs/setup-<game>.log` (or **Copy report** in the app) |
 
-The logs hold timings, the display mode and, when a game stops on its own, the
-point of its program where it stopped.
+The paths are the same on Linux and macOS. The logs hold timings, the display
+mode and, when a game stops on its own, the point of its program where it
+stopped.
 
 ## Roadmap
 
 | Planned | Status |
 |---------|--------|
-| **Linux and macOS versions** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). Today the video, input and build are Windows-only. |
+| **Linux and macOS: the GPU work of the Windows game window** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). The filters, the TV frame, HDR10, VRR, high refresh and the Remastered picture work need the game's shaders on SDL_GPU. |
+| **macOS on a Mac** | Not tested yet: the asset is built and started only by the CI. Logs and **Copy report** from Macs are welcome in [issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1). |
 
-Already shipped, most recent first: the stone around the dragon medallion in
+Already shipped, most recent first: Linux and macOS versions (v0.35.0), with
+a self-check of each compiled game at the end of its setup, the stone around the dragon medallion in
 Mortal Kombat II's Armory lit like the rest of the wall, without a darker
 rectangle (Remastered), Mortal Kombat II's lost-life red in the
-life bars without dark specks along its top edge (Remastered), Hi-Res Art prepared from the launcher
+life bars without dark specks along its top edge (Remastered), steadier Mortal
+Kombat Remastered fights and less work per frame in Mortal Kombat II, the HUD and
+the text of the game's screens at 8x in a refined style (Remastered), Mortal
+Kombat 3's arcade adjustments in the launcher, the TV frame with speaker panels,
+the ARCADE colour mode with glowing light in HDR10, stage looks in the three
+Remastered editions, Hi-Res Art prepared from the launcher
 (**PREPARE HI-RES ART**) with a queue that starts at the selected game, Mortal
-Kombat 3's widescreen sky margins drawn from the sky itself, out of focus, no
+Kombat 3's widescreen sky margins drawn from the sky itself, mirrored and dimmed, no
 dark line at the margin seams under the 4x filter, the light behind the Dead Pool's air
 vents (Mortal Kombat II Remastered) and a widescreen floor that stays on its
 wall in Mortal Kombat 3, two more causes of a Mortal Kombat
