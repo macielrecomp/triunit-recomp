@@ -124,7 +124,7 @@ int main() {
         check(armory.Of(0x0301) == kHeat && armory.Of(0x032f) == kHeat, "the dragon medallion's stone takes the room's heat");
         negative(armory.Of(0x0313) == kPlain && armory.Of(0x0330) == kPlain && armory.Of(0x033f) == kPlain, "the medallion's disc stays");
         for (const auto& [key, look] : {std::pair{0xffaba3c0u, Look::wasteland}, std::pair{0xffafe9b0u, Look::tower}}) {
-            const auto k = Read(kKeys2, kRules2, [key](unsigned s) -> uint32_t { return s == 0 ? kClear2 : s == 4 ? key : 0; }, rom, [&](unsigned p) { return ram[p]; }, 254);
+            const auto k = Read(kKeys2, kRules2, [k = key](unsigned s) -> uint32_t { return s == 0 ? kClear2 : s == 4 ? k : 0; }, rom, [&](unsigned p) { return ram[p]; }, 254);
             check(k.look == look && k.Of(0x003f) == kRamp && k.Of(0x0402) == kRamp, "the wasteland's and the tower's sky pens");
         }
         const auto none = Read(kKeys2, kRules2, [](unsigned s) -> uint32_t { return s == 0 ? kClear2 : 0; }, rom, [&](unsigned p) { return ram[p]; }, 254);

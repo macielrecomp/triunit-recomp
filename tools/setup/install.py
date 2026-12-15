@@ -17,6 +17,7 @@ ROOT=paths.ROOT
 def _unlinked(path):
     for p in (Path(path).absolute(),*Path(path).absolute().parents):
         if p.is_symlink() or (hasattr(p,'is_junction') and p.is_junction()):raise RuntimeError('Linked package path: '+str(p))
+        if p==ROOT and q.SYSTEM!='windows':break   # above the project is not checked (/tmp and /var are links on macOS)
 
 
 def _replace(source,target):

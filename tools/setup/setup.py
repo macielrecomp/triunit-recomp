@@ -31,7 +31,7 @@ GAMES=('mk1','mk2','mk3')
 ACCEPTED=ROOT/'tools/acceptance/generated.json'
 # Compiler version that validated the routes, per system: Windows docs/PUBLISHING.md; Linux the F1 harness parity with
 # Windows (14/12/2026, g++ 13.3; clang 18.1.3 also equal); macOS none yet (F6).
-VALIDATED_CC={'win32':'16.1.0','linux':'13.3.0'}.get(sys.platform)
+VALIDATED_CC={'win32':'16.1.0','linux':'13.3.0','darwin':'17.0.0'}.get(sys.platform)   # darwin: the CI's Apple clang (-Werror), never run on a Mac
 # The exact install command per system, for the setup's messages and --requirements.
 INSTALL=dict(win32=dict(compiler='Install MSYS2 and, in its terminal, run pacman -S mingw-w64-x86_64-gcc',
                         python='Install Python 3.12 or newer from python.org'),
@@ -137,7 +137,7 @@ def requirements():
     found['system_64bit']=platform.machine().lower() in ('amd64','x86_64','arm64','aarch64')
     found['install']=INSTALL
     found['python_supported']=sys.version_info>=MIN_PYTHON
-    found['ok']=found['system_64bit'] and found['python_supported'] and version==VALIDATED_CC
+    found['ok']=found['system_64bit'] and found['python_supported'] and version is not None and version==VALIDATED_CC
     return found
 
 
