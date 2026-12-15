@@ -1724,13 +1724,16 @@ int launcherMain(){
         struct WindowGuard{App& app;SDL_Window* h;~WindowGuard(){app.graphics.reset();SDL_DestroyWindow(h);}} windowGuard{app,window};
 #endif
         const uint64_t built=frameTicks();app.graphics=std::make_unique<Renderer>(window);const uint64_t rendered=frameTicks();// Art is drawn in code; the launcher reads no image file.
+#ifndef _WIN32
+        if(!app.graphics->fallback().empty())eventLog(root,"renderer-fallback plain drawing: "+app.graphics->fallback());
+#endif
         if(!capture.empty()){
             SetWindowPos(window,nullptr,0,0,1536,1024,SWP_NOZORDER|SWP_NOACTIVATE);if(captureGame>=0){app.selected=app.chosen=captureGame;app.page=pagePlay;app.openGame();if(!app.settings)throw std::runtime_error("game capture: that game is not set up");app.category=captureTab;}else if(captureSettings){app.openSettings();if(captureTab>=0)app.category=captureTab;}app.launcher.reducedMotion=true;app.notice.clear();if(capturePage>=0)app.page=capturePage;app.draw(1,true);eventLog(root,"capture-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));app.graphics->saveCapture(capture);return 0;
         }
 #ifdef _WIN32
         eventLog(root,"launcher-start DX12");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
 #else
-        eventLog(root,"launcher-start SDL_GPU");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
+        eventLog(root,app.graphics->fallback().empty()?"launcher-start SDL_GPU":"launcher-start SDL_Renderer");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
 #endif
         try{
             const auto track=root/L"custom_audio/launcher/menu.wav";rejectLinks(track); // optional user file; silence without it

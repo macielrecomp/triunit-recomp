@@ -2,6 +2,8 @@
 // D3D12. Same HLSL (tools/launcher/shaders.py compiles the string of launcher_renderer.cpp), same 16 constants per quad,
 // same blend. Frames are drawn into a BGRA texture of our own and blitted to the swapchain, so capture() reads what was
 // drawn whatever the swapchain format is. Text: the system font through stb_truetype, into the atlas layout of the GDI one.
+// When SDL_GPU refuses the device, a shader or the pipeline (a Metal driver nobody tested, say), the same class draws through
+// SDL_Renderer instead: plain quads, text and triangles, without the shader's fire, fog, reflection, scanlines and glow.
 #include "launcher_renderer.hpp"
 #include "../include/mk5_bezel.hpp"
 #include <SDL3/SDL.h>
@@ -44,11 +46,16 @@ struct Renderer::Impl {
     SDL_GPUCommandBuffer* commands=nullptr;SDL_GPURenderPass* pass=nullptr;int present=-1;
     std::vector<SDL_GPUTexture*> textures;int white=0,font=0;std::array<float,256> advances{};
     bool recording=false,bezel_enabled=true;
+    SDL_Renderer* simple=nullptr;SDL_Texture* simple_target=nullptr;std::vector<SDL_Texture*> simple_textures;std::string fallback;
     explicit Impl(SDL_Window* sdl):window(sdl){
-        try{init();atlas();}catch(...){release();throw;}
+        try{
+            try{init();}catch(const std::exception& e){fallback=e.what();release();simpleInit();}
+            atlas();
+        }catch(...){release();throw;}
     }
     ~Impl(){release();}
     void release(){
+        if(simple){SDL_DestroyRenderer(simple);simple=nullptr;simple_target=nullptr;simple_textures.clear();}   // frees its textures
         if(!device)return;
         if(commands)SDL_CancelGPUCommandBuffer(commands);
         SDL_WaitForGPUIdle(device);
@@ -57,12 +64,19 @@ struct Renderer::Impl {
         if(sampler)SDL_ReleaseGPUSampler(device,sampler);
         if(pipeline)SDL_ReleaseGPUGraphicsPipeline(device,pipeline);
         SDL_ReleaseWindowFromGPUDevice(device,window);SDL_DestroyGPUDevice(device);device=nullptr;
+        textures.clear();target=nullptr;sampler=nullptr;pipeline=nullptr;commands=nullptr;w=h=0;
+    }
+    void simpleInit(){
+        simple=SDL_CreateRenderer(window,nullptr);if(!simple)throw std::runtime_error(fallback+"; launcher plain renderer: "+SDL_GetError());
+        check(SDL_SetRenderDrawBlendMode(simple,SDL_BLENDMODE_BLEND),"launcher plain blend");white=add(1,1,{0xffffffff});resize();
     }
     SDL_GPUShader* shader(SDL_GPUShaderStage stage){
         const auto formats=SDL_GetGPUShaderFormats(device);const bool metal=!(formats&SDL_GPU_SHADERFORMAT_SPIRV);
         const char* base=SDL_GetBasePath();const bool vertex=stage==SDL_GPU_SHADERSTAGE_VERTEX;
         const auto path=std::filesystem::u8path(base?base:"")/"generated/tools/launcher-shaders"/(std::string("launcher.")+(vertex?"vertex":"fragment")+(metal?".msl":".spv"));
         auto code=slurp(path);if(code.empty())throw std::runtime_error("launcher shader missing: "+path.u8string());
+        uint32_t magic=0;std::memcpy(&magic,code.data(),std::min<size_t>(4,code.size()));   // the driver is never handed bytes that are not SPIR-V
+        if(!metal&&(code.size()%4||magic!=0x07230203))throw std::runtime_error("launcher shader is not SPIR-V: "+path.u8string());
         SDL_GPUShaderCreateInfo info{};info.code=code.data();info.code_size=code.size();info.entrypoint=vertex?"vs":"ps";
         info.format=metal?SDL_GPU_SHADERFORMAT_MSL:SDL_GPU_SHADERFORMAT_SPIRV;info.stage=stage;info.num_samplers=vertex?0:1;info.num_uniform_buffers=1;
         return check(SDL_CreateGPUShader(device,&info),"launcher shader");
@@ -88,9 +102,16 @@ struct Renderer::Impl {
         return check(SDL_CreateGPUTexture(device,&t),"launcher texture");
     }
     void resize(){
-        int pw=0,ph=0;SDL_GetWindowSizeInPixels(window,&pw,&ph);unsigned nw=unsigned(std::max(1,pw)),nh=unsigned(std::max(1,ph));if(nw==w&&nh==h&&target)return;
-        if(target){SDL_WaitForGPUIdle(device);SDL_ReleaseGPUTexture(device,target);target=nullptr;}
-        target=image(nw,nh,SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER);w=nw;h=nh;fit();
+        int pw=0,ph=0;SDL_GetWindowSizeInPixels(window,&pw,&ph);unsigned nw=unsigned(std::max(1,pw)),nh=unsigned(std::max(1,ph));if(nw==w&&nh==h&&(target||simple_target))return;
+        if(simple){
+            if(simple_target){SDL_DestroyTexture(simple_target);simple_target=nullptr;}
+            simple_target=check(SDL_CreateTexture(simple,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_TARGET,int(nw),int(nh)),"launcher plain target");
+            check(SDL_SetTextureBlendMode(simple_target,SDL_BLENDMODE_NONE)&&SDL_SetTextureScaleMode(simple_target,SDL_SCALEMODE_NEAREST),"launcher plain target mode");
+        }else{
+            if(target){SDL_WaitForGPUIdle(device);SDL_ReleaseGPUTexture(device,target);target=nullptr;}
+            target=image(nw,nh,SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        }
+        w=nw;h=nh;fit();
     }
     void fit(){
         layout_width=std::clamp(float(w)*layoutHeight/h,baseWidth,wideWidth);
@@ -103,7 +124,12 @@ struct Renderer::Impl {
         const bool done=SDL_WaitForGPUFences(device,true,&fence,1);SDL_ReleaseGPUFence(device,fence);check(done,"launcher GPU fence");
     }
     int add(unsigned tw,unsigned th,const std::vector<uint32_t>& pixels){
-        if(recording||textures.size()>=32||tw==0||th==0||pixels.size()!=size_t(tw)*th)throw std::runtime_error("launcher invalid texture upload");
+        if(recording||(simple?simple_textures.size():textures.size())>=32||tw==0||th==0||pixels.size()!=size_t(tw)*th)throw std::runtime_error("launcher invalid texture upload");
+        if(simple){
+            auto* t=check(SDL_CreateTexture(simple,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,int(tw),int(th)),"launcher texture");
+            if(!SDL_SetTextureBlendMode(t,SDL_BLENDMODE_BLEND)||!SDL_UpdateTexture(t,nullptr,pixels.data(),int(tw*4))){SDL_DestroyTexture(t);check(false,"launcher texture upload");}
+            simple_textures.push_back(t);return int(simple_textures.size()-1);
+        }
         auto* texture=image(tw,th,SDL_GPU_TEXTUREUSAGE_SAMPLER);
         SDL_GPUTransferBufferCreateInfo b{};b.usage=SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;b.size=Uint32(pixels.size()*4);
         auto* upload=SDL_CreateGPUTransferBuffer(device,&b);if(!upload){SDL_ReleaseGPUTexture(device,texture);check(upload,"launcher upload buffer");}
@@ -131,11 +157,30 @@ struct Renderer::Impl {
         std::vector<uint32_t> data(alpha.size());for(size_t i=0;i<data.size();++i)data[i]=(uint32_t(alpha[i])<<24)|0xffffff;font=add(1024,1024,data);
     }
     void draw(int id,Rect r,Rect uv,Color c,int effect,float time){
-        if(!recording||id<0||size_t(id)>=textures.size())throw std::runtime_error("launcher invalid draw");
+        if(!recording||id<0||size_t(id)>=(simple?simple_textures.size():textures.size()))throw std::runtime_error("launcher invalid draw");
+        if(simple){simpleDraw(simple_textures[size_t(id)],r,uv,c,effect);return;}
         const float constants[16]={r.x,r.y,r.w,r.h,uv.x,uv.y,uv.w,uv.h,c.r,c.g,c.b,c.a,float(w),float(h),time,float(effect)};
         const SDL_GPUTextureSamplerBinding binding{textures[size_t(id)],sampler};SDL_BindGPUFragmentSamplers(pass,0,&binding,1);
         SDL_PushGPUVertexUniformData(commands,0,constants,sizeof constants);SDL_PushGPUFragmentUniformData(commands,0,constants,sizeof constants);
         SDL_DrawGPUPrimitives(pass,effect==10?3:6,1,0,0);
+    }
+    // The shader's effects without a shader: 0 textured quad, 6 rectangle (filled, or its border; square corners), 10 triangle.
+    // 1-5 are procedural decoration on the white texture (fire, fog, reflection, scanlines, glow): a plain quad would cover
+    // the page with solid blocks, so they are left out.
+    void simpleDraw(SDL_Texture* t,Rect r,Rect uv,Color c,int effect){
+        if(effect==10){
+            const SDL_FColor color{c.r,c.g,c.b,c.a};const SDL_Vertex v[3]{{{r.x,r.y},color,{0,0}},{{r.w,r.h},color,{0,0}},{{uv.x,uv.y},color,{0,0}}};
+            check(SDL_RenderGeometry(simple,nullptr,v,3,nullptr,0),"launcher plain triangle");return;
+        }
+        if(effect==6){
+            const float b=uv.y;check(SDL_SetRenderDrawColorFloat(simple,c.r,c.g,c.b,c.a),"launcher plain colour");
+            if(b<=0){const SDL_FRect f{r.x,r.y,r.w,r.h};check(SDL_RenderFillRect(simple,&f),"launcher plain rectangle");return;}
+            const SDL_FRect edges[4]{{r.x,r.y,r.w,b},{r.x,r.y+r.h-b,r.w,b},{r.x,r.y+b,b,r.h-2*b},{r.x+r.w-b,r.y+b,b,r.h-2*b}};
+            check(SDL_RenderFillRects(simple,edges,4),"launcher plain border");return;
+        }
+        if(effect!=0)return;
+        float tw=0,th=0;SDL_GetTextureSize(t,&tw,&th);const SDL_FRect from{uv.x*tw,uv.y*th,uv.w*tw,uv.h*th},to{r.x,r.y,r.w,r.h};
+        check(SDL_SetTextureColorModFloat(t,c.r,c.g,c.b)&&SDL_SetTextureAlphaModFloat(t,c.a)&&SDL_RenderTexture(simple,t,&from,&to),"launcher plain quad");
     }
 };
 
@@ -151,10 +196,15 @@ int Renderer::texture(const std::filesystem::path& path){
 }
 void Renderer::begin(){
     if(p->recording)throw std::runtime_error("launcher begin during frame");
-    p->resize();p->commands=check(SDL_AcquireGPUCommandBuffer(p->device),"launcher command buffer");
+    p->resize();
+    if(p->simple)check(SDL_SetRenderTarget(p->simple,p->simple_target)&&SDL_SetRenderDrawColorFloat(p->simple,.002f,.003f,.008f,1)&&SDL_RenderClear(p->simple),"launcher plain clear");
+    else{
+    p->commands=check(SDL_AcquireGPUCommandBuffer(p->device),"launcher command buffer");
     SDL_GPUColorTargetInfo target{};target.texture=p->target;target.clear_color={.002f,.003f,.008f,1};target.load_op=SDL_GPU_LOADOP_CLEAR;target.store_op=SDL_GPU_STOREOP_STORE;
     p->pass=SDL_BeginGPURenderPass(p->commands,&target,1,nullptr);if(!p->pass){SDL_CancelGPUCommandBuffer(p->commands);p->commands=nullptr;check(false,"launcher render pass");}
-    SDL_BindGPUGraphicsPipeline(p->pass,p->pipeline);const SDL_GPUViewport viewport{0,0,float(p->w),float(p->h),0,1};SDL_SetGPUViewport(p->pass,&viewport);p->recording=true;
+    SDL_BindGPUGraphicsPipeline(p->pass,p->pipeline);const SDL_GPUViewport viewport{0,0,float(p->w),float(p->h),0,1};SDL_SetGPUViewport(p->pass,&viewport);
+    }
+    p->recording=true;
     // The D3D12 renderer clears these bezel rectangles; an opaque quad writes the same values (alpha 1: source replaces).
     if(p->bezel_enabled)mk5bezel::draw(int(p->w),int(p->h),int(std::floor(p->ox)),int(std::floor(p->oy)),int(std::floor(p->ox+p->layout_width*p->sx)),int(std::floor(p->oy+layoutHeight*p->sy)),[&](int l,int t,int r,int b,float red,float green,float blue){p->draw(p->white,{float(l),float(t),float(r-l),float(b-t)},{0,0,1,1},{red,green,blue,1},0,0);});
 }
@@ -171,6 +221,10 @@ void Renderer::text(const std::wstring& value,float x,float y,float size,Color c
 float Renderer::textWidth(const std::wstring& value,float size,float tracking)const{float x=0,max=0;for(wchar_t ch:value){if(ch=='\n'){max=std::max(max,x);x=0;continue;}x+=p->advances[unsigned(ch)<256?unsigned(ch):unsigned('?')]/46*size+tracking;}return std::max(max,x);}
 void Renderer::end(bool vsync){
     if(!p->recording)throw std::runtime_error("launcher end without begin");
+    if(p->simple){
+        p->recording=false;const int mode=vsync?1:0;if(mode!=p->present&&SDL_SetRenderVSync(p->simple,mode))p->present=mode;
+        check(SDL_SetRenderTarget(p->simple,nullptr)&&SDL_RenderTexture(p->simple,p->simple_target,nullptr,nullptr)&&SDL_RenderPresent(p->simple),"launcher plain Present");++p->count;return;
+    }
     SDL_EndGPURenderPass(p->pass);p->pass=nullptr;p->recording=false;auto* cmd=p->commands;p->commands=nullptr;
     const int mode=vsync?SDL_GPU_PRESENTMODE_VSYNC:SDL_WindowSupportsGPUPresentMode(p->device,p->window,SDL_GPU_PRESENTMODE_IMMEDIATE)?SDL_GPU_PRESENTMODE_IMMEDIATE:SDL_GPU_PRESENTMODE_VSYNC;
     if(mode!=p->present&&SDL_SetGPUSwapchainParameters(p->device,p->window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR,SDL_GPUPresentMode(mode)))p->present=mode;
@@ -184,6 +238,13 @@ void Renderer::end(bool vsync){
 }
 std::vector<uint32_t> Renderer::capture(unsigned& width,unsigned& height){
     if(p->recording){throw std::runtime_error("launcher capture during frame");}
+    if(p->simple){
+        check(SDL_SetRenderTarget(p->simple,p->simple_target),"launcher plain readback target");
+        SDL_Surface* read=SDL_RenderReadPixels(p->simple,nullptr);SDL_Surface* argb=read?SDL_ConvertSurface(read,SDL_PIXELFORMAT_ARGB8888):nullptr;SDL_DestroySurface(read);check(argb,"launcher plain readback");
+        width=unsigned(argb->w);height=unsigned(argb->h);std::vector<uint32_t> pixels(size_t(width)*height);
+        for(int y=0;y<argb->h;++y)std::memcpy(pixels.data()+size_t(y)*width,static_cast<const char*>(argb->pixels)+size_t(y)*argb->pitch,size_t(width)*4);
+        SDL_DestroySurface(argb);return pixels;
+    }
     width=p->w;height=p->h;std::vector<uint32_t> pixels(size_t(width)*height);
     SDL_GPUTransferBufferCreateInfo b{};b.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;b.size=Uint32(pixels.size()*4);
     auto* read=check(SDL_CreateGPUTransferBuffer(p->device,&b),"launcher readback buffer");
@@ -203,4 +264,5 @@ uint64_t Renderer::frames()const{return p->count;}
 unsigned Renderer::width()const{return p->w;}
 unsigned Renderer::height()const{return p->h;}
 float Renderer::layoutWidth()const{return p->layout_width;}
+const std::string& Renderer::fallback()const{return p->fallback;}
 }

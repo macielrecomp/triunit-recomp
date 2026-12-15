@@ -44,5 +44,8 @@ public:
     uint64_t frames()const;
     float layoutWidth()const;
     unsigned width()const;unsigned height()const;
+#ifndef _WIN32
+    const std::string& fallback()const;   // why SDL_GPU was refused and SDL_Renderer draws instead; empty while SDL_GPU draws
+#endif
 };
 }

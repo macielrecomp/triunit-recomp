@@ -50,6 +50,7 @@ jobs:
           path: generated/tools/launcher-shaders
 
   build:
+    needs: shaders   # the macOS jobs compile the MSL of the launcher-shaders artifact
     strategy:
       fail-fast: false
       matrix:
@@ -121,6 +122,24 @@ jobs:
           curl -sSfL -o generated/tools/stb/stb_truetype.h \
             "https://raw.githubusercontent.com/nothings/stb/$STB_COMMIT/stb_truetype.h"
           echo "$STB_TRUETYPE_SHA256  generated/tools/stb/stb_truetype.h" | shasum -a 256 -c -
+      - name: Launcher shaders (artifact of the shaders job)
+        if: matrix.system == 'macos'
+        uses: actions/download-artifact@v4
+        with:
+          name: launcher-shaders
+          path: generated/tools/launcher-shaders
+      - name: Launcher MSL through Apple's Metal compiler (SDL_GPU compiles the same text at run time)
+        if: matrix.system == 'macos'
+        run: |
+          set -e
+          xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          for stage in vertex fragment; do
+            cp "generated/tools/launcher-shaders/launcher.$stage.msl" "$work/$stage.metal"
+            xcrun -sdk macosx metal -c "$work/$stage.metal" -o "$work/$stage.air"
+            shasum -a 256 "generated/tools/launcher-shaders/launcher.$stage.msl" "$work/$stage.air"
+          done
       - name: Python tests without ROM
         run: |
           python -m unittest tools.publish.test_audit
