@@ -16,8 +16,10 @@
 #include "mk5_hitbox.hpp"
 #include "mk5_program.hpp"
 #include "mk5_profile_presentation.hpp"
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <charconv>
@@ -28,6 +30,26 @@
 #include <memory>
 #include <set>
 #include <thread>
+#ifndef _WIN32
+// Linux/macOS stand-ins for the four Win32 calls below (the Windows text stays as written); main() is at the end.
+#include <cstdlib>
+namespace {
+const wchar_t* _wgetenv(const wchar_t* name) {
+    static std::wstring value;
+    const char* text=std::getenv(std::filesystem::path(name).string().c_str());
+    if(!text)return nullptr;
+    value=std::filesystem::path(text).wstring();return value.c_str();
+}
+constexpr unsigned MOVEFILE_REPLACE_EXISTING=1,MOVEFILE_WRITE_THROUGH=8;
+bool MoveFileExW(const std::filesystem::path& from,const std::filesystem::path& to,unsigned) {   // rename(2) replaces the target atomically
+    std::error_code error;std::filesystem::rename(from,to,error);return !error;
+}
+uint64_t GetTickCount64() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void Sleep(unsigned ms) {std::this_thread::sleep_for(std::chrono::milliseconds(ms));}
+}
+#endif
 
 int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
     bool show_window=false,play_audio=false,write_frames=false,host_controls=false;
@@ -493,3 +515,14 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
     std::cout<<"}\n";
     return 0;
 } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';replay.Write(std::cerr);return 1;} }
+#ifndef _WIN32
+// Linux/macOS: UTF-8 arguments, widened for the same entry point.
+int main(int argc, char** argv) {
+    std::vector<std::wstring> wide;
+    for (int n = 0; n < argc; ++n) wide.push_back(std::filesystem::path(argv[n]).wstring());
+    std::vector<wchar_t*> args;
+    for (auto& w : wide) args.push_back(w.data());
+    args.push_back(nullptr);
+    return wmain(argc, args.data());
+}
+#endif

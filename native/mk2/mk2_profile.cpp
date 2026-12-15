@@ -1,5 +1,6 @@
 #include "mk2_profile.hpp"
 #include "mk5_program.hpp"
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <algorithm>
@@ -196,3 +197,167 @@ std::string CompareAndSwapCmosProfile(const fs::path& directory,const std::vecto
     Atomic(pinned.path/L"cmos.bin",image);return sha;
 }
 }
+#else
+// Linux/macOS: the same storage contract. The writer locks are flock on a lock file that stays: released when the process
+// ends, also when it dies (as DELETE_ON_CLOSE), and the same .cmos.lock MK3's host takes (mk3_host.cpp).
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <atomic>
+#include <cerrno>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+
+namespace mk2 {
+namespace {
+namespace fs=std::filesystem;
+constexpr size_t kSize=16384;
+constexpr const char* kFactorySha="f401005e9be6b161ba3becb3cc20b8fd72359e3234652af3b5c2fbbce0d06e1f";
+[[noreturn]] void Fail(const char* message) {throw std::runtime_error(message);}
+struct Fd {
+    int fd=-1;
+    explicit Fd(int value=-1):fd(value){}
+    Fd(const Fd&)=delete;
+    Fd& operator=(const Fd&)=delete;
+    ~Fd(){if(fd>=0)close(fd);}
+};
+struct stat Info(int fd,bool directory) {
+    struct stat info{};
+    if(fd<0 || fstat(fd,&info)!=0 || (directory?!S_ISDIR(info.st_mode):!S_ISREG(info.st_mode)))
+        Fail("MK2 profile requires ordinary unlinked files and directories");
+    return info;
+}
+bool Same(const struct stat& a,const struct stat& b) {return a.st_dev==b.st_dev && a.st_ino==b.st_ino;}
+bool Exists(const fs::path& path) {
+    struct stat info{};
+    if(lstat(path.c_str(),&info)==0) {
+        if(S_ISLNK(info.st_mode))Fail("MK2 profile linked path rejected");
+        return true;
+    }
+    if(errno!=ENOENT && errno!=ENOTDIR)Fail("MK2 profile path is inaccessible");
+    return false;
+}
+// shortcut: only the profile directory and its files are checked for links (/home and /tmp are links on macOS and some
+// Linux systems), as mk3_host.cpp does; the ancestors' links are trusted. '..' is resolved by name, as on Windows.
+fs::path Directory(const fs::path& requested,bool create) {
+    if(requested.empty())Fail("MK2 profile directory must be explicit");
+    auto path=fs::absolute(requested).lexically_normal();
+    if(!path.has_filename() && path!=path.root_path())path=path.parent_path();   // lstat of "dir/" follows a link
+    if(!Exists(path)) {
+        std::error_code error;
+        if(!create || (fs::create_directories(path,error),error))Fail("MK2 profile directory is missing or cannot be created");
+    }
+    Fd pin(open(path.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    Info(pin.fd,true);
+    return path;
+}
+std::vector<uint8_t> ReadFd(int fd,size_t size=kSize) {
+    if(uint64_t(Info(fd,false).st_size)!=size)Fail("CMOS image size differs");
+    std::vector<uint8_t> bytes(size);
+    for(size_t done=0;done<size;) {
+        const auto n=read(fd,bytes.data()+done,size-done);
+        if(n<0 && errno==EINTR)continue;
+        if(n<=0)Fail("MK2 CMOS read failed");
+        done+=size_t(n);
+    }
+    return bytes;
+}
+std::vector<uint8_t> Read(const fs::path& requested,bool factory=false,size_t size=kSize) {
+    const auto absolute=fs::absolute(requested);
+    const auto path=Directory(absolute.parent_path(),false)/absolute.filename();
+    Fd file(open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));
+    auto bytes=ReadFd(file.fd,size);
+    if(factory && Sha256(bytes)!=kFactorySha)Fail("MK2 factory CMOS seed SHA-256 differs");
+    return bytes;
+}
+// The lock file is never removed: two sessions would each lock a different file.
+struct Lock {
+    Fd file;
+    explicit Lock(const fs::path& path):file(open(path.c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0644)) {
+        Info(file.fd,false);
+        if(flock(file.fd,LOCK_EX|LOCK_NB)!=0)Fail("MK2 CMOS profile is in use by another writer (lock held)");
+    }
+};
+struct stat Atomic(const fs::path& target,const std::vector<uint8_t>& bytes,bool must_exist=false) {
+    static std::atomic<uint64_t> serial{0};
+    const auto temporary=target.parent_path()/(".cmos-pending-"+std::to_string(getpid())+"-"+std::to_string(++serial));
+    Fd pending(open(temporary.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0644));
+    if(pending.fd<0)Fail("MK2 profile writer or temporary file already exists or is inaccessible");
+    const auto identity=Info(pending.fd,false);
+    try {   // the name is this process's own (pid + serial, O_EXCL), so a failure removes it by name
+        for(size_t done=0;done<bytes.size();) {
+            const auto n=write(pending.fd,bytes.data()+done,bytes.size()-done);
+            if(n<0 && errno==EINTR)continue;
+            if(n<=0)Fail("MK2 CMOS atomic write or flush failed");
+            done+=size_t(n);
+        }
+        if(fsync(pending.fd)!=0)Fail("MK2 CMOS atomic write or flush failed");
+        if(!Exists(target)&&must_exist)Fail("CMOS edit requires an existing profile image");
+        if(rename(temporary.c_str(),target.c_str())!=0)
+            throw std::runtime_error(std::string("MK2 CMOS atomic replacement failed: ")+std::strerror(errno)+" path="+target.u8string());
+    } catch(...) {unlink(temporary.c_str());throw;}
+    Fd directory(open(target.parent_path().c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC));
+    if(directory.fd>=0)fsync(directory.fd);   // the rename itself survives a power cut
+    return identity;
+}
+void RollBackSeed(const fs::path& seed,const struct stat& created,const std::vector<uint8_t>& expected)noexcept {
+    try {
+        Fd file(open(seed.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));
+        if(file.fd<0 || !Same(Info(file.fd,false),created) || ReadFd(file.fd)!=expected)return;
+        unlink(seed.c_str());
+    }catch(...){}
+}
+CmosProfileSnapshot Load(const fs::path& directory) {
+    Read(directory/"factory-seed.bin",true);
+    auto bytes=Read(directory/"cmos.bin");auto sha=Sha256(bytes);
+    return {std::move(bytes),std::move(sha)};
+}
+}
+CmosProfileSnapshot LoadCmosFile(const fs::path& file,size_t size) {
+    auto bytes=Read(file,false,size);auto sha=Sha256(bytes);return {std::move(bytes),std::move(sha)};
+}
+std::string CompareAndSwapCmosFile(const fs::path& file,const std::vector<uint8_t>& image,
+        const std::string& expected_sha256,CmosLock mode,const std::function<void()>& commit) {
+    if(file.filename()!="cmos.bin")Fail("CMOS edit may only replace an existing cmos.bin profile");
+    if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk2Profile&&mode!=CmosLock::Mk3Profile)Fail("Unknown CMOS writer lock");
+    const size_t size=mode==CmosLock::Mk3Profile?0xc000:kSize;
+    if(image.size()!=size)Fail("CMOS edit image size differs from its board");
+    const auto sha=Sha256(image);const auto directory=Directory(fs::absolute(file).parent_path(),false);
+    const auto target=directory/file.filename();
+    Lock lock(directory/(mode==CmosLock::Mk1Session?"session.lock":".cmos.lock"));
+    const auto previous=LoadCmosFile(target,size);
+    if(previous.sha256!=expected_sha256)Fail("CMOS profile changed since load; edit rejected");
+    const bool changed=image!=previous.image;
+    if(changed)Atomic(target,image,true);
+    try{if(commit)commit();}
+    catch(...){if(changed)Atomic(target,previous.image,true);throw;}
+    return sha;
+}
+CmosProfileSnapshot LoadCmosProfile(const fs::path& directory) {
+    return Load(Directory(directory,false));
+}
+CmosProfileSnapshot PrepareCmosProfile(const fs::path& directory,const fs::path& authenticated_seed) {
+    const auto bytes=Read(authenticated_seed,true); // Authenticate before creating any profile directory or lock.
+    const auto pinned=Directory(directory,true);
+    Lock lock(pinned/".cmos.lock");
+    const auto seed=pinned/"factory-seed.bin",current=pinned/"cmos.bin";
+    if(Exists(seed))return Load(pinned);
+    for(const auto& entry:fs::directory_iterator(pinned))
+        if(entry.path().filename()!=".cmos.lock")Fail("MK2 CMOS profile directory is not empty or owned");
+    const auto created=Atomic(seed,bytes);
+    try {Atomic(current,bytes);}
+    catch(...) {if(!Exists(current))RollBackSeed(seed,created,bytes);throw;}
+    return Load(pinned);
+}
+std::string CompareAndSwapCmosProfile(const fs::path& directory,const std::vector<uint8_t>& image,const std::string& expected_sha256) {
+    if(image.size()!=kSize)Fail("MK2 CMOS save requires exactly 16384 bytes");
+    const auto sha=Sha256(image);
+    const auto pinned=Directory(directory,false);Lock lock(pinned/".cmos.lock");
+    const auto previous=Load(pinned);
+    if(previous.sha256!=expected_sha256)Fail("MK2 CMOS profile changed since load; save rejected");
+    Atomic(pinned/"cmos.bin",image);return sha;
+}
+}
+#endif

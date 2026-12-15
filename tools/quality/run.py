@@ -533,10 +533,10 @@ def validate_headless(game, audio):
 # not-ported TU that starts to compile fails the portable-units case, so the list only shrinks). The TUs that include
 # the generator's output (made only on the user's machine, from the ROM) are left out by tools.setup.paths' rule.
 NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "backend", "setup-queue", "mk3-launcher",
-                    "launcher-selection", "launcher-art", "operator-ui", "mk3-operator"}
+                    "launcher-selection", "launcher-art", "operator-ui"}
 NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_backend.cpp", "launcher_main.cpp",
                     "launcher_operator.cpp", "launcher_renderer.cpp", "mk2_native_starter.cpp", "renderer_contract.cpp")} | {
-                    "native/mk2/mk2_native_check.cpp", "native/mk2/mk2_profile.cpp", "native/src/mk5_audio_output.cpp",
+                    "native/src/mk5_audio_output.cpp",
                     "native/src/mk5_boot_flow_cli.cpp", "native/src/mk5_window.cpp"}
 
 

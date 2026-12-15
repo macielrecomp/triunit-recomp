@@ -42,6 +42,14 @@ def _read(path,*,factory=False):
 @contextmanager
 def _writer(directory):
     lock=_unlinked(directory/'.cmos.lock')
+    if os.name!='nt':
+        # Linux/macOS: the C++ game's lock (mk2_profile.cpp): flock on a .cmos.lock that stays, freed when the holder dies.
+        import fcntl
+        descriptor=os.open(lock,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o644)
+        try:
+            fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB);yield
+        finally:os.close(descriptor)
+        return
     # A stale/crashed lock fails closed; another session's lock is never removed.
     stream=lock.open('xb')
     try:yield

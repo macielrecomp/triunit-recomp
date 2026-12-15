@@ -8,6 +8,11 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 namespace fs=std::filesystem;
 namespace {
 void need(bool value,const char* why){if(!value)throw std::runtime_error(why);}
@@ -49,9 +54,18 @@ int main(int argc,char** argv){
   bool wrongSize=false;try{mk2::LoadCmosFile(profile/"cmos.bin");}catch(const std::exception&){wrongSize=true;}
   need(wrongSize,"the T-Unit size refuses the Wolf Unit image");
   mk2::CompareAndSwapCmosFile(profile/"cmos.bin",image,loaded.sha256,mk2::CmosLock::Mk3Profile);
+#ifdef _WIN32
   need(readFile(profile/"cmos.bin")==image&&!fs::exists(profile/".cmos.lock"),"swapped under the lock, lock released");
   {std::ofstream held(profile/".cmos.lock");}
+#else
+  // Linux/macOS: the lock is an flock on a .cmos.lock that stays (mk2_profile.cpp, mk3_host.cpp).
+  const int held=open((profile/".cmos.lock").c_str(),O_RDWR);
+  need(readFile(profile/"cmos.bin")==image&&held>=0&&flock(held,LOCK_EX|LOCK_NB)==0,"swapped under the lock, lock released");
+#endif
   bool locked=false;try{mk2::CompareAndSwapCmosFile(profile/"cmos.bin",seed,mk2::LoadCmosFile(profile/"cmos.bin",0xc000).sha256,mk2::CmosLock::Mk3Profile);}catch(const std::exception&){locked=true;}
+#ifndef _WIN32
+  close(held);
+#endif
   need(locked&&readFile(profile/"cmos.bin")==image,"a running game's lock blocks the edit");
   fs::remove_all(profile);
   std::cout<<"mk3 operator: ok\n";return 0;
