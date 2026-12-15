@@ -2,8 +2,9 @@
 // without and with the widescreen shadow pass (debug diagnostics on, mk5wide::Layer::debug).
 //  1. The game is the same in every shown frame: a hash of CPU registers, cycles, RAM, VRAM and palette per frame, the
 //     shown frame and its Remastered layers, and at the end the PCM and CMOS.
-//  2. The wide frame's 400 centre columns are the arcade frame bit for bit in every frame (raw and presented), but for the
-//     pixels of a scenery block the arcade has not drawn yet (filled) and a soft side's start (joined), counted apart.
+//  2. The wide frame's 400 centre columns are the arcade frame bit for bit in every frame (raw: VRAM's pens; presented:
+//     colours), but for the pixels of a scenery block the arcade has not drawn yet (filled) and a soft side's start
+//     (joined), counted apart.
 //  3. No margin pixel is left unwritten (sentinel) in a fight frame; masked pixels are counted (the edge policy).
 //  4. No margin pixel comes from a draw that never meant to cover its column, or from no draw of the game.
 //  2b. A frame whose wide camera is not the arcade's (mk5wide::WindowShift at an arena's end, a far plane held at its
@@ -218,7 +219,9 @@ Run Play(const std::filesystem::path& root,const std::vector<uint32_t>& tape,con
             // The backdrop of the centre's first and last 2 columns is the 4x seam's own (mk5wide::SeamBackdrop).
             if(!screen.backdrop_pixels().empty()&&x>=2&&x<X-2)presented+=b[y*W+margin+x]!=screen.backdrop_pixels()[y*X+x];
         }
-        if(!whole){run.filled+=filled;run.centre+=raw>filled?raw-filled:0;run.presented+=presented>2*filled?presented-2*filled:0;}
+        // Raw by pen (Mk5Scanout::wide_centre): the arcade frame carries the stage looks (mk5_look.hpp), the raw wide frame
+        // does not (its look is wide_look, composed in the presented one).
+        if(!whole){const uint64_t pens=screen.wide_centre();run.filled+=filled;run.centre+=pens>filled?pens-filled:0;run.presented+=presented>2*filled?presented-2*filled:0;}
         if(std::getenv("WIDE_TRACE")&&!whole&&(filled||raw)){static uint64_t was=0;if(filled!=was){was=filled;std::cerr<<"filled frame "<<before<<" "<<filled<<" raw "<<raw<<" presented "<<presented<<char(10);}}
         // Diagnostics: WIDE_DUMP_FRAMES (frame numbers, commas) writes each one's presented wide frame as a PPM in WIDE_DUMP_DIR;
         // WIDE_DUMP_MODE (a mode word's value) writes every 64th frame of that mode (a screen whose frames are not known yet).
