@@ -123,7 +123,6 @@ jobs:
             "https://raw.githubusercontent.com/nothings/stb/$STB_COMMIT/stb_truetype.h"
           echo "$STB_TRUETYPE_SHA256  generated/tools/stb/stb_truetype.h" | shasum -a 256 -c -
       - name: Launcher shaders (artifact of the shaders job)
-        if: matrix.system == 'macos'
         uses: actions/download-artifact@v4
         with:
           name: launcher-shaders
@@ -149,6 +148,33 @@ jobs:
           python -B tools/launcher/test_shaders.py
       - name: Fast suite (C++ tests without ROM, portable units, SDL3 seam, setup CLI)
         run: python tools/quality/run.py fast
+      # The release asset of this system (tools/publish/package.py), unpacked as a player gets it and started once: on the
+      # Intel Mac the universal launcher runs its x86_64 half. A tag push names it after the tag.
+      - name: Release asset, unpacked and started without ROMs
+        if: matrix.system == 'linux' || matrix.cross
+        run: |
+          set -e
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="$GITHUB_REF_NAME"; else v="dev-${GITHUB_SHA::7}"; fi
+          python tools/publish/package.py "$v" build/package | tee build/package.txt
+          asset=$(head -1 build/package.txt)
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          case "$asset" in *.tar.gz) tar xzf "$asset" -C "$work" ;; *) unzip -q "$asset" -d "$work" ;; esac
+          test -x "$work/triunit"
+          file "$work/triunit"
+          mkdir "$work/no-roms"
+          set +e
+          (cd "$work" && ./triunit --prepare --roms "$work/no-roms" --confirm-roms)
+          rc=$?
+          set -e
+          echo "prepare without ROMs: exit $rc (2 = no supported ROM set)"
+          test "$rc" = 2
+      - name: Release asset artifact
+        if: matrix.system == 'linux' || matrix.cross
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-${{ matrix.system }}
+          path: build/package
       - name: arm64 build on the Intel Mac (link of the SDL3 seam, bicubic tests, portable units; nothing runs)
         if: matrix.cross == 'arm64'
         run: |
