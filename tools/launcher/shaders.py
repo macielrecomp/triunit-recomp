@@ -97,6 +97,8 @@ def build(dxc: str, spirv_cross: str | None, out: Path) -> dict:
                 text = msl.read_text(encoding="utf-8")
                 row |= {"msl": msl.name, "msl_sha256": hashlib.sha256(text.encode()).hexdigest(),
                         "msl_entry": metal_entry(text, stage)}
+                if row["msl_entry"] != entry:   # launcher_renderer_sdl.cpp asks Metal for the HLSL entry name
+                    raise SystemExit(f"{stage} MSL entry is {row['msl_entry']}, expected {entry}")
             manifest[stage] = row
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     return manifest

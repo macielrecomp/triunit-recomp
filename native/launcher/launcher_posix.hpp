@@ -24,7 +24,8 @@ extern char** environ;
 
 using DWORD=uint32_t;using UINT=unsigned;using BOOL=int;using ULONGLONG=unsigned long long;
 using LPARAM=intptr_t;using WPARAM=uintptr_t;using HANDLE=void*;
-using HWND=void*;   // no game window is looked for here: Backend::inspectGame signals the game instead
+using HWND=void*;   // the launcher's SDL_Window; no game window is looked for (Backend::inspectGame signals the game)
+struct POINT{long x,y;};
 #define INVALID_HANDLE_VALUE (reinterpret_cast<HANDLE>(intptr_t(-1)))
 #ifndef TRUE
 #define TRUE 1

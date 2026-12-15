@@ -14,8 +14,41 @@ env:
   SDL3_SHA256: "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
   DXC_URL: "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
   DXC_SHA256: "71ee050836a94a9086dd8dfae37c7aa82e7bec55743f4601c3c38d6fb648f005"
+  STB_COMMIT: "9f755b604db3492df2cbeb39bf84b81e3e3932e3"
+  STB_TRUETYPE_SHA256: "428cfe93520f2aed5e413a220b0db5bba5b17e2ebe5a64e4a8efa9eeeb67ec5f"
 
 jobs:
+  # The launcher's shaders are data for every system: built once on a runner whose glibc the pinned DXC accepts (it needs
+  # 2.38; ubuntu-22.04 has 2.35), and handed to the packages as the launcher-shaders artifact.
+  shaders:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update
+      - name: Launcher shaders (the Windows HLSL through DXC to SPIR-V, SPIRV-Cross to MSL)
+        run: |
+          set -e
+          sudo apt-get install -y --no-install-recommends spirv-cross
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          curl -sSfL -o "$work/dxc.tar.gz" "$DXC_URL"
+          echo "$DXC_SHA256  $work/dxc.tar.gz" | sha256sum -c -
+          mkdir "$work/dxc"
+          tar xzf "$work/dxc.tar.gz" -C "$work/dxc"
+          "$work/dxc/bin/dxc" --version
+          python tools/launcher/shaders.py --dxc "$work/dxc/bin/dxc" --spirv-cross "$(command -v spirv-cross)"
+      - name: Launcher shaders artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-shaders
+          path: generated/tools/launcher-shaders
+
   build:
     strategy:
       fail-fast: false
@@ -81,6 +114,13 @@ jobs:
           grep -h "^Libs" "$work/inst/lib/pkgconfig/sdl3.pc"
           shasum -a 256 "$dest/lib/libSDL3.a"
           if [ "$RUNNER_OS" = macOS ]; then lipo -info "$dest/lib/libSDL3.a"; fi
+      - name: stb_truetype.h (pinned commit and SHA-256; the launcher's text)
+        run: |
+          set -e
+          mkdir -p generated/tools/stb
+          curl -sSfL -o generated/tools/stb/stb_truetype.h \
+            "https://raw.githubusercontent.com/nothings/stb/$STB_COMMIT/stb_truetype.h"
+          echo "$STB_TRUETYPE_SHA256  generated/tools/stb/stb_truetype.h" | shasum -a 256 -c -
       - name: Python tests without ROM
         run: |
           python -m unittest tools.publish.test_audit
@@ -88,25 +128,6 @@ jobs:
           python -B tools/quality/test_runner.py
           python -B tools/mk1/product/test_session.py
           python -B tools/launcher/test_shaders.py
-      - name: Launcher shaders (the Windows HLSL through DXC to SPIR-V, SPIRV-Cross to MSL)
-        if: matrix.system == 'linux'
-        run: |
-          set -e
-          sudo apt-get install -y --no-install-recommends spirv-cross
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          curl -sSfL -o "$work/dxc.tar.gz" "$DXC_URL"
-          echo "$DXC_SHA256  $work/dxc.tar.gz" | sha256sum -c -
-          mkdir "$work/dxc"
-          tar xzf "$work/dxc.tar.gz" -C "$work/dxc"
-          "$work/dxc/bin/dxc" --version
-          python tools/launcher/shaders.py --dxc "$work/dxc/bin/dxc" --spirv-cross "$(command -v spirv-cross)"
-      - name: Launcher shaders artifact
-        if: matrix.system == 'linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: launcher-shaders
-          path: generated/tools/launcher-shaders
       - name: Fast suite (C++ tests without ROM, portable units, SDL3 seam, setup CLI)
         run: python tools/quality/run.py fast
       - name: arm64 build on the Intel Mac (link of the SDL3 seam, bicubic tests, portable units; nothing runs)

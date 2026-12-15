@@ -159,8 +159,10 @@ COMPILE_ONLY = {"-c", "-S", "-E", "-M", "-MM", "-fsyntax-only"}
 # Empty on Windows, so the Windows commands stay as written. Only the games and the launcher use these.
 SDL3 = ROOT / "generated/tools" / f"sdl3-3.4.22-{SYSTEM}"
 PLATFORM_SOURCES = {} if SYSTEM == "windows" else {"native/src/mk5_window.cpp": "native/src/mk5_window_sdl.cpp",
-                                                   "native/src/mk5_audio_output.cpp": "native/src/mk5_audio_output_sdl.cpp"}
-SDL_FLAGS = [] if SYSTEM == "windows" else ["-isystem", str(SDL3 / "include")]
+                                                   "native/src/mk5_audio_output.cpp": "native/src/mk5_audio_output_sdl.cpp",
+                                                   "native/launcher/launcher_renderer.cpp": "native/launcher/launcher_renderer_sdl.cpp"}
+# stb_truetype.h (pinned commit, downloaded like the SDL3; the launcher's text from the system font) sits beside it.
+SDL_FLAGS = [] if SYSTEM == "windows" else ["-isystem", str(SDL3 / "include"), "-isystem", str(ROOT / "generated/tools/stb")]
 # macOS: the static SDL3's libraries (the Libs of the sdl3.pc built by the CI on 15/12; it has no Libs.private there).
 SDL_LIBRARIES = [] if SYSTEM == "windows" else [str(SDL3 / "lib/libSDL3.a")] + ([] if SYSTEM != "macos" else [
     *(f"-Wl,-{kind},{name}" for kind, name in (
@@ -535,7 +537,7 @@ def validate_headless(game, audio):
 NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "setup-queue",
                     "launcher-selection", "launcher-art", "operator-ui"}
 NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_main.cpp",
-                    "launcher_renderer.cpp", "mk2_native_starter.cpp", "renderer_contract.cpp")} | {
+                    "launcher_renderer.cpp", "mk2_native_starter.cpp")} | {
                     "native/src/mk5_audio_output.cpp",
                     "native/src/mk5_window.cpp"}
 

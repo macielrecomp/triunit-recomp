@@ -2,7 +2,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "launcher_posix.hpp"
+#endif
 #include <filesystem>
 #include <memory>
 #include <string>
