@@ -214,7 +214,7 @@ class InstallTests(unittest.TestCase):
         from tools.mk3 import preview_install as package
         from tools.quality import run as q
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);out=root/'out';out.mkdir();(out/'mk3.exe').write_bytes(b'new build')
+            root=Path(temp).resolve();out=root/'out';out.mkdir();(out/'mk3.exe').write_bytes(b'new build')   # resolved like paths.ROOT (/var is a link on macOS)
             product=root/package.PRODUCT;(product/'profiles/player').mkdir(parents=True)
             (product/'profiles/player/cmos.bin').write_bytes(b'player save');(product/'mk3.exe').write_bytes(b'old build')
             (product/'package.ini').write_text('old');(product/'arcade-bezel.png').write_bytes(b'old neon frame')
