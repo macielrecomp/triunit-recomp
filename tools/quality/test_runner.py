@@ -91,7 +91,7 @@ class RunnerTests(unittest.TestCase):
             result = quality.command([sys.executable, "-c", script], scratch, timeout=3)
         self.assertFalse(result["passed"])
         self.assertGreater(result["descendants_after_exit"], 0)
-        self.assertTrue(result["owned_job_empty"])
+        self.assertTrue(result.get("owned_job_empty"), result)
         self.assertFalse(cleanup["exists_after"])
 
     @unittest.skipUnless(sys.platform == "win32", "Win32 suspended start (POSIX joins the group before exec)")

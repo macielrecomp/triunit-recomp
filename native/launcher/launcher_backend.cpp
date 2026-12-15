@@ -4,7 +4,14 @@
 #include "mk5_video_presets.hpp"
 #include "launcher_setup.hpp"
 #include "launcher_legal.hpp"
+#ifdef _WIN32
 #include <tlhelp32.h>
+#define TRIUNIT_SYSTEM_64BIT "windows_64bit"
+#define TRIUNIT_PROFILE_VARIABLE L"USERPROFILE"
+#else
+#define TRIUNIT_SYSTEM_64BIT "system_64bit"   // setup.py --requirements: windows_64bit is false off Windows
+#define TRIUNIT_PROFILE_VARIABLE L"HOME"
+#endif
 #include <atomic>
 #include <array>
 #include <algorithm>
@@ -363,6 +370,7 @@ fs::path setupProgress(const fs::path& root,size_t game){return root/L"logs"/(L"
 // PATH as Windows has it saved (system, then user): folders added after this process or the launcher that started it
 // began (Python or MSYS2 just installed) are appended to this process's PATH, so the lookups below and the setup see them.
 void refreshPath(){
+#ifdef _WIN32
  const DWORD need=GetEnvironmentVariableW(L"PATH",nullptr,0);std::wstring path(need,L'\0');
  path.resize(need?GetEnvironmentVariableW(L"PATH",path.data(),need):0);
  const auto lower=[](std::wstring s){for(auto& c:s)c=wchar_t(towlower(c));while(!s.empty()&&(s.back()==L'\\'||s.back()==L'/'))s.pop_back();return s;};
@@ -382,9 +390,11 @@ void refreshPath(){
   each(saved,[&](const std::wstring& folder){if(present.insert(lower(folder)).second){path+=(path.empty()?L"":L";")+folder;added=true;}});
  }
  if(added&&path.size()<32760)SetEnvironmentVariableW(L"PATH",path.c_str());
+#endif   // Linux and macOS: the PATH this process got
 }
 // The user's Python, looked up on PATH only (never the launcher or working folder): python.exe, then the py launcher.
 std::vector<std::wstring> interpreters(){
+#ifdef _WIN32
  std::vector<std::wstring> out;const DWORD need=GetEnvironmentVariableW(L"PATH",nullptr,0);if(!need)return out;
  std::wstring path(need,L'\0');path.resize(GetEnvironmentVariableW(L"PATH",path.data(),need));
  for(const auto& [name,arguments]:{std::pair{L"python.exe",L""},std::pair{L"py.exe",L" -3"}}){
@@ -392,6 +402,18 @@ std::vector<std::wstring> interpreters(){
   if(n&&n<found.size())out.push_back(quote(found.data())+arguments);
  }
  return out;
+#else
+ // Linux and macOS: python3, then python, on PATH; absolute, so neither the launcher's nor the working folder is searched.
+ std::vector<std::wstring> out;const char* list=getenv("PATH");
+ for(const char* name:{"python3","python"})
+  for(std::string rest=list?list:"";;){
+   const auto end=rest.find(':');const auto folder=rest.substr(0,end);
+   if(!folder.empty()&&folder[0]=='/'&&access((folder+"/"+name).c_str(),X_OK)==0){out.push_back(quote(fs::path(folder+"/"+name).wstring()));break;}
+   if(end==std::string::npos)break;
+   rest.erase(0,end+1);
+  }
+ return out;
+#endif
 }
 // The 8x fighter tool's Python: the one tools/setup/setup.py --fighters-8x made with the tool's packages, else the first on
 // PATH, which may lack them (the run then fails and the note says so).
@@ -522,7 +544,7 @@ namespace {
 // Text of setup.py shown as is only when it is one short plain sentence (never a JSON dump, traceback or path list).
 bool plain(const std::string& text){return !text.empty()&&text.size()<=200&&text.find_first_of("{}[]\r\n")==std::string::npos;}
 std::wstring hideProfile(std::wstring text){
- wchar_t profile[MAX_PATH]{};if(!GetEnvironmentVariableW(L"USERPROFILE",profile,MAX_PATH)||!profile[0])return text;
+ wchar_t profile[MAX_PATH]{};if(!GetEnvironmentVariableW(TRIUNIT_PROFILE_VARIABLE,profile,MAX_PATH)||!profile[0])return text;
  const auto lower=[](std::wstring s){for(auto& c:s)c=wchar_t(towlower(c));return s;};
  std::wstring slash=profile;std::replace(slash.begin(),slash.end(),L'\\',L'/');
  for(const auto& key:{lower(profile),lower(slash)})
@@ -676,7 +698,7 @@ void Backend::finishSetup(DWORD code){
   tinyjson::Value value;SetupRequirements found;const auto all=interpreters();
   if(readObject(root_/L"logs/setup-requirements.json",value)){
    found.checked=true;found.python=text(value,"python");
-   if(const auto* windows=member(value,"windows_64bit",tinyjson::Value::Bool))found.windows64=windows->boolean;
+   if(const auto* windows=member(value,TRIUNIT_SYSTEM_64BIT,tinyjson::Value::Bool))found.windows64=windows->boolean;
    if(const auto* supported=member(value,"python_supported",tinyjson::Value::Bool))found.pythonSupported=supported->boolean;
    if(const auto* ok=member(value,"ok",tinyjson::Value::Bool))found.ok=ok->boolean;
    if(const auto* compiler=member(value,"compiler",tinyjson::Value::Object)){
@@ -904,7 +926,11 @@ bool Backend::available(int index)const{
  if(index!=0)return false;
  try{
   const auto product=root_/stage/L"product";
+#ifdef _WIN32
   for(const auto* name:{L"mk5-native-audio.exe",L"session.ps1",L"manifest.json",L"factory-default-control-input.bin",L"LogStore.cs"})if(!ordinary(product/name))return false;
+#else
+  for(const auto* name:{L"mk5-native-audio",L"session.py",L"manifest.json",L"factory-default-control-input.bin"})if(!ordinary(product/name))return false;
+#endif
   const auto manifest=smallFile(product/L"manifest.json",65536);
   static const std::regex rom("\"path\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"size\"\\s*:\\s*([0-9]+)");
   size_t count=0;
@@ -1021,12 +1047,23 @@ bool Backend::launch(unsigned frames){
  if(!available(gameIndex_)){status_=L"Game unavailable: build it again on the Build page.";exitCode_=ERROR_FILE_NOT_FOUND;return false;}
  if(config.remastered&&!remasteredAvailable()){status_=L"The Remastered edition is not available for this game.";exitCode_=ERROR_FILE_NOT_FOUND;return false;}
  try{
+#ifdef _WIN32
   validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.ps1";unlinked(script);
   auto expectedPath=(root_/stage/L"product/mk5-native-audio.exe").lexically_normal();
+#else
+  validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.py";unlinked(script);
+  auto expectedPath=(root_/stage/L"product/mk5-native-audio").lexically_normal();
+#endif
   if(!expectedPath.is_absolute()||!ordinary(expectedPath))throw std::runtime_error("game executable");
   expectedPath.make_preferred();
+#ifdef _WIN32
   wchar_t system[32768];const UINT n=GetSystemDirectoryW(system,32768);if(!n||n>=32768)throw std::runtime_error("system directory");
   const auto powershell=fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe";
+#else
+  // session.py takes session.ps1's parameters; "powershell" here is the Python that runs it (the first python3 on PATH).
+  const auto python=interpreters();if(python.empty())throw std::runtime_error("python3 not found on PATH");
+  const fs::path powershell=posixwin::arguments(python.front().c_str()).front();
+#endif
   const auto& v=config.video();const auto& preset=mk5video::presets[size_t(v.scanlines)];
   static const std::regex videoProfiles("\"video_profiles\"\\s*:\\s*1\\s*[,}]");
   const bool modernVideo=std::regex_search(smallFile(script.parent_path()/L"manifest.json",65536),videoProfiles);
@@ -1034,7 +1071,13 @@ bool Backend::launch(unsigned frames){
    status_=L"Build MK1 again to use this video profile.";exitCode_=ERROR_INVALID_DATA;return false;
   }
   const bool presentation=v.scanlines!=0||v.filter!=0||(v.scalefx&&v.scalefxAmount)||needsModernVideo(v);
-  std::vector<std::wstring> args={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
+  std::vector<std::wstring> args={powershell.wstring(),
+#ifdef _WIN32
+L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",
+#else
+L"-I",
+#endif
+script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
   args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
    L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0"});
   if(modernVideo)args.insert(args.end(),{
@@ -1061,6 +1104,11 @@ bool Backend::launch(unsigned frames){
 }
 void Backend::inspectGame(){
  if(!process_)return;
+#ifndef _WIN32
+ // Linux and macOS look for no window: closing is one SIGINT to the game (MK1: to session.py, which passes it on), which
+ // each game takes as its window's close (SDL_EVENT_QUIT): it saves and exits. gamePid_ marks it sent.
+ if(stopping_&&!gamePid_){gamePid_=processId_;kill(pid_t(processId_),SIGINT);}
+#else
  DWORD owner=0;if(gameWindow_&&IsWindow(gameWindow_)&&GetWindowThreadProcessId(gameWindow_,&owner)&&owner==gamePid_){if(stopping_)PostMessageW(gameWindow_,WM_CLOSE,0,0);return;}
  gameWindow_=nullptr;gamePid_=0;
  const auto now=GetTickCount64();if(now<nextDiscovery_)return;nextDiscovery_=now+200;
@@ -1079,6 +1127,7 @@ void Backend::inspectGame(){
   EnumWindows([](HWND window,LPARAM opaque)->BOOL{auto* f=reinterpret_cast<FindWindow*>(opaque);DWORD owner=0;GetWindowThreadProcessId(window,&owner);wchar_t name[64]{};if(f->native)GetClassNameW(window,name,64);if(owner==f->pid&&(f->native?std::wstring(name)==L"Mk5TemporalScanout":IsWindowVisible(window))&&GetWindow(window,GW_OWNER)==nullptr){f->result=window;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&find));
   if(find.result){gameWindow_=find.result;gamePid_=pid;if(stopping_)PostMessageW(gameWindow_,WM_CLOSE,0,0);return;}
  }
+#endif
 }
 void Backend::poll(){
  if(fightersProcess_&&WaitForSingleObject(fightersProcess_,0)==WAIT_OBJECT_0){

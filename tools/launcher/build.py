@@ -1,6 +1,6 @@
 """Build the TriUnit Recomp launcher (triunit.exe) at the project root from the current sources.
 
-    python tools/launcher/build.py            # writes triunit.exe (ignored by Git) and prints its SHA-256
+    python tools/launcher/build.py            # writes triunit.exe (Linux, macOS: triunit; ignored by Git), prints its SHA-256
 
 The launcher holds no game code: it reads the setup records in generated/<game>/<sha>/ and starts the games built there.
 """
@@ -12,8 +12,10 @@ from tools.quality import run as q
 
 ROOT=q.ROOT
 arguments=runpy.run_path(str(ROOT/'tools/launcher_backend_build.py'))['arguments']
-NAME='triunit.exe'
-SOURCES=('launcher_main.cpp','launcher_renderer.cpp','launcher_backend.cpp')
+NAME='triunit'+q.EXE
+# Linux and macOS: launcher_main_posix.cpp (--prepare today; the window is plan unit 7). q.command drops the Windows-only
+# arguments there (run.for_system).
+SOURCES=('launcher_main.cpp','launcher_renderer.cpp','launcher_backend.cpp') if q.SYSTEM=='windows' else ('launcher_main_posix.cpp','launcher_backend.cpp')
 LIBRARIES=('d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid','gdi32','user32','shell32','xinput9_1_0')
 
 

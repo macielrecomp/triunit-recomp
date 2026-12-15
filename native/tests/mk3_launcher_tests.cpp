@@ -81,3 +81,6 @@ int wmain(int argc,wchar_t** argv){
   std::cout<<"PASS: isolated MK1/MK2/MK3 profiles, MK3 edition defaults and native option set, MK3 blood/violence DSW, missing-package rejection\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
+#ifndef _WIN32
+int main(int argc,char** argv){return posixwin::wideMain(argc,argv,wmain);}
+#endif

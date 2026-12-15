@@ -161,13 +161,13 @@ SDL3 = ROOT / "generated/tools" / f"sdl3-3.4.22-{SYSTEM}"
 PLATFORM_SOURCES = {} if SYSTEM == "windows" else {"native/src/mk5_window.cpp": "native/src/mk5_window_sdl.cpp",
                                                    "native/src/mk5_audio_output.cpp": "native/src/mk5_audio_output_sdl.cpp"}
 SDL_FLAGS = [] if SYSTEM == "windows" else ["-isystem", str(SDL3 / "include")]
-# macOS: the static SDL3's Libs.private (sdl3.pc of the pinned tag, printed by the CI); the sdl-seam case links them.
+# macOS: the static SDL3's libraries (the Libs of the sdl3.pc built by the CI on 15/12; it has no Libs.private there).
 SDL_LIBRARIES = [] if SYSTEM == "windows" else [str(SDL3 / "lib/libSDL3.a")] + ([] if SYSTEM != "macos" else [
-    "-liconv", *(f"-Wl,-{kind},{name}" for kind, name in (
+    *(f"-Wl,-{kind},{name}" for kind, name in (
         ("framework", "CoreMedia"), ("framework", "CoreVideo"), ("framework", "Cocoa"),
         ("weak_framework", "UniformTypeIdentifiers"), ("framework", "IOKit"), ("framework", "ForceFeedback"),
         ("framework", "Carbon"), ("framework", "CoreAudio"), ("framework", "AudioToolbox"), ("framework", "AVFoundation"),
-        ("framework", "Foundation"), ("weak_framework", "GameController"), ("framework", "Metal"),
+        ("framework", "Foundation"), ("framework", "GameController"), ("framework", "Metal"),
         ("framework", "QuartzCore"), ("weak_framework", "CoreHaptics")))])
 
 
@@ -348,7 +348,7 @@ class ProcessGroup:
         try:
             os.killpg(self.process.pid, 0)
             return 1   # at least one member; POSIX gives no count
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):   # macOS: EPERM when only zombies are left (CI 15/12)
             return 0
 
     def peak(self):
@@ -360,7 +360,7 @@ class ProcessGroup:
         try:
             if self.active():   # an empty group's id may already belong to someone else
                 os.killpg(self.process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         deadline = time.monotonic() + 10
         while self.poll(self.process) is None or self.active():   # the root stays a group member until reaped
@@ -532,10 +532,10 @@ def validate_headless(game, audio):
 # Off Windows: the fast cases and the hand-written TUs that still include windows.h (plan units 4-7 port them; a
 # not-ported TU that starts to compile fails the portable-units case, so the list only shrinks). The TUs that include
 # the generator's output (made only on the user's machine, from the ROM) are left out by tools.setup.paths' rule.
-NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "backend", "setup-queue", "mk3-launcher",
+NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "setup-queue",
                     "launcher-selection", "launcher-art", "operator-ui"}
-NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_backend.cpp", "launcher_main.cpp",
-                    "launcher_operator.cpp", "launcher_renderer.cpp", "mk2_native_starter.cpp", "renderer_contract.cpp")} | {
+NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_main.cpp",
+                    "launcher_renderer.cpp", "mk2_native_starter.cpp", "renderer_contract.cpp")} | {
                     "native/src/mk5_audio_output.cpp",
                     "native/src/mk5_window.cpp"}
 

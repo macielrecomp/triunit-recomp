@@ -46,9 +46,12 @@ int wmain(int argc,wchar_t** argv){
   mklauncher::Backend normalized(root);check(normalized.load()&&normalized.config.audioLatency==1&&normalized.config.video().scanlines==0&&normalized.config.video().filter==0&&normalized.config.video(true).cas==0&&normalized.config.fps==60&&normalized.config.uiVolume==0,"save validates both profiles");
   normalized.config.video(false).brightness=90;normalized.config.video(true).brightness=120;check(normalized.save(),"custom profiles before reset");
   normalized.reset();mklauncher::Backend reset(root);check(reset.load()&&reset.config.uiVolume==0&&reset.config.video(false).brightness==100&&reset.config.video(true).brightness==100,"reset persists defaults for both profiles");
+#ifdef _WIN32
+  // Windows only: a file opened without sharing blocks the replace; POSIX has no mandatory lock (the launcher uses flock).
   HANDLE locked=CreateFileW(ini.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);check(locked!=INVALID_HANDLE_VALUE,"lock test fixture");
   reset.config.uiVolume=12;const bool savedLocked=reset.save();CloseHandle(locked);check(!savedLocked,"locked target save must fail without replacement");
   check(reset.load()&&reset.config.uiVolume==0,"failed atomic save preserves original settings");
+#endif
   for(const auto& item:fs::directory_iterator(ini.parent_path()))check(item.path().extension()==L".ini","no pending temporary setting files retained");
   for(int i=-1;i<6;++i)check(!b.available(i),"uninstalled games cannot be available");
   check(!b.launch(),"missing installed game rejects launch");check(!b.running()&&!b.status().empty(),"failure remains visible and non-running");
@@ -61,3 +64,6 @@ int wmain(int argc,wchar_t** argv){
   std::cout<<"PASS: defaults, persistence, ranges, binary corruption, duplicates, size limit, reset, disabled games, missing product, frame bounds, idle stop\n";return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }
+#ifndef _WIN32
+int main(int argc,char** argv){return posixwin::wideMain(argc,argv,wmain);}
+#endif
