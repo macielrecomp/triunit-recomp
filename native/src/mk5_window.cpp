@@ -376,6 +376,9 @@ struct Mk5Window::Impl {
     HANDLE wake=nullptr,pace_timer=nullptr,compose_wake=nullptr;
     LONGLONG frequency=0,interval=0,next_due=0;
     unsigned ahead_low=0,ahead_late=0;bool ahead_stopped=false;   // run-ahead guard (Present)
+    // 8x guard (Present, issue #34): the frames of the last 8 late frames; while testing or stopped the fighters are drawn
+    // at 4x. guard: 0 armed, 1 testing, 2 stopped (4x kept), 3 restored (8x, no further test).
+    std::array<uint64_t,8> late_at{};size_t late_next=0;std::atomic<bool> large_stopped{false};unsigned guard=0,guard_late=0;uint64_t guard_at=0;
     // One UI-owned submission at a time. The producer never waits on a GPU fence.
     ComPtr<ID3D12Device> device;ComPtr<ID3D12CommandQueue> queue;
     ComPtr<IDXGISwapChain3> swap;
@@ -929,7 +932,7 @@ struct Mk5Window::Impl {
         frame.scenery=frame.actors?!frame.fighters.backdrop.empty():!frame.backdrop.empty();
         // A layer whose 8x version is in memory leaves the 4x picture and is drawn from that version.
         mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
-        if(frame.actors&&large_store){
+        if(frame.actors&&large_store&&!large_stopped){
             for(const auto& layer:frame.fighters.layers)large.push_back(layer.smooth?large_store->Find(layer):nullptr);
             chosen=mk5presentation::LargeLayers(frame.fighters.layers,large);
         }
@@ -1952,7 +1955,17 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
         {std::lock_guard<std::mutex> lock(impl->stats_mutex);impl->mark(Mk5Window::kOffer,entry.QuadPart);
         {const auto audio=std::min(mk5audio::push_ticks.exchange(0),impl->section_ticks[Mk5Window::kGame]);impl->section_ticks[Mk5Window::kGame]-=audio;impl->section_ticks[Mk5Window::kAudio]=audio;}
         if(impl->work_from&&impl->frames>=60){impl->work_timing.duration(uint64_t(entry.QuadPart-impl->work_from),uint64_t(impl->frequency));
-            impl->late_frames+=impl->next_due&&entry.QuadPart>impl->next_due;impl->cycles_sum+=cycles;impl->cycles_ticks+=entry.QuadPart-impl->work_from;
+            const bool late=impl->next_due&&entry.QuadPart>impl->next_due;impl->late_frames+=late;
+            // 8 late frames within 1200 (22 s) after the first 600: the 8x fighters may not fit this PC (2 cores: 55 late in
+            // 2 min against 5 at 4x). The next 1200 frames are drawn at 4x; at most 2 late frames there keep 4x for the
+            // session, more mean the PC is late for another reason (the reporter's wide frames) and 8x comes back for good.
+            if(impl->large_store&&impl->frames>=600){
+                if(impl->guard==0&&late){auto& at=impl->late_at;at[impl->late_next++%at.size()]=impl->frames;
+                    if(impl->late_next>=at.size()&&impl->frames-at[impl->late_next%at.size()]<1200){impl->guard=1;impl->guard_late=0;impl->guard_at=impl->frames;impl->large_stopped=true;}}
+                else if(impl->guard==1&&(impl->guard_late+=late,impl->frames-impl->guard_at>=1200)){
+                    impl->guard=impl->guard_late<=2?2:3;impl->guard_at=impl->frames;impl->large_stopped=impl->guard==2;}
+            }
+            impl->cycles_sum+=cycles;impl->cycles_ticks+=entry.QuadPart-impl->work_from;
             for(unsigned k=0;k<Mk5Window::kSections;++k){impl->section_max[k]=std::max(impl->section_max[k],impl->section_ticks[k]);impl->section_sum[k]+=impl->section_ticks[k];}
             const auto ms=[&](LONGLONG ticks){return 1000.0*double(ticks)/double(impl->frequency);};
             if(impl->marked&&impl->hitch_lines<200&&ms(entry.QuadPart-impl->work_from)>25.0){++impl->hitch_lines;const auto& t=impl->section_ticks;
@@ -2032,7 +2045,7 @@ uint64_t Mk5Window::input_events()const{return impl->events;}
 bool Mk5Window::GraphicsValidationEnabled()const{return impl->validate_graphics;}
 std::string Mk5Window::presentation_json(bool live)const{
     std::lock_guard<std::mutex> lock(impl->stats_mutex);
-    std::ostringstream s;s<<"{\"renderer\":\"D3D12-DXGI-flip\",\"vsync\":"<<((impl->sync_mode==0||!impl->tearing||impl->exclusive)?"true":"false")<<",\"sync_requested\":"<<impl->sync_mode<<",\"tearing_supported\":"<<(impl->tearing?"true":"false")<<",\"vrr_driver_monitor_verified\":false,\"fullscreen_start\":"<<(impl->fullscreen?"true":"false")<<",\"bezel\":"<<(impl->bezel?"true":"false")<<",\"color_mode\":"<<impl->color_mode<<",\"brightness\":"<<impl->brightness<<",\"gamepads_connected\":"<<impl->controller_count<<",\"gamepad_poll_ms\":4,\"native_frame_ms\":18.27925,\"high_refresh\":"<<(impl->high_refresh?"true":"false")<<",\"run_ahead\":\""<<(!impl->controls.runAhead?"off":impl->ahead_stopped?"stopped":"on")<<"\""<<",\"audio_reserve_percent\":"<<mk5audio::output_reserve_percent.load()<<",\"repeated_frames\":"<<impl->repeats<<",\"producer_intervals\":"<<impl->producer_timing.json()<<",\"producer_work_ms\":"<<impl->work_timing.json()<<",\"late_frames\":"<<impl->late_frames<<",\"present_call_intervals\":"<<impl->display_timing.json()<<",\"ui_thread_isolated\":true,\"exclusive\":"<<(impl->exclusive?"true":"false")
+    std::ostringstream s;s<<"{\"renderer\":\"D3D12-DXGI-flip\",\"vsync\":"<<((impl->sync_mode==0||!impl->tearing||impl->exclusive)?"true":"false")<<",\"sync_requested\":"<<impl->sync_mode<<",\"tearing_supported\":"<<(impl->tearing?"true":"false")<<",\"vrr_driver_monitor_verified\":false,\"fullscreen_start\":"<<(impl->fullscreen?"true":"false")<<",\"bezel\":"<<(impl->bezel?"true":"false")<<",\"color_mode\":"<<impl->color_mode<<",\"brightness\":"<<impl->brightness<<",\"gamepads_connected\":"<<impl->controller_count<<",\"gamepad_poll_ms\":4,\"native_frame_ms\":18.27925,\"high_refresh\":"<<(impl->high_refresh?"true":"false")<<",\"run_ahead\":\""<<(!impl->controls.runAhead?"off":impl->ahead_stopped?"stopped":"on")<<"\""<<",\"fighters_8x_guard\":\""<<(!impl->large_store?std::string("off"):std::array<const char*,4>{"on","testing@","stopped@","restored@"}[impl->guard]+(impl->guard?std::to_string(impl->guard_at):std::string()))<<"\""<<",\"audio_reserve_percent\":"<<mk5audio::output_reserve_percent.load()<<",\"repeated_frames\":"<<impl->repeats<<",\"producer_intervals\":"<<impl->producer_timing.json()<<",\"producer_work_ms\":"<<impl->work_timing.json()<<",\"late_frames\":"<<impl->late_frames<<",\"present_call_intervals\":"<<impl->display_timing.json()<<",\"ui_thread_isolated\":true,\"exclusive\":"<<(impl->exclusive?"true":"false")
       <<",\"submitted_frames\":"<<impl->frames<<",\"displayed_frames\":"<<impl->displayed<<",\"coalesced_host_frames\":"<<impl->coalesced
       <<",\"frame_queue_limit\":"<<impl->frame_queue_limit
       <<",\"frame_preparation_ms\":"<<impl->prepare_timing.json()
