@@ -1,3 +1,4 @@
+#define TRIUNIT_LAUNCHER_TESTS   // launcher_main.cpp leaves main to this file off Windows
 #include "../launcher/launcher_main.cpp"
 #include <iostream>
 #include <tuple>
@@ -276,3 +277,7 @@ int wmain(int argc,wchar_t** argv){
   std::cout<<"PASS: cabinet selection and rollback; game page sections, lists, segments and bars saved at once; 404 ScaleFX bar INI round trips across both games and profiles; launcher CONTROLS; 8x fighters option\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
+
+#ifndef _WIN32
+int main(int argc,char** argv){return posixwin::wideMain(argc,argv,wmain);}
+#endif

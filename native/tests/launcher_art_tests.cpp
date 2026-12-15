@@ -1,5 +1,6 @@
 // Launcher drawn in code: no image file is read, the legal notice and setup state are on the start screen,
 // and the game names live only in launcher_legal.hpp. With "render" it also draws the home screen (DX12).
+#define TRIUNIT_LAUNCHER_TESTS   // launcher_main.cpp leaves main to this file off Windows
 #include "../launcher/launcher_main.cpp"
 #include <iostream>
 namespace {
@@ -42,8 +43,12 @@ int wmain(int argc,wchar_t** argv){try{
         need(!b.setupFinished(2),"setup record outside its folder accepted");
     }
     if(argc>=4&&std::wstring(argv[3])==L"render"){
+#ifdef _WIN32
         WNDCLASSW cls{};cls.lpfnWndProc=DefWindowProcW;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"TriUnitArtContract";RegisterClassW(&cls);
         HWND window=CreateWindowExW(0,cls.lpszClassName,productName,WS_POPUP,0,0,1536,1024,nullptr,nullptr,cls.hInstance,nullptr);need(window,"window");
+#else
+        need(SDL_Init(SDL_INIT_VIDEO),"SDL video");SDL_Window* window=SDL_CreateWindow("TriUnitArtContract",1536,1024,SDL_WINDOW_HIDDEN);need(window,"window");
+#endif
         {
             App app(scratch);app.window=window;app.graphics=std::make_unique<Renderer>(window);app.launcher.reducedMotion=true;
             app.draw(1,true);unsigned w=0,h=0;const auto pixels=app.graphics->capture(w,h);
@@ -52,7 +57,15 @@ int wmain(int argc,wchar_t** argv){try{
             need(lit>pixels.size()/50,"start screen did not draw");
             need(legalBand>200,"legal notice not drawn on the start screen");
         }
+#ifdef _WIN32
         DestroyWindow(window);
+#else
+        SDL_DestroyWindow(window);SDL_Quit();
+#endif
     }
     std::cout<<"PASS launcher drawn in code, legal notice, setup gate\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+
+#ifndef _WIN32
+int main(int argc,char** argv){return posixwin::wideMain(argc,argv,wmain);}
+#endif

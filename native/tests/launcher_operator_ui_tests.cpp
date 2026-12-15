@@ -1,3 +1,4 @@
+#define TRIUNIT_LAUNCHER_TESTS   // launcher_main.cpp leaves main to this file off Windows
 #include "../launcher/launcher_main.cpp"
 #include "mk5_operator_settings.hpp"
 #include <iostream>
@@ -159,3 +160,7 @@ int wmain(int argc,wchar_t** argv){try{
  if(argc==3)realPricing(fs::absolute(argv[2]),fs::absolute(argv[1])/L"rom-backed");
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+
+#ifndef _WIN32
+int main(int argc,char** argv){return posixwin::wideMain(argc,argv,wmain);}
+#endif

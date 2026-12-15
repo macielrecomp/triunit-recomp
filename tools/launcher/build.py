@@ -13,15 +13,16 @@ from tools.quality import run as q
 ROOT=q.ROOT
 arguments=runpy.run_path(str(ROOT/'tools/launcher_backend_build.py'))['arguments']
 NAME='triunit'+q.EXE
-# Linux and macOS: launcher_main_posix.cpp (--prepare today; the window is plan unit 7). q.command drops the Windows-only
-# arguments there (run.for_system).
-SOURCES=('launcher_main.cpp','launcher_renderer.cpp','launcher_backend.cpp') if q.SYSTEM=='windows' else ('launcher_main_posix.cpp','launcher_backend.cpp')
+# Linux and macOS: the same main with the SDL3 renderer (shaders read from generated/tools/launcher-shaders beside the
+# executable) and the static SDL3. q.command drops the Windows-only arguments there (run.for_system).
+SOURCES=('launcher_main.cpp','launcher_renderer.cpp','launcher_backend.cpp') if q.SYSTEM=='windows' else ('launcher_main.cpp','launcher_renderer_sdl.cpp','launcher_backend.cpp')
 LIBRARIES=('d3d12','dxgi','d3dcompiler','dxguid','windowscodecs','ole32','uuid','gdi32','user32','shell32','xinput9_1_0')
 
 
 def command(cc,output):
     return [cc,'-std=c++17','-O2','-ffp-contract=off','-s','-Wall','-Wextra','-Werror','-static','-municode','-mwindows',
             *[ROOT/'native/launcher'/p for p in SOURCES],*['-l'+n for n in LIBRARIES],*arguments(ROOT),
+            *([] if q.SYSTEM=='windows' else [*q.SDL_FLAGS,'-pthread',*q.SDL_LIBRARIES]),
             '-Wl,--no-insert-timestamp','-o',output]
 
 

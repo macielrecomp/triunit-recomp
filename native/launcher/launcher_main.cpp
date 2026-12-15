@@ -12,16 +12,24 @@
 #endif
 #include "launcher_renderer.hpp"
 #include "launcher_backend.hpp"
+#ifdef _WIN32
 #include "launcher_music.hpp"
+#endif
 #include "launcher_legal.hpp"
 #include "launcher_setup.hpp"
+#ifdef _WIN32
 #include <shobjidl.h>
+#endif
 #include "../include/mk5_video_presets.hpp"
+#ifdef _WIN32
 #include <windowsx.h>
 #include <shellapi.h>
 #include <mmsystem.h>
 #include "../include/mk5_gamepad.hpp"
 #include "../include/mk5_hid.hpp"
+#else
+#include "launcher_sdl.hpp"
+#endif
 #include "../include/mk5_timing.hpp"
 #include <array>
 #include <algorithm>
@@ -50,6 +58,7 @@ bool frameDue(mk5timing::Cadence& cadence,uint64_t now,unsigned fps){
     cadence.presented(now);
     return true;
 }
+#ifdef _WIN32
 struct FrameTimer {
     HANDLE handle=CreateWaitableTimerExW(nullptr,nullptr,0x00000002,TIMER_ALL_ACCESS);
     FrameTimer(){
@@ -63,6 +72,13 @@ struct FrameTimer {
         if(!SetWaitableTimer(handle,&due,0,nullptr,nullptr,FALSE))throw std::runtime_error("launcher frame timer deadline");
     }
 };
+#else
+// The frame deadline (frameTicks) the SDL loop waits for, with the window's events.
+struct FrameTimer {
+    uint64_t due=0;
+    void arm(uint64_t ticks){due=frameTicks()+ticks;}
+};
+#endif
 constexpr Color red{.88f,.10f,.11f,1},redHot{1,.24f,.20f,1},gold{1,.70f,.28f,1},white{.93f,.93f,.95f,1},muted{.58f,.58f,.63f,1},blue{.10f,.43f,1,1};
 constexpr Color ink{.028f,.027f,.032f,1},panelFill{.058f,.056f,.064f,.97f},panelEdge{.20f,.19f,.22f,1},fieldFill{.034f,.033f,.039f,1};
 const std::array<std::wstring,3> games={compatibleGames[0].name,compatibleGames[1].name,compatibleGames[2].name};
@@ -82,7 +98,9 @@ void eventLog(const fs::path& root,const std::string& value){
     if(fs::exists(path)&&fs::file_size(path)>65536){std::ofstream clear(path,std::ios::trunc);}
     std::ofstream out(path,std::ios::app);out<<GetTickCount64()<<" "<<value<<"\n";
 }
+#ifdef _WIN32   // the diagnostics command line
 std::wstring quote(const std::wstring& s){std::wstring o=L"\"";unsigned slashes=0;for(wchar_t c:s){if(c==L'\\'){++slashes;continue;}if(c==L'\"'){o.append(slashes*2+1,L'\\');o+=c;}else{o.append(slashes,L'\\');o+=c;}slashes=0;}o.append(slashes*2,L'\\');return o+L'\"';}
+#endif
 std::wstring clockText(double seconds){const int t=int(seconds+.5);return std::to_wstring(t/60)+(t%60<10?L":0":L":")+std::to_wstring(t%60);}
 // Setup step (index into stepLabels) of a setup.py progress step.
 int stepOf(const std::string& s){return s=="decoder"||s=="generate"?2:s=="accept"?3:s=="compile"||s=="seed"||s=="install"?4:1;}
@@ -176,6 +194,7 @@ struct App {
                     manifestChecks[i].push_back(checkLabel(key));
         }
     }
+#ifdef _WIN32
     fs::path pickFolder(const std::wstring& title){
         const HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
         struct Com{HRESULT hr;~Com(){if(SUCCEEDED(hr))CoUninitialize();}} comGuard{com};
@@ -188,6 +207,9 @@ struct App {
         dialog->Release();
         return folder;
     }
+#else
+    fs::path pickFolder(const std::wstring&){notice=L"Folder picker unavailable.";return {};}
+#endif
     // ROM folder of one game (or of every game, game<0). Nothing runs until Verify or Build.
     void chooseFolder(int game){
         if(backend.running())return;
@@ -202,6 +224,7 @@ struct App {
         if(!fs::exists(path)){notice=L"Not found: "+path.filename().wstring();return;}
         if(INT_PTR(ShellExecuteW(window,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)notice=L"Could not open "+path.filename().wstring()+L".";
     }
+#ifdef _WIN32
     bool copyText(const std::wstring& text){
         if(!OpenClipboard(window))return false;
         const HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,(text.size()+1)*sizeof(wchar_t));bool copied=false;
@@ -212,6 +235,9 @@ struct App {
         }
         CloseClipboard();return copied;
     }
+#else
+    bool copyText(const std::wstring&){return false;}
+#endif
     bool settingsEnabled()const{return !closing&&!backend.running();}
     bool ready(int game)const{return game==0?mk1Available:game==1?mk2Available:game==2&&mk3Available;}
     // MK3 card: the two editions of the native package (Original / Remastered video layer); UMK3 is not integrated.
@@ -482,8 +508,12 @@ struct App {
     Rect finishBox(bool leave)const{return {layoutWidth()/2+(leave?10:-330),560,320,54};}
     void borderless(bool on){
         if(on==fullscreen)return;
+#ifdef _WIN32
         if(on){GetWindowRect(window,&placement);MONITORINFO m{};m.cbSize=sizeof(m);GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&m);SetWindowLongPtrW(window,GWL_STYLE,WS_POPUP|WS_VISIBLE);SetWindowPos(window,HWND_TOP,m.rcMonitor.left,m.rcMonitor.top,m.rcMonitor.right-m.rcMonitor.left,m.rcMonitor.bottom-m.rcMonitor.top,SWP_FRAMECHANGED);}
         else{SetWindowLongPtrW(window,GWL_STYLE,WS_POPUP|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU|WS_VISIBLE);SetWindowPos(window,nullptr,placement.left,placement.top,placement.right-placement.left,placement.bottom-placement.top,SWP_FRAMECHANGED|SWP_NOZORDER);}
+#else
+        SDL_SetWindowFullscreen(posixwin::sdl(window),on);   // the display's desktop mode; SDL keeps the window's place
+#endif
         fullscreen=on;stretched();
     }
     void stretched(){if(graphics)graphics->stretch(fullscreen&&launcher.stretch);}   // a window keeps the layout's proportions
@@ -868,10 +898,19 @@ struct App {
         // Requirements, output and receipt.
         const Rect s=sidePanel();panel(s);const auto& r=backend.setupRequirements();float y=s.y+18;const float x=s.x+22;
         icon(7,x,y+2,white);g.text(L"Requirements",x+38,y,22,white,.4f);y+=44;
+#ifdef _WIN32
         requirementLine(x,y,L"Windows (10 or 11, 64-bit)",1);y+=30;
         requirementLine(x,y,L"DirectX 12 GPU",1);y+=30;
+#else
+        requirementLine(x,y,posixwin::systemName,1);y+=30;
+        requirementLine(x,y,posixwin::gpuName,1);y+=30;
+#endif
         const bool exact=!r.compiler.empty()&&r.compiler==r.validated;
+#ifdef _WIN32
         requirementLine(x,y,L"MSYS2 MinGW-w64 g++ 16.1.0",!r.checked?0:exact?1:2,!r.checked?L"checking...":r.compiler.empty()?L"not found (pacman -S mingw-w64-x86_64-gcc)":exact?L"":L"found "+widen(r.compiler)+L" (not the validated version)");y+=r.checked&&exact?30:46;
+#else
+        requirementLine(x,y,posixwin::compilerName,!r.checked?0:exact?1:2,!r.checked?L"checking...":r.compiler.empty()?posixwin::compilerMissing:exact?L"":L"found "+widen(r.compiler)+L" (not the validated version)");y+=r.checked&&exact?30:46;
+#endif
         requirementLine(x,y,L"Python 3.12 or later",!r.checked?0:pythonMissing()?2:1,!r.checked?L"checking...":r.python.empty()?L"not found on PATH":L"found "+widen(r.python)+(r.pythonSupported?L"":L" (too old)"));y+=46;
         g.line(x,y,s.x+s.w-22,y,1,panelEdge);y+=14;
         icon(2,x,y+2,white);g.text(L"Output",x+38,y,22,white,.4f);y+=40;
@@ -1486,6 +1525,7 @@ struct App {
         }
         g.end(launcher.vsync);
     }
+#ifdef _WIN32
     static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         auto* self=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));if(msg==WM_NCCREATE){self=static_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);self->window=hwnd;SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));}
         if(!self)return DefWindowProcW(hwnd,msg,wp,lp);
@@ -1514,8 +1554,38 @@ struct App {
         }catch(const std::exception& e){self->notice=L"Error: "+widen(e.what());try{eventLog(self->backend.root(),"ui-error "+std::string(e.what()));}catch(...){}}
         return DefWindowProcW(hwnd,msg,wp,lp);
     }
+#else
+    // The SDL events of the launcher's window, as procedure() handles their Win32 messages on Windows.
+    void event(const SDL_Event& e){
+        try{
+            const auto point=[&](float x,float y){const float d=SDL_GetWindowPixelDensity(posixwin::sdl(window));return POINT{long(x*d),long(y*d)};};
+            switch(e.type){
+            case SDL_EVENT_QUIT:case SDL_EVENT_WINDOW_CLOSE_REQUESTED:close();break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:active=true;pressed=-1;gamepadButtons=0;padReady=false;break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:active=false;release(pressed);pressed=-1;gamepadButtons=0;padReady=false;break;
+            case SDL_EVENT_MOUSE_MOTION:move(point(e.motion.x,e.motion.y));break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:if(e.button.button!=SDL_BUTTON_LEFT)break;move(point(e.button.x,e.button.y));pressed=hit(mx,my);dragSlider();SDL_CaptureMouse(true);break;
+            case SDL_EVENT_MOUSE_BUTTON_UP:{if(e.button.button!=SDL_BUTTON_LEFT)break;move(point(e.button.x,e.button.y));int action=hit(mx,my),down=pressed;pressed=-1;SDL_CaptureMouse(false);if(action==down&&action>=0)act(action);else release(down);break;}
+            case SDL_EVENT_KEY_DOWN:if(!e.key.repeat)if(const unsigned vk=mk5sdl::VirtualKey(e.key.scancode))key(WPARAM(vk));break;
+            default:break;
+            }
+        }catch(const std::exception& x){notice=L"Error: "+widen(x.what());try{eventLog(backend.root(),"ui-error "+std::string(x.what()));}catch(...){}}
+    }
+    // WM_NCHITTEST on Windows: the edges resize the borderless window and the header's empty space drags it.
+    static SDL_HitTestResult hitTest(SDL_Window* w,const SDL_Point* at,void* data){
+        auto* self=static_cast<App*>(data);const float d=SDL_GetWindowPixelDensity(w);const POINT pt{long(at->x*d),long(at->y*d)};
+        if(!self->fullscreen){int cw=0,ch=0;SDL_GetWindowSizeInPixels(w,&cw,&ch);const long b=6;
+            if(pt.x<b)return pt.y<b?SDL_HITTEST_RESIZE_TOPLEFT:pt.y>=ch-b?SDL_HITTEST_RESIZE_BOTTOMLEFT:SDL_HITTEST_RESIZE_LEFT;
+            if(pt.x>=cw-b)return pt.y<b?SDL_HITTEST_RESIZE_TOPRIGHT:pt.y>=ch-b?SDL_HITTEST_RESIZE_BOTTOMRIGHT:SDL_HITTEST_RESIZE_RIGHT;
+            if(pt.y<b)return SDL_HITTEST_RESIZE_TOP;
+            if(pt.y>=ch-b)return SDL_HITTEST_RESIZE_BOTTOM;}
+        if(self->graphics){float x=0,y=0;self->graphics->mouse(pt,x,y);if(y<headerBottom&&self->hit(x,y)<0)return SDL_HITTEST_DRAGGABLE;}
+        return SDL_HITTEST_NORMAL;
+    }
+#endif
 };
 
+#ifdef _WIN32
 int diagnostics(const fs::path& root,const std::vector<std::wstring>& args){
     wchar_t system[MAX_PATH];if(!GetSystemDirectoryW(system,MAX_PATH))throw std::runtime_error("system path");auto powershell=fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe";
     std::vector<std::wstring> command={powershell.wstring(),L"-NoLogo",L"-NoProfile",L"-NonInteractive",L"-ExecutionPolicy",L"Bypass",L"-WindowStyle",L"Hidden",L"-File",(root/L"build/native/manual-temporary-8-20261025/product/session.ps1").wstring(),L"-ProjectRoot",root.wstring()};
@@ -1524,6 +1594,9 @@ int diagnostics(const fs::path& root,const std::vector<std::wstring>& args){
     std::wstring line;for(auto& s:command){if(!line.empty())line+=L' ';line+=quote(s);}rejectLinks(log);fs::create_directories(log.parent_path());SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE output=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&sa,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);HANDLE input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);if(output==INVALID_HANDLE_VALUE||input==INVALID_HANDLE_VALUE){if(output!=INVALID_HANDLE_VALUE)CloseHandle(output);if(input!=INVALID_HANDLE_VALUE)CloseHandle(input);throw std::runtime_error("diagnostic log");}
     STARTUPINFOW startup{};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;startup.wShowWindow=SW_HIDE;startup.hStdInput=input;startup.hStdOutput=output;startup.hStdError=output;PROCESS_INFORMATION info{};BOOL ok=CreateProcessW(powershell.c_str(),line.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,root.c_str(),&startup,&info);CloseHandle(input);CloseHandle(output);if(!ok)throw std::runtime_error("diagnostic process");CloseHandle(info.hThread);WaitForSingleObject(info.hProcess,INFINITE);DWORD code=4;GetExitCodeProcess(info.hProcess,&code);CloseHandle(info.hProcess);return int(code);
 }
+#else
+int diagnostics(const fs::path&,const std::vector<std::wstring>&){throw std::runtime_error("unknown launcher argument");}
+#endif
 // --prepare --roms <folder> [--confirm-roms]: the setup without a window, for other launchers (RecompLauncher). The same queue
 // as the ROM Setup and Build pages: every game is verified against the folder, then the games it holds are built. Prints
 // "progress <0..1> <text>" lines on stdout. --confirm-roms is the Legal page confirmation, ticked by the player there.
@@ -1557,10 +1630,18 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
     const auto& r=backend.setupRequirements();
     // One sentence per cause: what was found, what is missing and what to install (issues #9 and #13).
     if(r.python.empty())return fail(5,0,backend.status()==L"Python 3 was not found on PATH."?
+#ifdef _WIN32
         L"Python 3.12 or later was not found on PATH (python.exe or the py launcher). Install it from python.org and run the setup again (README, Requirements).":
+#else
+        posixwin::pythonSentence:
+#endif
         L"The check of Python and the compiler could not run. "+backend.status());
     if(!r.pythonSupported)return fail(5,0,L"Python "+widen(r.python)+L" was found; the setup needs Python 3.12 or later (README, Requirements).");
+#ifdef _WIN32
     if(r.compiler.empty())return fail(5,0,L"Python "+widen(r.python)+L" was found, but no MinGW-w64 g++. Install MSYS2 and, in its terminal, run: pacman -S mingw-w64-x86_64-gcc (README, Requirements).");
+#else
+    if(r.compiler.empty())return fail(5,0,L"Python "+widen(r.python)+L" was found, but "+posixwin::compilerSentence);
+#endif
     std::array<fs::path,3> before;for(int i=0;i<3;++i)before[size_t(i)]=backend.setupGame(i).folder;
     for(int i=0;i<3;++i){if(!backend.setRomFolder(i,roms))return fail(2,0,L"This ROM folder can't be used.");backend.queueSetup(i,true);}
     wait([&]{say(.02,L"Checking your ROM files");});
@@ -1586,7 +1667,11 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
 }
 }
 
+#ifdef _WIN32
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
+#else
+int launcherMain(){
+#endif
     const uint64_t launched=frameTicks();   // start-to-first-frame in the UI log (launcher-ready)
     fs::path root;bool unattended=false;
     try{
@@ -1608,16 +1693,33 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
             else return diagnostics(root,args);}
         HANDLE singleton=nullptr;if(capture.empty()){singleton=CreateMutexW(nullptr,TRUE,L"Local\\TriUnitRecompLauncher");if(!singleton)throw std::runtime_error("launcher mutex");if(GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(singleton);auto existing=FindWindowW(L"MkArcadeCollection",nullptr);if(existing){ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;}}
         struct MutexGuard{HANDLE h;~MutexGuard(){if(h){ReleaseMutex(h);CloseHandle(h);}}} mutexGuard{singleton};
+#ifdef _WIN32
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);if(FAILED(com))throw std::runtime_error("launcher COM");struct ComGuard{~ComGuard(){CoUninitialize();}} comGuard;
         App app(root);WNDCLASSW cls{};cls.lpfnWndProc=App::procedure;cls.hInstance=instance;cls.lpszClassName=L"MkArcadeCollection";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hIcon=LoadIconW(nullptr,IDI_APPLICATION);if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("launcher class");
         RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);int w=capture.empty()?std::min(1382,int(work.right-work.left-60)):1536,h=capture.empty()?std::min(922,int(work.bottom-work.top-60)):1024;
         HWND window=CreateWindowExW(WS_EX_APPWINDOW,cls.lpszClassName,productName,WS_POPUP|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU,(work.right-w)/2,(work.bottom-h)/2,w,h,nullptr,nullptr,instance,&app);if(!window)throw std::runtime_error("launcher window");mk5hid::shared().listen(window);
         struct WindowGuard{HWND h;~WindowGuard(){if(IsWindow(h))DestroyWindow(h);}} windowGuard{window};
+#else
+        SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE,"0");   // closing asks App::close first (a game or the 8x tool may run)
+        if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))throw std::runtime_error("launcher SDL: "+std::string(SDL_GetError()));
+        struct SdlGuard{~SdlGuard(){SDL_Quit();}} sdlGuard;
+        App app(root);
+        SDL_Rect work{};if(!SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(),&work))work={0,0,1442,982};int w=capture.empty()?std::min(1382,int(work.w-60)):1536,h=capture.empty()?std::min(922,int(work.h-60)):1024;
+        // A capture is 1536x1024 pixels; the window drawn for the player uses the display's pixel density (HiDPI on macOS).
+        SDL_Window* window=SDL_CreateWindow(posixwin::utf8(productName).c_str(),w,h,SDL_WINDOW_BORDERLESS|SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIDDEN|(capture.empty()?SDL_WINDOW_HIGH_PIXEL_DENSITY:0));
+        if(!window)throw std::runtime_error("launcher window: "+std::string(SDL_GetError()));
+        app.window=window;SDL_SetWindowMinimumSize(window,768,512);SDL_SetWindowHitTest(window,App::hitTest,&app);
+        struct WindowGuard{App& app;SDL_Window* h;~WindowGuard(){app.graphics.reset();SDL_DestroyWindow(h);}} windowGuard{app,window};
+#endif
         const uint64_t built=frameTicks();app.graphics=std::make_unique<Renderer>(window);const uint64_t rendered=frameTicks();// Art is drawn in code; the launcher reads no image file.
         if(!capture.empty()){
             SetWindowPos(window,nullptr,0,0,1536,1024,SWP_NOZORDER|SWP_NOACTIVATE);if(captureGame>=0){app.selected=app.chosen=captureGame;app.page=pagePlay;app.openGame();if(!app.settings)throw std::runtime_error("game capture: that game is not set up");app.category=captureTab;}else if(captureSettings){app.openSettings();if(captureTab>=0)app.category=captureTab;}app.launcher.reducedMotion=true;app.notice.clear();if(capturePage>=0)app.page=capturePage;app.draw(1,true);eventLog(root,"capture-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));app.graphics->saveCapture(capture);return 0;
         }
+#ifdef _WIN32
         eventLog(root,"launcher-start DX12");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
+#else
+        eventLog(root,"launcher-start SDL_GPU");app.backend.drawFighters();app.borderless(app.launcher.fullscreen);ShowWindow(window,SW_SHOW);UpdateWindow(window);
+#endif
         try{
             const auto track=root/L"custom_audio/launcher/menu.wav";rejectLinks(track); // optional user file; silence without it
             app.menuMusic=std::make_unique<MenuMusic>(track);
@@ -1626,7 +1728,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
         mk5timing::Cadence cadence;
         bool quit=false,ready=false;uint64_t last=frameTicks();
         while(!quit){
+#ifdef _WIN32
             MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){quit=true;break;}TranslateMessage(&msg);DispatchMessageW(&msg);}if(quit)break;
+#else
+            SDL_Event event{};while(SDL_PollEvent(&event))app.event(event);
+#endif
             app.poll();if(!IsWindow(window))break;app.pad();
             const bool minimized=IsIconic(window);
             const bool inLauncher=!app.backend.running()&&!app.closing&&!minimized&&GetForegroundWindow()==window;
@@ -1644,10 +1750,24 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
                 if(cadence.due(after))continue;
                 frameTimer.arm(cadence.next-after);
             }
+#ifdef _WIN32
             const DWORD delay=fadingMusic||(!minimized&&app.active)?4:(minimized?200:100);
             if(MsgWaitForMultipleObjectsEx(minimized?0:1,&frameTimer.handle,delay,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_FAILED)
                 throw std::runtime_error("launcher message wait");
+#else
+            const DWORD delay=fadingMusic||(!minimized&&app.active)?4:(minimized?200:100);
+            const uint64_t at=frameTicks(),left=minimized?~uint64_t(0):frameTimer.due>at?frameTimer.due-at:0;
+            SDL_WaitEventTimeout(nullptr,int(std::min<uint64_t>(delay,(left+9999)/10000)));   // an event or the frame deadline
+#endif
         }
         eventLog(root,"launcher-close frames="+std::to_string(app.graphics->frames()));return 0;
     }catch(const std::exception& e){try{if(!root.empty())eventLog(root,"fatal "+std::string(e.what()));}catch(...){}if(!unattended)MessageBoxW(nullptr,(L"The launcher could not start.\n\n"+widen(e.what())+L"\n\nKeep the EXE at the project root, next to native, build and roms.").c_str(),productName,MB_OK|MB_ICONERROR);return 4;}
 }
+#ifndef _WIN32
+#ifndef TRIUNIT_LAUNCHER_TESTS   // the tests that include this file have their own main
+int main(int argc,char** argv){
+    for(int i=0;i<argc;++i)posixwin::commandLine().push_back(posixwin::wide(argv[i],std::strlen(argv[i])));
+    return launcherMain();
+}
+#endif
+#endif

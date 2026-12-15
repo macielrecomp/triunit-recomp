@@ -534,10 +534,8 @@ def validate_headless(game, audio):
 # Off Windows: the fast cases and the hand-written TUs that still include windows.h (plan units 4-7 port them; a
 # not-ported TU that starts to compile fails the portable-units case, so the list only shrinks). The TUs that include
 # the generator's output (made only on the user's machine, from the ROM) are left out by tools.setup.paths' rule.
-NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "setup-queue",
-                    "launcher-selection", "launcher-art", "operator-ui"}
-NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_main.cpp",
-                    "launcher_renderer.cpp", "mk2_native_starter.cpp")} | {
+NOT_PORTED_CASES = {"controls", "mono-audio", "stereo-audio", "audio-lifetime", "setup-queue"}
+NOT_PORTED_UNITS = {"native/launcher/" + name for name in ("launcher_renderer.cpp", "mk2_native_starter.cpp")} | {
                     "native/src/mk5_audio_output.cpp",
                     "native/src/mk5_window.cpp"}
 
@@ -702,6 +700,9 @@ def fast(cc, sanitizer, scratch, graphics=False):
     rows += [{"name": c[0], "skipped": "includes windows.h (not ported yet)"} for c in cases
              if SYSTEM != "windows" and c[0] in NOT_PORTED_CASES]
     cases = [c for c in cases if SYSTEM == "windows" or c[0] not in NOT_PORTED_CASES]
+    # Off Windows the launcher cases draw with the SDL renderer: they link the SDL3 and the stb font as sdl-seam does.
+    cases = [c if not set(c[1]) & set(PLATFORM_SOURCES) else (c[0], platform_sources(c[1]), [*c[2], *SDL_FLAGS, "-pthread", *SDL_LIBRARIES], c[3])
+             for c in cases]
     if SYSTEM != "windows" and not graphics:
         cases.append(("sdl-seam", ["native/tests/platform_sdl_probe.cpp", *PLATFORM_SOURCES.values()],
                       [*SDL_FLAGS, "-pthread", *SDL_LIBRARIES], []))
