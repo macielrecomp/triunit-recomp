@@ -5,10 +5,15 @@
 #include "launcher_posix.hpp"
 #include <SDL3/SDL.h>
 #include "../include/mk5_sdl_input.hpp"
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include <sys/file.h>
 #ifdef __APPLE__
@@ -123,15 +128,53 @@ inline HANDLE CreateMutexW(void*,BOOL,const wchar_t*){
 }
 inline BOOL ReleaseMutex(HANDLE h){auto* o=posixwin::object(h);return o&&flock(o->fd,LOCK_UN)==0;}
 
-// Shell, sound and controllers (unit 7d).
-inline HINSTANCE ShellExecuteW(HWND,const wchar_t*,posixwin::Text,const wchar_t*,const wchar_t*,int){return nullptr;}
-inline BOOL PlaySoundW(LPCWSTR,HINSTANCE,DWORD){return FALSE;}
+// Shell: the system's file manager or viewer (xdg-open, Finder) by a file:// URL; above 32 is success, as on Windows.
+inline HINSTANCE ShellExecuteW(HWND,const wchar_t*,posixwin::Text file,const wchar_t*,const wchar_t*,int){
+ static constexpr char hex[]="0123456789ABCDEF";std::string url="file://";
+ for(const unsigned char c:file.value){
+  if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='/'||c=='-'||c=='.'||c=='_'||c=='~')url+=char(c);
+  else{url+='%';url+=hex[c>>4];url+=hex[c&15];}
+ }
+ return SDL_OpenURL(url.c_str())?reinterpret_cast<HINSTANCE>(intptr_t(33)):nullptr;
+}
+// The coin sound: a WAV in memory (SND_MEMORY), played without waiting; nullptr stops it and closes the device.
+inline BOOL PlaySoundW(LPCWSTR sound,HINSTANCE,DWORD){
+ static SDL_AudioStream* stream=nullptr;
+ if(!sound){if(stream){SDL_DestroyAudioStream(stream);stream=nullptr;SDL_QuitSubSystem(SDL_INIT_AUDIO);}return TRUE;}
+ const auto* bytes=reinterpret_cast<const Uint8*>(sound);uint32_t riff=0;std::memcpy(&riff,bytes+4,4);
+ SDL_AudioSpec spec{};Uint8* pcm=nullptr;Uint32 size=0;
+ if(!SDL_LoadWAV_IO(SDL_IOFromConstMem(bytes,size_t(riff)+8),true,&spec,&pcm,&size))return FALSE;
+ struct Free{Uint8* p;~Free(){SDL_free(p);}} free{pcm};
+ if(!stream){
+  if(!SDL_InitSubSystem(SDL_INIT_AUDIO))return FALSE;
+  stream=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,nullptr,nullptr);
+  if(!stream){SDL_QuitSubSystem(SDL_INIT_AUDIO);return FALSE;}
+ }
+ return SDL_ClearAudioStream(stream)&&SDL_SetAudioStreamFormat(stream,&spec,nullptr)&&SDL_PutAudioStreamData(stream,pcm,int(size))&&
+        SDL_ResumeAudioStreamDevice(stream);
+}
 namespace mk5pad {
 inline uint32_t buttons(const XINPUT_GAMEPAD& p){return mk5sdl::buttons({p.wButtons,p.bLeftTrigger,p.bRightTrigger,p.sThumbLX,p.sThumbLY});}
+// XInput's four slots over SDL gamepads: a pad keeps its slot while connected, a new one takes the first free slot.
 class Devices {
+ std::array<SDL_Gamepad*,4> pads{};ULONGLONG next=0;
 public:
  std::array<XINPUT_STATE,4> states{};std::array<bool,4> connected{};
- void poll(){}
+ Devices()=default;Devices(const Devices&)=delete;Devices& operator=(const Devices&)=delete;
+ ~Devices(){for(auto* p:pads)if(p)SDL_CloseGamepad(p);}
+ void poll(){const auto now=GetTickCount64();if(now<next)return;next=now+4;
+  for(auto& p:pads)if(p&&!SDL_GamepadConnected(p)){SDL_CloseGamepad(p);p=nullptr;}
+  int count=0;SDL_JoystickID* ids=SDL_GetGamepads(&count);
+  for(int i=0;ids&&i<count;++i){
+   bool open=false;for(auto* p:pads)open=open||(p&&SDL_GetGamepadID(p)==ids[i]);
+   if(!open)for(auto& p:pads)if(!p){p=SDL_OpenGamepad(ids[i]);break;}
+  }
+  SDL_free(ids);
+  for(unsigned i=0;i<4;++i){
+   states[i]={};connected[i]=pads[i]!=nullptr;
+   if(pads[i]){const auto r=mk5sdl::Read(pads[i]);states[i].Gamepad={r.buttons,r.left_trigger,r.right_trigger,r.lx,r.ly,0,0};}
+  }
+ }
  unsigned count()const{unsigned n=0;for(bool c:connected)n+=c;return n;}
 };
 }
@@ -141,11 +184,90 @@ struct Listener{std::vector<Pad> pads()const{return {};}};
 inline Listener& shared(){static Listener value;return value;}
 }
 namespace mklauncher {
+// launcher_music.hpp over an SDL audio stream: the same loop (the intro once, then the tail with the crossfaded seam),
+// fade, duck and gain. The WAV is read by SDL and converted to 16-bit PCM (Windows decodes it by Media Foundation).
 class MenuMusic {
 public:
- explicit MenuMusic(const std::filesystem::path&){throw std::runtime_error("menu music: not on this system yet");}
- void duck()noexcept{}
- void pause()noexcept{}
- bool update(int)noexcept{return false;}
+ explicit MenuMusic(const std::filesystem::path& path){
+  if(!audio_.on)fail("audio");
+  SDL_AudioSpec spec{};Uint8* raw=nullptr;Uint32 bytes=0;
+  if(!SDL_LoadWAV(path.c_str(),&spec,&raw,&bytes))fail("open WAV");
+  struct Free{Uint8* p;~Free(){SDL_free(p);}} freeRaw{raw};
+  if(spec.channels<1||spec.channels>2||spec.freq<8000||spec.freq>48000)throw std::runtime_error("unsupported WAV format");
+  const SDL_AudioSpec format{SDL_AUDIO_S16,spec.channels,spec.freq};
+  Uint8* pcm=nullptr;int size=0;
+  if(!SDL_ConvertAudioSamples(&spec,raw,int(bytes),&format,&pcm,&size))fail("decode WAV");
+  struct FreePcm{Uint8* p;~FreePcm(){SDL_free(p);}} freePcm{pcm};
+  if(size_t(size)>64u*1024*1024)throw std::runtime_error("oversized WAV");
+  pcm_.resize(size_t(size)/sizeof(int16_t));std::memcpy(pcm_.data(),pcm,pcm_.size()*sizeof(int16_t));
+  channels_=unsigned(spec.channels);
+  if(pcm_.size()<channels_)throw std::runtime_error("empty WAV");
+  const auto frames=unsigned(pcm_.size()/channels_);pcm_.resize(size_t(frames)*channels_);
+  loopBegin_=std::min(8*unsigned(spec.freq),frames/4);
+  crossfade(frames,loopBegin_);
+  stream_.reset(SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&format,feed,this));
+  if(!stream_)fail("output device");
+  if(!SDL_SetAudioStreamGain(stream_.get(),0))fail("initial gain");
+ }
+
+ void duck() noexcept {if(playing_)duckUntil_=GetTickCount64()+320;}
+
+ void pause() noexcept {
+  if(!playing_)return;
+  SDL_SetAudioStreamGain(stream_.get(),0);SDL_PauseAudioStreamDevice(stream_.get());
+  playing_=false;fade_=volume_=0;duckGain_=1;duckUntil_=0;
+ }
+
+ bool update(int level) noexcept {
+  if(!stream_)return false;
+  const float target=float(level)/100.f;
+  const auto now=GetTickCount64();
+  auto elapsed=float(now-updated_);
+  updated_=now;
+  if(!playing_){
+   if(target==0)return false;
+   if(!SDL_ResumeAudioStreamDevice(stream_.get())){stream_.reset();return false;}
+   playing_=true;elapsed=0;
+  }
+  fade_+=std::clamp(target-fade_,-elapsed/160.f,elapsed/440.f);
+  if(target==0&&fade_==0){pause();return false;}
+  duckGain_=std::clamp(duckGain_+elapsed/(now<duckUntil_?-65.f:550.f),.60f,1.f);
+  const float gain=1.386f*fade_*duckGain_;   // the same loudness as Windows (launcher_music.hpp)
+  if(gain!=volume_){SDL_SetAudioStreamGain(stream_.get(),gain);volume_=gain;}
+  return target==0;
+ }
+
+private:
+ struct Audio{bool on=SDL_InitSubSystem(SDL_INIT_AUDIO);~Audio(){if(on)SDL_QuitSubSystem(SDL_INIT_AUDIO);}} audio_;   // before the stream: closed after it
+ struct DestroyStream{void operator()(SDL_AudioStream* s)const noexcept{SDL_DestroyAudioStream(s);}};
+ std::vector<int16_t> pcm_;unsigned channels_=1,loopBegin_=0;size_t position_=0;   // position_: the audio thread's
+ std::unique_ptr<SDL_AudioStream,DestroyStream> stream_;
+ ULONGLONG updated_=GetTickCount64(),duckUntil_=0;
+ bool playing_=false;
+ float fade_=0,volume_=0,duckGain_=1;
+
+ [[noreturn]] static void fail(const char* step){throw std::runtime_error(std::string(step)+": "+SDL_GetError());}
+
+ // SDL asks for more on its audio thread: the frames from the play position, back to the loop start at the end.
+ static void SDLCALL feed(void* self,SDL_AudioStream* stream,int need,int){
+  auto& m=*static_cast<MenuMusic*>(self);const size_t frameBytes=m.channels_*sizeof(int16_t),total=m.pcm_.size()/m.channels_;
+  for(size_t frames=(size_t(need)+frameBytes-1)/frameBytes;frames;){
+   const size_t n=std::min(frames,total-m.position_);
+   SDL_PutAudioStreamData(stream,m.pcm_.data()+m.position_*m.channels_,int(n*frameBytes));
+   m.position_+=n;frames-=n;if(m.position_==total)m.position_=m.loopBegin_;
+  }
+ }
+
+ void crossfade(unsigned frames,unsigned overlap){
+  const auto tail=size_t(frames-overlap)*channels_;
+  for(unsigned frame=0;frame<overlap;++frame){
+   const float angle=1.570796327f*float(frame)/float(overlap);
+   const float out=std::cos(angle),in=std::sin(angle);
+   for(unsigned channel=0;channel<channels_;++channel){
+    const auto i=size_t(frame)*channels_+channel;
+    pcm_[tail+i]=int16_t(std::clamp(out*pcm_[tail+i]+in*pcm_[i],-32768.f,32767.f));
+   }
+  }
+ }
 };
 }

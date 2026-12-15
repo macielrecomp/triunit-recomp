@@ -208,7 +208,19 @@ struct App {
         return folder;
     }
 #else
-    fs::path pickFolder(const std::wstring&){notice=L"Folder picker unavailable.";return {};}
+    // SDL's dialog answers on its own thread or this one; the launcher waits for the answer, as for Windows' modal dialog.
+    fs::path pickFolder(const std::wstring& title){
+        struct Answer{std::atomic<bool> done{false};bool failed=false;std::string path;} answer;
+        const SDL_PropertiesID props=SDL_CreateProperties();
+        SDL_SetPointerProperty(props,SDL_PROP_FILE_DIALOG_WINDOW_POINTER,window);
+        SDL_SetStringProperty(props,SDL_PROP_FILE_DIALOG_TITLE_STRING,posixwin::utf8(title.c_str()).c_str());
+        SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFOLDER,[](void* data,const char* const* list,int){
+            auto& a=*static_cast<Answer*>(data);a.failed=!list;if(list&&*list)a.path=*list;a.done.store(true,std::memory_order_release);},&answer,props);
+        while(!answer.done.load(std::memory_order_acquire)){SDL_PumpEvents();SDL_Delay(10);}
+        SDL_DestroyProperties(props);
+        if(answer.failed){notice=L"Folder picker unavailable.";return {};}
+        return fs::path(answer.path);
+    }
 #endif
     // ROM folder of one game (or of every game, game<0). Nothing runs until Verify or Build.
     void chooseFolder(int game){
@@ -236,7 +248,7 @@ struct App {
         CloseClipboard();return copied;
     }
 #else
-    bool copyText(const std::wstring&){return false;}
+    bool copyText(const std::wstring& text){return SDL_SetClipboardText(posixwin::utf8(text.c_str(),text.size()).c_str());}
 #endif
     bool settingsEnabled()const{return !closing&&!backend.running();}
     bool ready(int game)const{return game==0?mk1Available:game==1?mk2Available:game==2&&mk3Available;}
