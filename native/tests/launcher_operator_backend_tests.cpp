@@ -109,7 +109,7 @@ int wmain(int argc,wchar_t** argv){try{
  const std::wstring mode=argv[3];
  if(mode.find(L"mk2-")==0){mk2Case(source,root,argv[0],mode);return 0;}
  const auto verified=LoadMk5Program(source/L"roms/mk1");
- const auto roms=root/L"roms/mk";fs::create_directories(roms);
+ const auto roms=root/L"roms/mk1";fs::create_directories(roms);
  fs::create_hard_link(verified.even_source,roms/L"verified-even.bin");fs::create_hard_link(verified.odd_source,roms/L"verified-odd.bin");
  // CMOS seed written by the setup (tools/setup/mk1.make_seed) for this program image.
  const auto seedPath=source/L"generated/mk1"/fs::path(verified.sha256)/L"factory-default-control-input.bin";const auto seed=read(seedPath);need(seed.size()==16384,"seed exact size");

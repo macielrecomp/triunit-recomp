@@ -763,7 +763,7 @@ fs::path Backend::operatorPath(bool verifyPayload)const{
  return {};
 }
 fs::path Backend::operatorRoms()const{
- if(gameIndex_==0)return root_/L"roms/mk";
+ if(gameIndex_==0)return root_/L"roms/mk1";   // where the setup puts them (tools/setup/mk1.py ROMS, product manifest paths)
  if(gameIndex_==2)return mk3Spec(root_,false).roms;
  return nativeSpec(root_,publicNativeManifest(root_),false).roms;
 }

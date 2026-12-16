@@ -8,7 +8,7 @@ void writeImage(const fs::path& path,const std::vector<uint8_t>& image){std::ofs
 void realPricing(const fs::path& source,const fs::path& base){
  const auto program=LoadMk5Program(source/L"roms/mk1");const auto seedPath=source/L"generated/mk1"/fs::path(program.sha256)/L"factory-default-control-input.bin";const auto seed=readImage(seedPath);
  for(const auto* mode:{L"coinage",L"freeplay",L"cycle",L"confirm"}){
-  const auto root=base/mode,roms=root/L"roms/mk";fs::create_directories(roms);
+  const auto root=base/mode,roms=root/L"roms/mk1";fs::create_directories(roms);
   fs::create_hard_link(program.even_source,roms/L"verified-even.bin");fs::create_hard_link(program.odd_source,roms/L"verified-odd.bin");
   auto image=seed;for(size_t n=1;n<image.size();n+=2)image[n]=uint8_t(n*97+(n>>3));
   const bool cycle=std::wstring(mode)==L"cycle";mkoperator::ApplyMk1Coinage(image,program.bytes,cycle?1:3,!cycle);

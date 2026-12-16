@@ -46,6 +46,9 @@ bool Backend::refreshAdjustments(bool read){
    coinageLabels_.push_back(std::move(label));
   }
   adjustments=current;adjustmentsImage_=std::move(profile.image);adjustmentsSha_=std::move(profile.sha256);adjustmentsProgram_=std::move(program);adjustmentsAvailable_=true;return true;
+ }catch(const std::exception& error){
+  std::clog<<"operator profile unavailable: "<<error.what()<<'\n';
+  status_=L"Game adjustments unavailable: check the profile's CMOS and ROM files.";return false;
  }catch(...){status_=L"Game adjustments unavailable: check the profile's CMOS and ROM files.";return false;}
 }
 std::wstring Backend::coinageLabel(const GameAdjustments& value)const{
