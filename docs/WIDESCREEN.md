@@ -448,3 +448,16 @@ back, then P1 punches until the round ends; inputs only, `tools/widescreen/mk3_t
 legal finishing-move route of `tools/mk3/r1_finishes.json` from reset; `r1fin01` scrolls the arena away),
 `uppercut-2` (a versus match on arena 2 where P1's uppercut sends P2 up into the next arena) and `corner-7` (a
 versus match on arena 7 that ends at the arena's left end, with the window offset).
+
+Measured scope against the MK2 campaign's first sub-boss fight (16/12/2026, a reported crash; not a battery check): a
+1P campaign tape cut at frame 104400 (that fight is frames 96326–104400), run through the product's
+presentation (`PresentWide` + `PresentSwap` with the emissive mask), widescreen, the user's real 8x fighter pictures
+(13 348 PNG, read through a hard-link mirror), the launcher's Remastered look (`bvm-1080`, linear, ScaleFX 40, CAS/bilateral 100, SMAA, `arcade` colours)
+and HDR10 forced. Release build (GCC -O2): 104400 frames, exit 0, no crash, HDR10 active, no mode or present error,
+8x fighters drawn on 5450 of the fight's 8075 frames (the folder lacked 719 of the fight's layers, queued during the
+run). Same harness under clang ASan+UBSan (`-O1`, UBSan recoverable), with those 719 layers converted into the mirror
+first: 104400 frames, exit 0, no AddressSanitizer report, 8x fighters on 6350 of the fight's frames; UBSan reported one place,
+`mk5_wide.hpp:646` (left shift of a negative margin bound in `PlaneScroll`), now a multiplication by 65536 there and
+on the next line: the same value under GCC, and the replay `case00` runs clean under ASan+UBSan with no recovery.
+Not covered: the reporter's fighter (no tape), audio, fullscreen, the 8x scenery, training mode, run-ahead, another
+difficulty, the reporter's machine.

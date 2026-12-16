@@ -643,9 +643,9 @@ struct Layer {
                 s={int((scroll-move(camera-limits[0])+65535)>>16),int((scroll+move(limits[1]-camera))>>16)};
                 if(at[0]==kNoLow)at={wide,int((int64_t(scroll)+part(offset))>>16)};
             }
-            const int64_t lo=int64_t(s[0]+kWideMargin)<<16,hi=int64_t(s[1]-kWideMargin)<<16;
+            const int64_t lo=int64_t(s[0]+kWideMargin)*65536,hi=int64_t(s[1]-kWideMargin)*65536;
             if(lo<=hi&&low<high){
-                const int64_t pa=std::clamp(int64_t(at[1])<<16,lo,hi);const int wa=std::clamp(at[0],low,high);
+                const int64_t pa=std::clamp(int64_t(at[1])*65536,lo,hi);const int wa=std::clamp(at[0],low,high);
                 return int32_t(wide<wa?lo+(pa-lo)*(wide-low)/(wa-low):wide>wa?hi-(hi-pa)*(high-wide)/(high-wa):pa);
             }
         }
