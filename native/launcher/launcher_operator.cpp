@@ -26,12 +26,15 @@ bool Backend::rankingAvailable()const{return adjustmentsAvailable_;}
 int Backend::coinagePresets()const{return int(coinageLabels_.size());}
 bool Backend::dipSwitchesAvailable()const{return adjustmentsAvailable_||gameIndex_==2;}
 bool Backend::refreshAdjustments(bool read){
- adjustmentsAvailable_=false;adjustments={};adjustmentsImage_.clear();adjustmentsProgram_.clear();coinageLabels_.clear();adjustmentsSha_.clear();
+ adjustmentsAvailable_=false;adjustmentsFromSeed_=false;adjustments={};adjustmentsImage_.clear();adjustmentsProgram_.clear();coinageLabels_.clear();adjustmentsSha_.clear();
  if(!read)return false;
  try{
-  adjustmentsPath_=operatorPath(false);if(adjustmentsPath_.empty()||!fs::exists(adjustmentsPath_))return false;
+  adjustmentsPath_=operatorPath(false);if(adjustmentsPath_.empty())return false;
+  // Never started (issue #37): the game would boot from its factory seed, so the adjustments start from it too.
+  const bool fromSeed=!fs::exists(adjustmentsPath_);const auto source=fromSeed?operatorSeed():adjustmentsPath_;
+  if(source.empty()||!fs::exists(source))return false;
   const auto game=operatorGame(gameIndex_);
-  auto profile=mk2::LoadCmosFile(adjustmentsPath_,game==mkoperator::Game::Mk3?0xc000:16384);
+  auto profile=mk2::LoadCmosFile(source,game==mkoperator::Game::Mk3?0xc000:16384);
   if(!mkoperator::SettingsChecksumValid(profile.image))throw std::runtime_error("operator settings checksum differs");
   GameAdjustments current;current.difficulty=int(mkoperator::ReadParameter(profile.image,14));current.coinage=int(mkoperator::ReadParameter(profile.image,1));
   const auto freeplay=mkoperator::ReadParameter(profile.image,18);current.freePlay=freeplay!=0;current.customCoinage=mkoperator::ReadParameter(profile.image,21)==0;
@@ -45,7 +48,7 @@ bool Backend::refreshAdjustments(bool read){
    const auto at=mkoperator::CoinageOffset(game,n);label+=L" / "+std::to_wstring(mkoperator::ProgramField(program,at+credits,2))+L" / "+std::to_wstring(mkoperator::ProgramField(program,at+credits+2,2));
    coinageLabels_.push_back(std::move(label));
   }
-  adjustments=current;adjustmentsImage_=std::move(profile.image);adjustmentsSha_=std::move(profile.sha256);adjustmentsProgram_=std::move(program);adjustmentsAvailable_=true;return true;
+  adjustments=current;adjustmentsImage_=std::move(profile.image);adjustmentsSha_=std::move(profile.sha256);adjustmentsProgram_=std::move(program);adjustmentsFromSeed_=fromSeed;adjustmentsAvailable_=true;return true;
  }catch(const std::exception& error){
   std::clog<<"operator profile unavailable: "<<error.what()<<'\n';
   status_=L"Game adjustments unavailable: check the profile's CMOS and ROM files.";return false;
@@ -56,6 +59,13 @@ std::wstring Backend::coinageLabel(const GameAdjustments& value)const{
  if(value.customCoinage)return L"CUSTOM / CMOS";
  if(value.coinage>=1&&size_t(value.coinage)<=coinageLabels_.size())return coinageLabels_[size_t(value.coinage-1)];
  return L"PRESET "+std::to_wstring(value.coinage);
+}
+// The profile the first start would create from the seed, before the first edit replaces it (compare-and-swap from the seed).
+void Backend::createOperatorProfile(){
+ if(!adjustmentsFromSeed_)return;
+ if(gameIndex_==1)mk2::PrepareCmosProfile(adjustmentsPath_.parent_path(),operatorSeed());
+ else if(!fs::exists(adjustmentsPath_))mk2::CreateCmosFile(adjustmentsPath_,adjustmentsImage_,writerLock(gameIndex_));
+ adjustmentsFromSeed_=false;
 }
 bool Backend::saveAll(const Config& requested,const GameAdjustments& wanted){
  if(running()){status_=L"Close the game before saving adjustments.";return false;}
@@ -76,7 +86,8 @@ bool Backend::saveAll(const Config& requested,const GameAdjustments& wanted){
    if(!save())throw std::runtime_error("preferences atomic save failed");
    if(gameIndex_==2)mk3Engine_=config.mk3Engine;   // the edition saved in Settings is the one the card shows and PLAY starts
   };
-  if(adjustmentsAvailable_){
+  if(adjustmentsAvailable_&&changed)createOperatorProfile();
+  if(adjustmentsAvailable_&&!adjustmentsFromSeed_){   // still from the seed: nothing in the CMOS changed, no profile to swap
    const auto sha=mk2::CompareAndSwapCmosFile(adjustmentsPath_,image,adjustmentsSha_,writerLock(gameIndex_),commit);
    adjustments=wanted;adjustmentsImage_=std::move(image);adjustmentsSha_=sha;
   }else commit();
@@ -91,7 +102,7 @@ bool Backend::resetHighScores(){
  if(running()||!rankingAvailable()){status_=L"Ranking unavailable: close the game and open the adjustments.";return false;}
  try{
   if(operatorPath()!=adjustmentsPath_)throw std::runtime_error("selected ranking profile changed; reopen Settings");
-  auto image=adjustmentsImage_;mkoperator::ResetHighScores(image,adjustmentsProgram_,operatorGame(gameIndex_));
+  createOperatorProfile();auto image=adjustmentsImage_;mkoperator::ResetHighScores(image,adjustmentsProgram_,operatorGame(gameIndex_));
   adjustmentsSha_=mk2::CompareAndSwapCmosFile(adjustmentsPath_,image,adjustmentsSha_,writerLock(gameIndex_));
   adjustmentsImage_=std::move(image);status_=L"Ranking reset by the arcade's own routine.";return true;
  }catch(...){status_=L"Could not reset the ranking; the profile was not replaced.";return false;}

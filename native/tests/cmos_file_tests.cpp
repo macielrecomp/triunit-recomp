@@ -83,5 +83,18 @@ int wmain(int argc,wchar_t** argv){try{
   }
   for(const auto& entry:fs::directory_iterator(directory))verify(entry.path().filename().native().find(L".cmos-pending-")!=0,"owned temporaries removed");
  }
- std::cout<<"PASS: raw CMOS exact bytes, CAS rollback/conflicts, MK1/MK2 writer locks, seed/size/missing protection and temporary cleanup\n";return 0;
+ // First profile of a never-started game (issue #37): created once, in a new directory, then edited by CAS.
+ for(const auto mode:{mk2::CmosLock::Mk1Session,mk2::CmosLock::Mk3Profile}){
+  const size_t size=mode==mk2::CmosLock::Mk3Profile?0xc000:16384;
+  const auto target=root/(mode==mk2::CmosLock::Mk1Session?L"new-mk1":L"new-mk3")/L"profile/cmos.bin";
+  std::vector<uint8_t> seed(size);for(size_t i=0;i<size;++i)seed[i]=uint8_t(i*29u+(i>>3));
+  rejects([&]{mk2::CreateCmosFile(target,std::vector<uint8_t>(size-1),mode);},"creation rejects the wrong size");
+  verify(!fs::exists(target),"rejected creation writes nothing");
+  verify(mk2::CreateCmosFile(target,seed,mode)==Sha256(seed)&&mk2::LoadCmosFile(target,size).image==seed,"creation writes the exact seed in a new directory");
+  rejects([&]{mk2::CreateCmosFile(target,seed,mode);},"creation refuses an existing profile");
+  auto changed=seed;changed[3]^=0x5a;
+  verify(mk2::CompareAndSwapCmosFile(target,changed,Sha256(seed),mode)==Sha256(changed)&&mk2::LoadCmosFile(target,size).image==changed,"created profile accepts the CAS edit");
+ }
+ rejects([&]{mk2::CreateCmosFile(root/L"new-mk2/cmos.bin",std::vector<uint8_t>(16384),mk2::CmosLock::Mk2Profile);},"MK2 profiles are created by PrepareCmosProfile only");
+ std::cout<<"PASS: raw CMOS exact bytes, CAS rollback/conflicts, MK1/MK2 writer locks, seed/size/missing protection, first-profile creation and temporary cleanup\n";return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

@@ -179,7 +179,7 @@ private:
  ULONGLONG nextDiscovery_=0;
  bool stopping_=false,nativeExperiment_=false,nativeLiveExperiment_=false,nativePlayable_=false;
  int gameIndex_=0;
- bool adjustmentsAvailable_=false;
+ bool adjustmentsAvailable_=false,adjustmentsFromSeed_=false;   // FromSeed: no profile yet, read from the first start's seed
  std::filesystem::path adjustmentsPath_;
  std::vector<uint8_t> adjustmentsImage_,adjustmentsProgram_;
  std::vector<std::wstring> coinageLabels_;
@@ -189,6 +189,7 @@ private:
  bool readProfile(int game);
  std::filesystem::path operatorPath(bool verifyPayload=true)const;
  std::filesystem::path operatorRoms()const;
+ std::filesystem::path operatorSeed()const;void createOperatorProfile();
  void inspectGame();
 };
 }

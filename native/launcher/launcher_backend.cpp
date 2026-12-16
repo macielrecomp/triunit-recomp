@@ -767,6 +767,13 @@ fs::path Backend::operatorRoms()const{
  if(gameIndex_==2)return mk3Spec(root_,false).roms;
  return nativeSpec(root_,publicNativeManifest(root_),false).roms;
 }
+// The CMOS a game boots from while its profile has no cmos.bin (MK1 session.ps1 $seed, MK2 PrepareCmosProfile, MK3 CmosProfile::Load).
+fs::path Backend::operatorSeed()const{
+ if(gameIndex_==0)return root_/stage/L"product/factory-default-control-input.bin";
+ if(gameIndex_==1&&publicNativePresent(root_))return nativeSpec(root_,publicNativeManifest(root_),false).seed;
+ if(gameIndex_==2)return mk3Spec(root_,false).seed;
+ return {};
+}
 bool Backend::readProfile(int game){
  return readSettings(root_/profileStage(game)/L"profile/launcher.ini",std::array<const char*,3>{"mk1","mk2","mk3"}[size_t(game)],game);}
 bool Backend::load(bool adjustments){

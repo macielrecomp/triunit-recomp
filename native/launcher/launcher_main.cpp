@@ -1472,7 +1472,7 @@ struct App {
         if(category==2){g.text(L"The Windows volume still controls the game output.",515,400,13,muted,.2f);
             // D7: the MK3 Remastered edition has no remastered music; since 26/11/2026 it masters the arcade's own sound in stereo.
             if(selected==2)g.text(L"MK3 REMASTERED",515,430,13,gold,1),g.text(L"Remastered: the arcade's own sound, mastered in stereo.",650,430,13,muted,.2f);}
-        if(category==3)g.text(backend.adjustmentsAvailable()?L"Changes apply the next time this game starts.":L"Start the game once to create its profile; CMOS and ROMs must be valid.",515,867,12,muted,.2f);
+        if(category==3)g.text(backend.adjustmentsAvailable()?L"Changes apply the next time this game starts.":L"Adjustments unavailable: the game's CMOS and ROM files must be valid; build it again on the Build page.",515,867,12,muted,.2f);
         if(pending){
             g.text(fit(notice,13,confirmBox(false).x-530),515,906,13,gold,.1f);
             face(272,confirmBox(false),L"CONFIRM",true,true,12);face(273,confirmBox(true),L"CANCEL",true,false,12);

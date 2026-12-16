@@ -15,6 +15,9 @@ CmosProfileSnapshot LoadCmosFile(const std::filesystem::path& file,size_t size=1
 std::string CompareAndSwapCmosFile(const std::filesystem::path& file,
     const std::vector<uint8_t>& image,const std::string& expected_sha256,CmosLock lock,
     const std::function<void()>& commit={});
+// The first cmos.bin of an MK1 session or MK3 profile (the seed the game boots from without one), under the game's lock;
+// refuses an existing file. MK2 profiles are created by PrepareCmosProfile.
+std::string CreateCmosFile(const std::filesystem::path& file,const std::vector<uint8_t>& image,CmosLock lock);
 // Storage preserves all 16384 bytes; arcade CMOS validation belongs to reset.
 CmosProfileSnapshot LoadCmosProfile(const std::filesystem::path& directory);
 CmosProfileSnapshot PrepareCmosProfile(const std::filesystem::path& directory,const std::filesystem::path& authenticated_seed);

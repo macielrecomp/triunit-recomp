@@ -172,6 +172,20 @@ std::string CompareAndSwapCmosFile(const fs::path& file,const std::vector<uint8_
     }
     OwnedFile lock(pinned.path/L".cmos.lock");return swap();
 }
+std::string CreateCmosFile(const fs::path& file,const std::vector<uint8_t>& image,CmosLock mode) {
+    if(file.filename()!=L"cmos.bin")Fail("CMOS profile creation may only write cmos.bin");
+    if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk3Profile)Fail("CMOS profile creation is for the MK1 session and the MK3 profile");
+    if(image.size()!=(mode==CmosLock::Mk3Profile?size_t(0xc000):kSize))Fail("CMOS profile image size differs from its board");
+    Directory pinned(fs::absolute(file).parent_path(),true);
+    const auto target=pinned.path/file.filename();
+    auto create=[&] {if(Exists(target))Fail("CMOS profile already exists");Atomic(target,image);return Sha256(image);};
+    if(mode==CmosLock::Mk1Session) {
+        Handle lock(CreateFileW((pinned.path/L"session.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
+            OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        Info(lock.h,false);return create();
+    }
+    OwnedFile lock(pinned.path/L".cmos.lock");return create();
+}
 CmosProfileSnapshot LoadCmosProfile(const fs::path& directory) {
     Directory pinned(directory,false);return Load(pinned.path);
 }
@@ -334,6 +348,16 @@ std::string CompareAndSwapCmosFile(const fs::path& file,const std::vector<uint8_
     try{if(commit)commit();}
     catch(...){if(changed)Atomic(target,previous.image,true);throw;}
     return sha;
+}
+std::string CreateCmosFile(const fs::path& file,const std::vector<uint8_t>& image,CmosLock mode) {
+    if(file.filename()!="cmos.bin")Fail("CMOS profile creation may only write cmos.bin");
+    if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk3Profile)Fail("CMOS profile creation is for the MK1 session and the MK3 profile");
+    if(image.size()!=(mode==CmosLock::Mk3Profile?size_t(0xc000):kSize))Fail("CMOS profile image size differs from its board");
+    const auto directory=Directory(fs::absolute(file).parent_path(),true);
+    const auto target=directory/file.filename();
+    Lock lock(directory/(mode==CmosLock::Mk1Session?"session.lock":".cmos.lock"));
+    if(Exists(target))Fail("CMOS profile already exists");
+    Atomic(target,image);return Sha256(image);
 }
 CmosProfileSnapshot LoadCmosProfile(const fs::path& directory) {
     return Load(Directory(directory,false));

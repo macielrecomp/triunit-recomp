@@ -85,7 +85,8 @@ int main(){
                  ['-municode',*backend,*ui_libs],[[scratch/'ui-root',q.ROOT]],backend_sources),
                 ('operator-backend',['native/tests/launcher_operator_backend_tests.cpp','native/launcher/launcher_backend.cpp'],
                  ['-municode',*backend,'-luser32'],[[q.ROOT,scratch/'backend-mk1','core'],[q.ROOT,scratch/'backend-mk2','mk2-core'],
-                  [q.ROOT,scratch/'backend-mk2-presence','mk2-presence']],backend_sources),
+                  [q.ROOT,scratch/'backend-mk2-presence','mk2-presence'],[q.ROOT,scratch/'backend-mk1-unstarted','unstarted'],
+                  [q.ROOT,scratch/'backend-mk2-unstarted','mk2-unstarted']],backend_sources),
             ]
             if q.SYSTEM!='windows':   # Win32 sink, profile files and launcher: the platform layer of F3
                 receipt['skipped_win32']=[c[0] for c in cases if c[0]!='volume-helper']

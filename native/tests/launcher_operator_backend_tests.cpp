@@ -60,7 +60,8 @@ void mk2Case(const fs::path& source,const fs::path& root,const fs::path& self,co
  auto writeManifest=[&]{std::ofstream file(manifest,std::ios::binary);for(const auto& field:fields)file<<field.first<<'='<<field.second<<'\n';need(bool(file),"MK2 fixture manifest write");};
  writeManifest();
  auto image=seed;for(size_t n=1;n<image.size();n+=2)image[n]=uint8_t(n*109+(n>>2));
- const auto player=product/L"profiles/player";fs::create_directories(player);write(player/L"cmos.bin",image);write(player/L"factory-seed.bin",seed);
+ const auto player=product/L"profiles/player";
+ if(mode!=L"mk2-unstarted"){fs::create_directories(player);write(player/L"cmos.bin",image);write(player/L"factory-seed.bin",seed);}
  const auto ini=root/L"build/native/mk2-native-v1/profile/launcher.ini";
  if(mode==L"mk2-independent"){fs::remove(roms/L"uj12.l31");fs::remove(roms/L"ug12.l31");}
  Backend backend(root);need(backend.selectGame(1)&&backend.adjustmentsAvailable(),"MK2 verified native fixture exposes real operator profile");
@@ -92,6 +93,16 @@ void mk2Case(const fs::path& source,const fs::path& root,const fs::path& self,co
   }else need(!backend.resetHighScores(),"changed MK2 package profile identity must reject cached ranking reset");
   need(read(player/L"cmos.bin")==before&&read(other/L"cmos.bin")==otherBefore&&read(ini)==beforeIni,"neither cached nor newly advertised profile/INI may change after metadata replacement");
   std::cout<<"PASS MK2 changed profile identity rejects "<<(mode==L"mk2-metadata-save"?"save":"reset")<<" with both complete profiles/INI unchanged\n";
+ }else if(mode==L"mk2-unstarted"){
+  // Issue #37: before the first start the adjustments come from the factory seed the game would boot from.
+  need(backend.dipSwitchesAvailable()&&backend.rankingAvailable(),"MK2 never started: blood/violence and ranking offered");
+  auto preferences=backend.config;preferences.blood=false;
+  need(backend.saveAll(preferences,backend.adjustments)&&!fs::exists(player/L"cmos.bin"),"MK2 settings-only save creates no CMOS profile");
+  auto wanted=backend.adjustments;wanted.difficulty=wanted.difficulty==5?1:5;wanted.freePlay=!wanted.freePlay;
+  const auto expected=expectedSave(seed,program.bytes,backend.adjustments,wanted,true);
+  need(backend.saveAll(preferences,wanted)&&read(player/L"factory-seed.bin")==seed&&read(player/L"cmos.bin")==expected,"MK2 first edit creates the launch's profile from the seed, then changes only the edited bytes");
+  Backend reopened(root);need(reopened.selectGame(1)&&reopened.adjustmentsAvailable()&&same(reopened.adjustments,wanted)&&!reopened.config.blood,"MK2 created profile reloads");
+  std::cout<<"PASS MK2 never started: adjustments from the factory seed, profile created on the first CMOS edit\n";
  }else if(mode==L"mk2-presence"){
   const auto hidden=product/L"native-package.hidden";fs::rename(manifest,hidden);backend.config.gameVolume=23;
   need(!backend.available(1)&&!backend.launch()&&!backend.running(),"MK2 without its native package is unavailable and does not start");
@@ -128,7 +139,9 @@ int wmain(int argc,wchar_t** argv){try{
  }
  need(varied,"valid nondefault ranking fixture");
  const auto profile=root/L"build/native/manual-temporary-8-20261025/profile";fs::create_directories(profile);
- const auto cmos=profile/L"cmos.bin",ini=profile/L"launcher.ini";write(cmos,image);
+ const auto cmos=profile/L"cmos.bin",ini=profile/L"launcher.ini";
+ if(mode==L"unstarted"){const auto product=root/L"build/native/manual-temporary-8-20261025/product";fs::create_directories(product);fs::create_hard_link(seedPath,product/L"factory-default-control-input.bin");}
+ else write(cmos,image);
  Backend backend(root);need(backend.load()&&backend.adjustmentsAvailable(),"real verified ROM and CMOS expose operator controls");
  need(backend.saveAll(backend.config,backend.adjustments),"initial preferences save");
  if(mode==L"core"){
@@ -193,6 +206,13 @@ int wmain(int argc,wchar_t** argv){try{
   need(backend.saveAll(config,wanted)&&read(cmos)==expected,"retry after rollback uses restored snapshot hash");
   for(const auto& entry:fs::directory_iterator(profile))need(entry.path().filename().native().find(L".tmp-")==std::wstring::npos&&entry.path().filename().native().find(L".cmos-pending-")==std::wstring::npos,"failed transaction temporaries cleaned");
   std::cout<<"PASS rollback: locked INI failure restores exact image/config and retry succeeds\n";
+ }else if(mode==L"unstarted"){
+  need(!fs::exists(cmos),"MK1 settings-only save creates no CMOS profile");
+  auto wanted=backend.adjustments;wanted.difficulty=wanted.difficulty==2?3:2;wanted.coinage=4;wanted.freePlay=true;wanted.customCoinage=false;
+  const auto expected=expectedSave(seed,verified.bytes,backend.adjustments,wanted);
+  need(backend.saveAll(backend.config,wanted)&&read(cmos)==expected,"MK1 first edit creates the profile from the seed, then changes only the edited bytes");
+  Backend reopened(root);need(reopened.load()&&reopened.adjustmentsAvailable()&&same(reopened.adjustments,wanted)&&reopened.config.cmosCoinage,"MK1 created profile reloads");
+  std::cout<<"PASS MK1 never started: adjustments from the factory seed, profile created on the first CMOS edit\n";
  }else if(mode==L"stale"){
   Backend resetter(root);need(resetter.load(),"independent stale ranking client");
   const auto preferences=read(ini);auto external=read(cmos);parameter(external,14,backend.adjustments.difficulty==1?2:1);checksum(external);write(cmos,external);
