@@ -29,6 +29,31 @@
       }
     ]
   },
+  "config": [
+    {"id": "mk1", "format": "ini", "file": [{"path": "{install}/build/native/manual-temporary-8-20261025/profile/launcher.ini"}]},
+    {"id": "mk2", "format": "ini", "file": [{"path": "{install}/build/native/mk2-native-v1/profile/launcher.ini"}]},
+    {"id": "mk3", "format": "ini", "file": [{"path": "{install}/build/native/mk3-native/profile/launcher.ini"}]}
+  ],
+  "settings": [
+    {"id": "mk1_edition", "label": "Edition", "group": "MK1", "in": "mk1", "help": "Original arcade or Remastered, the same switch as on the game's cabinet in TriUnit Recomp.", "defaults": {"MK1/Remastered": "0"}, "choices": [{"label": "Original arcade", "set": {"MK1/Remastered": "0"}}, {"label": "Remastered", "set": {"MK1/Remastered": "1"}}]},
+    {"id": "mk1_widescreen", "label": "Widescreen", "group": "MK1", "in": "mk1", "help": "Remastered only: the arena beyond the arcade's 4:3 picture.", "when": {"MK1/Remastered": "1"}, "defaults": {"Video.Remastered/widescreen": "0"}, "choices": [{"label": "Off", "set": {"Video.Remastered/widescreen": "0"}}, {"label": "On", "set": {"Video.Remastered/widescreen": "1"}}]},
+    {"id": "mk1_blood", "label": "Blood", "group": "MK1", "in": "mk1", "help": "The cabinet's original blood DIP switch.", "defaults": {"MK1/Blood": "1"}, "choices": [{"label": "Off", "set": {"MK1/Blood": "0"}}, {"label": "On", "set": {"MK1/Blood": "1"}}]},
+    {"id": "mk1_violence", "label": "Violence", "group": "MK1", "in": "mk1", "help": "The cabinet's original violence DIP switch.", "defaults": {"MK1/Violence": "1"}, "choices": [{"label": "Off", "set": {"MK1/Violence": "0"}}, {"label": "On", "set": {"MK1/Violence": "1"}}]},
+    {"id": "mk1_volume", "label": "Game volume", "group": "MK1", "in": "mk1", "help": "Software volume of this game's music, voices and effects.", "defaults": {"MK1/GameVolume": "100"}, "slider": {"key": "MK1/GameVolume", "min": 0, "max": 100, "step": 1, "format": "%.0f"}},
+    {"id": "mk1_audio_queue", "label": "Audio queue", "group": "MK1", "in": "mk1", "advanced": true, "help": "Balanced: 60 ms, longer after an audio dropout. Safe: 140 ms.", "defaults": {"MK1/AudioLatency": "1"}, "choices": [{"label": "Balanced", "set": {"MK1/AudioLatency": "1"}}, {"label": "Safe (140 ms)", "set": {"MK1/AudioLatency": "2"}}]},
+    {"id": "mk2_edition", "label": "Edition", "group": "MK2", "in": "mk2", "help": "Original arcade or Remastered, the same switch as on the game's cabinet in TriUnit Recomp.", "defaults": {"MK2/Remastered": "0"}, "choices": [{"label": "Original arcade", "set": {"MK2/Remastered": "0"}}, {"label": "Remastered", "set": {"MK2/Remastered": "1"}}]},
+    {"id": "mk2_widescreen", "label": "Widescreen", "group": "MK2", "in": "mk2", "help": "Remastered only: the arena beyond the arcade's 4:3 picture.", "when": {"MK2/Remastered": "1"}, "defaults": {"Video.Remastered/widescreen": "0"}, "choices": [{"label": "Off", "set": {"Video.Remastered/widescreen": "0"}}, {"label": "On", "set": {"Video.Remastered/widescreen": "1"}}]},
+    {"id": "mk2_blood", "label": "Blood", "group": "MK2", "in": "mk2", "help": "The cabinet's original blood DIP switch.", "defaults": {"MK2/Blood": "1"}, "choices": [{"label": "Off", "set": {"MK2/Blood": "0"}}, {"label": "On", "set": {"MK2/Blood": "1"}}]},
+    {"id": "mk2_violence", "label": "Violence", "group": "MK2", "in": "mk2", "help": "The cabinet's original violence DIP switch.", "defaults": {"MK2/Violence": "1"}, "choices": [{"label": "Off", "set": {"MK2/Violence": "0"}}, {"label": "On", "set": {"MK2/Violence": "1"}}]},
+    {"id": "mk2_volume", "label": "Game volume", "group": "MK2", "in": "mk2", "help": "Software volume of this game's music, voices and effects.", "defaults": {"MK2/GameVolume": "100"}, "slider": {"key": "MK2/GameVolume", "min": 0, "max": 100, "step": 1, "format": "%.0f"}},
+    {"id": "mk2_audio_queue", "label": "Audio queue", "group": "MK2", "in": "mk2", "advanced": true, "help": "Balanced: 60 ms, longer after an audio dropout. Safe: 140 ms.", "defaults": {"MK2/AudioLatency": "1"}, "choices": [{"label": "Balanced", "set": {"MK2/AudioLatency": "1"}}, {"label": "Safe (140 ms)", "set": {"MK2/AudioLatency": "2"}}]},
+    {"id": "mk3_edition", "label": "Edition", "group": "MK3", "in": "mk3", "help": "Original arcade or Remastered, the same switch as on the game's cabinet in TriUnit Recomp.", "defaults": {"MK3/Engine": "1"}, "choices": [{"label": "Original arcade", "set": {"MK3/Engine": "1"}}, {"label": "Remastered", "set": {"MK3/Engine": "2"}}]},
+    {"id": "mk3_widescreen", "label": "Widescreen", "group": "MK3", "in": "mk3", "help": "Remastered only: the arena beyond the arcade's 4:3 picture.", "when": {"MK3/Engine": "2"}, "defaults": {"Video.Remastered/widescreen": "0"}, "choices": [{"label": "Off", "set": {"Video.Remastered/widescreen": "0"}}, {"label": "On", "set": {"Video.Remastered/widescreen": "1"}}]},
+    {"id": "mk3_blood", "label": "Blood", "group": "MK3", "in": "mk3", "help": "The cabinet's original blood DIP switch.", "defaults": {"MK3/Blood": "1"}, "choices": [{"label": "Off", "set": {"MK3/Blood": "0"}}, {"label": "On", "set": {"MK3/Blood": "1"}}]},
+    {"id": "mk3_violence", "label": "Violence", "group": "MK3", "in": "mk3", "help": "The cabinet's original violence DIP switch.", "defaults": {"MK3/Violence": "1"}, "choices": [{"label": "Off", "set": {"MK3/Violence": "0"}}, {"label": "On", "set": {"MK3/Violence": "1"}}]},
+    {"id": "mk3_volume", "label": "Game volume", "group": "MK3", "in": "mk3", "help": "Software volume of this game's music, voices and effects.", "defaults": {"MK3/GameVolume": "100"}, "slider": {"key": "MK3/GameVolume", "min": 0, "max": 100, "step": 1, "format": "%.0f"}},
+    {"id": "mk3_audio_queue", "label": "Audio queue", "group": "MK3", "in": "mk3", "advanced": true, "help": "Balanced: 60 ms, longer after an audio dropout. Safe: 140 ms.", "defaults": {"MK3/AudioLatency": "1"}, "choices": [{"label": "Balanced", "set": {"MK3/AudioLatency": "1"}}, {"label": "Safe (140 ms)", "set": {"MK3/AudioLatency": "2"}}]}
+  ],
   "saves": [
     "{install}/build/native/manual-temporary-8-20261025/profile/cmos.bin",
     "{install}/build/native/manual-temporary-8-20261025/profile/launcher.ini",

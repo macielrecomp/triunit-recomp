@@ -76,7 +76,9 @@ layout, or the game runtime: video, input, audio), raise `SETUP_VERSION` in
 and `prepare.version` in `recomplauncher.json` together (`tools/setup/test_setup.py`
 checks they agree). The app then shows older builds as **Update** instead of
 offering them, and RecompLauncher runs the setup again. Keep the `saves` paths in
-step with `tools/setup/install.py`.
+step with `tools/setup/install.py`. Its `config` entries are the per-game `launcher.ini` files and its
+`settings` keys are the ones `Backend::readSettings` reads (Section/Key, values as
+the launcher writes them): rename one there, rename it in the manifest too.
 
 Before tagging, check that the release folder holds no `roms/`, `generated/`,
 `build/`, `logs/` or `custom_audio/` file and that `python tools/publish/audit.py`
