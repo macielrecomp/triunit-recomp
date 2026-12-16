@@ -16,6 +16,7 @@
 #include "mk5_hitbox.hpp"
 #include "mk5_program.hpp"
 #include "mk5_profile_presentation.hpp"
+#include "mk5_crash.hpp"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -29,6 +30,7 @@
 #include <iostream>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <thread>
 #ifndef _WIN32
 // Linux/macOS stand-ins for the four Win32 calls below (the Windows text stays as written); main() is at the end.
@@ -51,7 +53,20 @@ void Sleep(unsigned ms) {std::this_thread::sleep_for(std::chrono::milliseconds(m
 }
 #endif
 
-int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
+namespace {mk2::ReplayCapture* crash_replay=nullptr;}   // the session replay, written by a crash report (mk5_crash.hpp)
+
+int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~Forget(){crash_replay=nullptr;}} forget;try {
+    {
+        const auto flag=[](const char* name){const char* value=std::getenv(name);return value?value:"-";};
+        char flags[160];std::snprintf(flags,sizeof flags,"music=%s wide=%s scenery8x=%s",
+            flag("MK1_MUSIC_MODE"),flag("MK2_WIDESCREEN"),flag("TRIUNIT_SCENERY_8X"));
+        crash_replay=&replay;
+        mk5crash::Install("mk2",flags,[]{if(!crash_replay)return;
+            // One write: the game's other threads keep printing while the report runs.
+            std::ostringstream text;
+            if(crash_replay->Ended())text<<"mk2 replay stops at a save-state load, before the crash\n";
+            crash_replay->Write(text);const auto bytes=text.str();mk5crash::Raw(bytes.data(),int(bytes.size()));});
+    }
     bool show_window=false,play_audio=false,write_frames=false,host_controls=false;
     std::wstring through=L"first-draw",frame_path,cmos_path,profile_path;
     bool selected_frontier=false,load_cmos=false,direct_profile=false,selected_dsw=false;
@@ -109,7 +124,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
         if(test_switch && Sha256(cmos_image)!=mk2::kTestSwitchFactorySha256)
             throw std::runtime_error("MK2 Test Switch requires the authenticated factory CMOS image");
     }
-    if(cmos_live)replay.Start(Sha256(program.bytes),Sha256(cmos_image),cmos_image);
+    if(cmos_live)replay.Start(Sha256(program.bytes),Sha256(cmos_image),cmos_image,mk2::ReplayCapture::diagnostic_limit);
     const auto rom=mk2::LoadDcsDataRoms(argv[1]);
     const auto boot=mk2::DecodeDcsBoot({rom.begin(),rom.begin()+0x1000});
     auto machine=std::make_unique<mk2::DcsBootMachine>(boot,rom);
@@ -292,6 +307,8 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;try {
                 if(pump_host(tick)) {last_host_input=window->Inputs({0xffffffffu,0xffffffffu}).in01;last_host_input_tick=tick;}
                 window->Mark(Mk5Window::kInput);
                 if(!speculating)replay.Observe(tick,last_host_input);
+                mk5crash::tick.store(tick,std::memory_order_relaxed);mk5crash::input.store(last_host_input,std::memory_order_relaxed);
+                mk5crash::dsp_pc.store(machine->dsp.pc,std::memory_order_relaxed);
                 return last_host_input;
             },draw.ready.cycles+mk2::live_detail::kRequestCycles);
             valid_host_admitted=true;

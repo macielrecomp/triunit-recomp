@@ -694,6 +694,11 @@ The paths are the same on Linux and macOS. The logs hold timings, the display
 mode and, when a game stops on its own, the point of its program where it
 stopped.
 
+If Mortal Kombat II closes by itself, its log ends with the point where it stopped
+(or an `mk2 crash` line) and the replay of the session (`MK2_REPLAY_V1` … `MK2_REPLAY_END`);
+on Windows a crash also leaves `build/native/mk2-native-v1/product/logs/mk2-crash.dmp`.
+Copy both before you start the game again: the next session replaces the log.
+
 ## Roadmap
 
 | Planned | Status |

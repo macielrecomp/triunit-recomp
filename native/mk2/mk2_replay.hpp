@@ -16,7 +16,8 @@ class ReplayCapture {
     uint64_t last_tick_=0;
     bool complete_=true, observed_=false, ended_=false;
 public:
-    static constexpr std::size_t diagnostic_limit=16384;
+    // A whole session (hours of play); the reader in tools/mk2/replay.py (MAX_TRANSITIONS) takes the same bound.
+    static constexpr std::size_t diagnostic_limit=262144;
 
     void Start(const std::string& program,const std::string& cmos_hash,const std::vector<uint8_t>& cmos,
                std::size_t limit=4096) {
@@ -40,6 +41,7 @@ public:
     }
     // A save-state load leaves this input timeline; the inputs recorded so far stay a valid replay.
     void End() { ended_=true; }
+    bool Ended() const { return ended_; }
     void Write(std::ostream& out) const {
         if(program_.empty())return;
         out<<"MK2_REPLAY_V1 "<<program_<<' '<<cmos_hash_<<' '<<inputs_.size()<<' '<<(complete_?1:0)<<'\n';

@@ -18,6 +18,16 @@ class ReplayTests(unittest.TestCase):
         text=f'MK2_REPLAY_V1 {PROGRAM_SHA256} {digest} 1 1\nMK2_REPLAY_CMOS {seed.hex()}\nMK2_REPLAY_INPUT 100 4294967167\nMK2_REPLAY_END\n'
         with self.assertRaisesRegex(ValueError,'host'):read_capture(text)
 
+    def test_native_crash_line_gives_the_replay_endpoint(self):
+        from tools.mk2.replay import read_capture
+        from tools.mk2.generate_video_irq import PROGRAM_SHA256
+        seed=bytes(16384);digest=hashlib.sha256(seed).hexdigest()
+        capture=f'MK2_REPLAY_V1 {PROGRAM_SHA256} {digest} 1 1\nMK2_REPLAY_CMOS {seed.hex()}\nMK2_REPLAY_INPUT 100 4294967295\nMK2_REPLAY_END\n'
+        crash='mk2 crash (exception): code=0xc0000005 at 0x10 thread=1; last chunk tick=2414688925 input=4294967295 DSP PC=305; music=- wide=- scenery8x=-; no C++ message\n'
+        self.assertEqual(read_capture(crash+capture)['crash_tick'],2414688925)
+        self.assertIsNone(read_capture(capture)['crash_tick'])
+        self.assertEqual(read_capture(crash+capture+'{"mhz":114}\n')['crash_tick'],2414688925)   # printed after the report
+
     def test_original_scene_metadata_is_preserved_and_conflicts_reject(self):
         from tools.mk2 import replay,profile,generate_video_irq as g
         scene={'accepted':True,'observed_outcome':'variant-f'}
@@ -99,17 +109,17 @@ class ReplayTests(unittest.TestCase):
             with self.subTest(key=key),self.assertRaises(ValueError):read_capture(json.dumps(bad))
 
     def test_maximum_valid_capture_fits_the_explicit_runner_output_limit(self):
-        from tools.mk2.replay import read_capture
+        from tools.mk2.replay import read_capture,MAX_TRANSITIONS as M,MAX_CAPTURE_BYTES
         from tools.mk2.generate_video_irq import PROGRAM_SHA256
         seed=bytes(16384)
-        text=f'MK2_REPLAY_V1 {PROGRAM_SHA256} {hashlib.sha256(seed).hexdigest()} 16384 1\nMK2_REPLAY_CMOS {seed.hex()}\n'+''.join(f'MK2_REPLAY_INPUT {0xffffffffffff0000+n} {0xfffffffe+(n&1)}\n'for n in range(16384))+'MK2_REPLAY_END\n'
+        text=f'MK2_REPLAY_V1 {PROGRAM_SHA256} {hashlib.sha256(seed).hexdigest()} {M} 1\nMK2_REPLAY_CMOS {seed.hex()}\n'+''.join(f'MK2_REPLAY_INPUT {0xffffffffffffffff-M+n} {0xfffffffe+(n&1)}\n'for n in range(M))+'MK2_REPLAY_END\n'
         with q.scratch_tree()as(scratch,cleanup):
             path=scratch/'capture.txt';path.write_text(text)
             command=[sys.executable,'-c','from pathlib import Path;import sys;sys.stdout.write(Path(sys.argv[1]).read_text())',path]
-            result=q.command(command,scratch,output_limit=1024*1024)
+            result=q.command(command,scratch,output_limit=MAX_CAPTURE_BYTES)
             self.assertTrue(result['passed']);self.assertEqual(result['discarded_output_bytes'],0)
-            self.assertEqual(len(read_capture(result['stdout'])['inputs']),16384)
-            with self.assertRaises(ValueError):read_capture(text.replace(' 16384 1\n',' 16385 1\n'))
+            self.assertEqual(len(read_capture(result['stdout'])['inputs']),M)
+            with self.assertRaises(ValueError):read_capture(text.replace(f' {M} 1\n',f' {M+1} 1\n'))
             negative=q.command(command,scratch,output_limit=128*1024)
             self.assertGreater(negative['discarded_output_bytes'],0)
             with self.assertRaises(ValueError):read_capture(negative['stdout'])
@@ -129,7 +139,7 @@ class ReplayTests(unittest.TestCase):
                          [(4214,3,1),(4434,61,63)])
         for changes in ({'initial_cmos_sha256':'0'*64},{'initial_cmos_bytes':16383},
                         {'factory_cmos_sha256':profile.FACTORY_SHA256,'factory_cmos_bytes':16384},
-                        {'request_rows':[[n+1,0xfffffffe+(n&1)]for n in range(16385)]}):
+                        {'request_rows':[[n+1,0xfffffffe+(n&1)]for n in range(replay.MAX_TRANSITIONS+1)]}):
             with self.subTest(keys=changes.keys()),self.assertRaises(ValueError):
                 replay.read_capture(json.dumps({**data,**changes}))
 

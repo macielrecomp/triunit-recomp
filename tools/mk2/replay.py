@@ -19,8 +19,8 @@ DIAGNOSTIC_PATHS=('tools/mk2/replay.py','tools/mk2/replay_reference.py','tools/m
                   'tools/mk2/dac_reference.py','tools/mk2/replay_state.py','tools/mk2/batch_reference.py',
                   'tools/mk2/reference.py','native/tests/mk2_recovery_tests.cpp')
 HOST_ACTIVE_MASK=0x36277f7f
-MAX_CAPTURE_BYTES=1024*1024
-MAX_TRANSITIONS=16384
+MAX_CAPTURE_BYTES=16*1024*1024   # a full-bound replay (MAX_TRANSITIONS lines) plus the CMOS and the game log
+MAX_TRANSITIONS=262144   # mk2::ReplayCapture::diagnostic_limit (native/mk2/mk2_replay.hpp)
 VERY_EASY_SHA256='0dd770a29c1c175b41e3d13916f8fce8fd67b019e6d00e937568a9536d9f1e44'
 
 
@@ -115,6 +115,8 @@ def read_capture(text):
     if not header[3].isdecimal() or not 0<=int(header[3])<=MAX_TRANSITIONS or header[4]!='1':
         raise ValueError('Replay input prefix is incomplete or overflowed')
     count=int(header[3]);payload=lines[begin+1:]
+    # A crash report (mk5_crash.hpp) runs while the game's other threads still print: the capture ends at its END line.
+    if 'MK2_REPLAY_END' in payload:payload=payload[:payload.index('MK2_REPLAY_END')+1]
     if len(payload)!=count+2 or payload[-1]!='MK2_REPLAY_END' or not payload[0].startswith('MK2_REPLAY_CMOS '):
         raise ValueError('Replay is truncated or ambiguous')
     hex_image=payload[0].removeprefix('MK2_REPLAY_CMOS ')
@@ -132,8 +134,9 @@ def read_capture(text):
         if inputs and value==inputs[-1][1]:raise ValueError('Redundant replay transition')
         inputs.append((tick,value))
     cpu=re.search(r'; CPU34 ([0-9]+(?:,[0-9]+){33})(?:\r?\n|$)',text[:text.index('MK2_REPLAY_V1 ')])
+    crash=re.search(r'^mk2 crash \([a-z]+\): .* last chunk tick=([0-9]+) ',text[:text.index('MK2_REPLAY_V1 ')],re.M)   # mk5_crash.hpp
     return {'program_sha256':header[1],'cmos_sha256':header[2],'cmos':cmos,'inputs':inputs,
-            'failed_cpu34':[int(v)for v in cpu[1].split(',')] if cpu else None}
+            'failed_cpu34':[int(v)for v in cpu[1].split(',')] if cpu else None,'crash_tick':int(crash[1]) if crash else None}
 
 
 def recovery_source(*,audio=False,fighter_observation=False):
@@ -254,7 +257,8 @@ def main():
     for path in expand_logs(args.logs):
         if path.stat().st_size>MAX_CAPTURE_BYTES:parser.error('Replay log exceeds compact capture limit')
         content=path.read_bytes();capture=read_capture(content.decode('utf8'));capture['source_sha256']=hashlib.sha256(content).hexdigest()
-        cycles=args.cycles or capture.get('end_cycles') or (capture['failed_cpu34'][2]+2000000 if capture['failed_cpu34'] else None)
+        cycles=args.cycles or capture.get('end_cycles') or (capture['failed_cpu34'][2]+2000000 if capture['failed_cpu34'] else
+                                                            capture['crash_tick']//16+2000000 if capture.get('crash_tick') else None)
         if not cycles or cycles<=0 or cycles>0xffffffffffffffff//16:parser.error('Supply valid --cycles when the failure has no CPU34')
         if args.original and cycles%125000:
             parser.error('--original requires --cycles on a 125000-cycle audio boundary; choose the next boundary without changing input times')
