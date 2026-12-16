@@ -5,6 +5,14 @@
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#endif
 
 namespace {
 std::vector<uint8_t> read(const std::filesystem::path& path){
@@ -16,7 +24,25 @@ std::vector<uint8_t> read(const std::filesystem::path& path){
 }
 }
 
+#ifdef _WIN32
+// Windows keeps BCrypt (SHA-NI): Mk5LiveVideo re-hashes 14 MB at main-loop entry with PCM live, ~7 ms here against
+// ~51 ms for the portable code, which drained the 80 ms balanced queue (smoke "original", underrun at sample 52800).
+std::string Sha256(const std::vector<uint8_t>& bytes){
+    BCRYPT_ALG_HANDLE algorithm=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;unsigned char out[32];
+    bool ok=bytes.size()<=0xffffffffu && BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0;
+    ok=ok && BCryptCreateHash(algorithm,&hash,nullptr,0,nullptr,0,0)>=0
+          && BCryptHashData(hash,const_cast<PUCHAR>(bytes.data()),ULONG(bytes.size()),0)>=0
+          && BCryptFinishHash(hash,out,sizeof out,0)>=0;
+    if(hash)BCryptDestroyHash(hash);
+    if(algorithm)BCryptCloseAlgorithmProvider(algorithm,0);
+    if(!ok)throw std::runtime_error("MK 5.0: Windows hash operation failed");
+    constexpr char hex[]="0123456789abcdef";std::string text;
+    for(auto byte:out){text.push_back(hex[byte>>4]);text.push_back(hex[byte&15]);}
+    return text;
+}
+#else
 std::string Sha256(const std::vector<uint8_t>& bytes){return mk5digest::sha256(bytes.data(),bytes.size());}
+#endif
 
 VerifiedMk5Program LoadMk5Program(const std::filesystem::path& root){
     namespace fs=std::filesystem;
