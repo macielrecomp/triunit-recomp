@@ -25,7 +25,9 @@ class NativeDependencyTests(unittest.TestCase):
         def named(path):   # generated includes carry their former source-tree name (native/mk2/<name>)
             if path.parent.parent.as_posix().endswith('generated/mk2'):return 'native/mk2/'+path.name
             return path.relative_to(quality.ROOT).as_posix()
-        dependencies={named((quality.ROOT/token).resolve()) for token in tokens if token!='native-dependencies:'}
+        paths=[(quality.ROOT/token).resolve() for token in tokens if token!='native-dependencies:']
+        # toolchain files -MM still lists (Apple clang: the SDK's SDKSettings.json) are no source of the game
+        dependencies={named(path) for path in paths if path.is_relative_to(quality.ROOT)}
         self.assertTrue(dependencies)
         self.assertEqual(sorted(dependencies-set(sealed)),[],
                          'Native source identity omits compiler dependencies')

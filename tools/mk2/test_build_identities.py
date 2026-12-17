@@ -40,6 +40,22 @@ class BuildIdentityTests(unittest.TestCase):
             self.assertEqual(len(calls), 1, 'dependency scan still launches one compiler per source')
         self.assertFalse(cleanup['exists_after'])
 
+    def test_dependencies_outside_the_project_are_not_identities(self):
+        # Apple clang (macOS 27 SDK) lists the SDK's SDKSettings.json among the -MM dependencies: a toolchain file, outside
+        # the project, that names no source of the game and must neither fail the scan nor change the pinned digests.
+        with q.scratch_tree() as (scratch, cleanup):
+            root, toolchain = scratch / 'project', scratch / 'toolchain'
+            (root / 'native/mk2').mkdir(parents=True)
+            toolchain.mkdir()
+            (toolchain / 'SDKSettings.h').write_text('#define SDK 1\n', newline='\n')
+            text = f'#include "{(toolchain / "SDKSettings.h").as_posix()}"\nint a(){{return SDK;}}\n'
+            (root / 'native/mk2/mk2_native_check.cpp').write_text(text, newline='\n')
+            with patch.object(package, 'ROOT', root), patch.object(package, 'SOURCES', ['native/mk2/mk2_native_check.cpp']), \
+                 patch.object(package, 'FLAGS', ['-std=c++17']):
+                value = package.identities(scratch, {'PATH': str(q.DEFAULT_CC.parent) + os.pathsep + os.environ['PATH']})
+            self.assertEqual(value['files'], {'native/mk2/mk2_native_check.cpp': hashlib.sha256(text.encode()).hexdigest()})
+        self.assertFalse(cleanup['exists_after'])
+
 
 if __name__ == '__main__':
     unittest.main()
