@@ -36,6 +36,21 @@ class Sources(unittest.TestCase):
         with self.assertRaises(SystemExit):
             shaders.joined(text, "x=", {})                            # an unknown name between the pieces
 
+    def test_edr_is_the_hdr_pass_with_the_macos_output(self):
+        edr = shaders.sources()["edr"]
+        self.assertIn("float3 edr(float3 nits){return mul(bt709,nits);}", edr)
+        self.assertEqual(edr.count("return float4(edr("), 2)
+        self.assertNotIn("return float4(pq(", edr)
+        self.assertIn("float3 nits=mul(bt2020,c)*paper*", edr)          # the ARCADE pass, unchanged
+        self.assertNotIn("MK5_OKLAB_HLSL", edr)
+        m = [float(v) for v in shaders.BT709.split(",")]                 # the inverse of mk5_hdr.hpp's bt2020
+        b = [[.6274040, .3292820, .0433136], [.0690970, .9195400, .0113612], [.0163916, .0880132, .8955950]]
+        for r in range(3):
+            for c in range(3):
+                self.assertAlmostEqual(sum(m[3 * r + k] * b[k][c] for k in range(3)), float(r == c), places=6)
+        with self.assertRaises(SystemExit):
+            shaders.edr("float4 ps(){return 1;}")
+
     def test_bezel_and_overlay_come_from_the_window(self):
         found = shaders.sources()
         self.assertIn("Texture2D artwork : register(t0);", found["bezel"])
@@ -63,13 +78,14 @@ class Sources(unittest.TestCase):
         self.assertEqual({v.name for v in shaders.variants() if v.stage == "vertex"},
                          {"crt.vertex", "scalefx.vertex", "smaa-edge.vertex", "smaa-weights.vertex", "smaa-blend.vertex"})
         for name in ("bezel.fragment", "overlay.fragment", "prefilter.fragment", "smaa-edge.fragment",
-                     "smaa-weights.fragment", "smaa-blend.fragment", *(f"scalefx-{n}.fragment" for n in range(5))):
+                     "smaa-weights.fragment", "smaa-blend.fragment", "edr-a0.fragment", "edr-a2.fragment", *(f"scalefx-{n}.fragment" for n in range(5))):
             self.assertIn(name, names)
         entries = {v.name: (v.entry, v.textures) for v in shaders.variants()}
         self.assertEqual(entries["prefilter.fragment"], ("psPrefilter", 7))
         self.assertEqual(entries["scalefx-4.fragment"], ("ps4", 5))
         self.assertEqual(entries["smaa-weights.fragment"], ("weightsPS", 3))
         self.assertEqual(entries["smaa-edge.vertex"], ("edgeVS", 0))
+        self.assertEqual((entries["edr-a0.fragment"], entries["edr-a2.fragment"]), (("ps", 1), ("ps", 3)))
         v = next(v for v in frag if v.name == "crt-m2-s1-a0.fragment")
         self.assertEqual(v.defines, {"MK5_CRT_MODE": 2, "MK5_SAMPLE_MODE": 1, "MK5_ARCADE": 0})
 

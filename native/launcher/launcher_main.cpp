@@ -61,11 +61,22 @@ bool frameDue(mk5timing::Cadence& cadence,uint64_t now,unsigned fps){
 // The SDL loop's wait in ms: the delay, or less when the next frame is due sooner (left, in frameTicks). A minimized
 // window has no frame deadline and sleeps the whole delay, as MsgWaitForMultipleObjectsEx does on Windows; rounding a
 // far deadline up must not wrap to 0, which would spin the loop on a whole core.
-// The game window with the shaders (D3D12): filters, TV frame, HDR, VRR. The SDL one (macOS, Linux) draws sharp pixels.
+// The Windows game window (D3D12) has every display option; the SDL one (macOS, Linux) has no VRR and no high refresh,
+// and HDR on macOS alone (EDR: its paper white and peak are the system's).
 #ifdef _WIN32
 constexpr bool windowsGameWindow=true;
 #else
 constexpr bool windowsGameWindow=false;
+#endif
+#if defined(_WIN32)||defined(__APPLE__)
+constexpr bool hdrGameWindow=true;
+#else
+constexpr bool hdrGameWindow=false;
+#endif
+#ifdef __APPLE__
+constexpr bool edrGameWindow=true;
+#else
+constexpr bool edrGameWindow=false;
 #endif
 uint64_t idleWaitMs(bool minimized,uint64_t delay,uint64_t left){
     if(minimized)return delay;
@@ -301,7 +312,9 @@ struct App {
         if(!ready(game))return name+L"  /  "+missing(game);
         if(!settingsEnabled())return name+L"  /  CLOSE THE GAME FIRST";
         if((k==4||k==5)&&!cabinetRemastered(game))return name+L"  /  REMASTERED ONLY";
-        if(!windowsGameWindow&&(k==2||k==3))return name+L"  /  WINDOWS ONLY FOR NOW: the macOS and Linux game window has no "+(k==2?L"HDR.":L"VRR.");
+        if(k==2&&!hdrGameWindow)return name+L"  /  WINDOWS AND MACOS ONLY FOR NOW: the Linux game window has no HDR.";
+        if(k==2&&edrGameWindow)return name+L"  /  HDR when macOS High Dynamic Range is on for this display; brightness in GAME > DISPLAY & HDR.";
+        if(k==3&&!windowsGameWindow)return name+L"  /  WINDOWS ONLY FOR NOW: the macOS and Linux game window has no VRR.";
         return name+L"  /  "+help[size_t(k)];
     }
     void quick(int game,int k){
@@ -1273,12 +1286,16 @@ struct App {
             r.push_back({runAheadControl,L"RUN-AHEAD",L"Shows the next frame: one frame less input lag. Off is the arcade.",rowToggle,onOff(L"1 FRAME"),draftControls.runAhead,true});
             r.push_back({trainingControl,L"TRAINING MODE",L"Shows each player's inputs and the game's hit boxes over the image.",rowToggle,onOff(),draftControls.training,true});
         }else r.push_back({230,L"LOGS",L"Opens the collection's logs folder: the launcher, the setup and every game.",rowButton,{L"OPEN LOGS"},0,true});
-        // What the SDL game window does not draw yet (mk5_window_sdl.cpp: sync and refresh, HDR); it draws the scale, the
-        // sampler, the CRT, the colours, brightness, the TV frame and the chain (ScaleFX, SMAA, CAS, the bilateral filter).
-        constexpr std::array<int,5> windowsOnly{250,251,hdrMode,hdrPaper,hdrPeak};
-        if(!windowsGameWindow&&category<=1)for(auto& row:r)
-            if(row.id==hdrHighlights||std::find(windowsOnly.begin(),windowsOnly.end(),row.id)!=windowsOnly.end())
-                row.text=L"WINDOWS ONLY FOR NOW: the macOS and Linux game window does not draw it yet.";
+        // What the SDL game window does not draw yet (mk5_window_sdl.cpp): sync and refresh, and HDR off macOS; on macOS
+        // HDR is EDR, whose paper white and peak are the system's (the values here stay for Windows).
+        if(!windowsGameWindow&&category<=1)for(auto& row:r){
+            const bool hdrRow=row.id==hdrMode||row.id==hdrPaper||row.id==hdrPeak||row.id==hdrHighlights;
+            if(row.id==250||row.id==251)row.text=L"WINDOWS ONLY FOR NOW: the macOS and Linux game window does not draw it yet.";
+            else if(hdrRow&&!hdrGameWindow)row.text=L"WINDOWS AND MACOS ONLY FOR NOW: the Linux game window does not draw it yet.";
+            else if(row.id==hdrMode)row.text=L"HDR (EDR) when macOS High Dynamic Range is on for this display; SDR otherwise.";
+            else if(row.id==hdrPaper)row.text=L"MACOS: the system's SDR white (its brightness). This value is for Windows.";
+            else if(row.id==hdrPeak)row.text=L"MACOS: the display's HDR headroom now. This value is for Windows.";
+        }
         float y=category==controlsTab?630.f:264.f;for(auto& row:r){row.y=y;y+=row.kind==rowHeader?40.f:58.f;}
         return r;
     }

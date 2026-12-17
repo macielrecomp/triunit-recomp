@@ -32,6 +32,7 @@ CRT = ROOT / "native/include/mk5_crt_shader.hpp"
 COLOR = ROOT / "native/include/mk5_color.hpp"
 SCALEFX = ROOT / "native/include/mk5_scalefx_shader.hpp"
 SMAA = ROOT / "native/include/mk5_smaa_shader.hpp"
+HDR = ROOT / "native/include/mk5_hdr.hpp"
 WINDOW = ROOT / "native/src/mk5_window.cpp"
 OUT = ROOT / "generated/tools/game-shaders"
 STAGES = {"vertex": ("vs_6_0", "vert"), "fragment": ("ps_6_0", "frag")}
@@ -85,7 +86,23 @@ def sources() -> dict[str, str]:
             "bezel": joined(window, "constexpr char bezel_shader[]=", {}),
             "overlay": joined(window, "constexpr char overlay_shader[]=", {}),
             "scalefx": joined(SCALEFX.read_text(encoding="utf-8"), "constexpr char shader[]=", {}),
-            "smaa": joined(SMAA.read_text(encoding="utf-8"), "inline constexpr char shader[] =", {}, ROOT / "native/include")}
+            "smaa": joined(SMAA.read_text(encoding="utf-8"), "inline constexpr char shader[] =", {}, ROOT / "native/include"),
+            "edr": edr(joined(HDR.read_text(encoding="utf-8"), "constexpr char shader[]=", {"MK5_OKLAB_HLSL": oklab}))}
+
+
+# BT.2020 -> BT.709: the inverse of mk5_hdr.hpp's bt2020 (BT.709 -> BT.2020), as printed by numpy.linalg.inv.
+BT709 = "1.66049030,-0.58763911,-0.07285160,-0.12454997,1.13289992,-0.00834796,-0.01815112,-0.10057872,1.11872988"
+
+
+def edr(hlsl: str) -> str:
+    """mk5_hdr.hpp's pass with macOS EDR's output in place of HDR10's: linear BT.709 (extended: negative and above 1 are
+    kept), 1 = the system's SDR white. The window sets paper to 1 and peak to the headroom, so the pass's nits are in SDR
+    whites; everything before the output (the ARCADE curve, the highlights, the emissive gain, the roll-off) is the same text."""
+    pq = "float3 pq(float3 nits){"
+    if hlsl.count(pq) != 1 or hlsl.count("return float4(pq(") != 2:
+        raise SystemExit("mk5_hdr.hpp changed: its pq() and two returns are where tools/window/shaders.py edr() expects them")
+    out = hlsl.replace(pq, "static const float3x3 bt709=float3x3(" + BT709 + ");\nfloat3 edr(float3 nits){return mul(bt709,nits);}\n" + pq)
+    return out.replace("return float4(pq(", "return float4(edr(")
 
 
 # SDL_gpu.h, SDL_CreateGPUShader: vertex textures and samplers in space0, uniforms in space1; fragment ones in 2 and 3.
@@ -129,6 +146,8 @@ def variants() -> list[Variant]:
     out += [Variant(f"scalefx-{n}.fragment", "scalefx", "fragment", f"ps{n}", 5) for n in range(5)]
     for name, vertex, pixel in (("edge", "edgeVS", "edgePS"), ("weights", "weightsVS", "weightsPS"), ("blend", "neighborhoodVS", "neighborhoodPS")):
         out += [Variant(f"smaa-{name}.vertex", "smaa", "vertex", vertex, 0), Variant(f"smaa-{name}.fragment", "smaa", "fragment", pixel, 3)]
+    # The HDR pass (macOS EDR, edr()): without ARCADE it reads the scene alone; with it (2) the TV frame and the emissive mask too.
+    out += [Variant("edr-a0.fragment", "edr", "fragment", "ps", 1, {"MK5_ARCADE": 0}), Variant("edr-a2.fragment", "edr", "fragment", "ps", 3, {"MK5_ARCADE": 2})]
     return out
 
 

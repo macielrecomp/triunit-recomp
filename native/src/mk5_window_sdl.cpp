@@ -13,11 +13,15 @@
 // composed into tiles of an 8x texture of the frame, with mk5_window.cpp's guard for a session that runs late.
 // The TV frame is the one drawn in code or the user's own picture (MK1_BEZEL_IMAGE, mk5_user_bezel.hpp); a picture that
 // cannot be used leaves the drawn frame, and the log says why (on Windows the game stops).
-// shortcut: HDR and the 8x scenery are not drawn yet (stage 3d of the SDL_GPU port); presentation_json lists them as off.
+// HDR (MK1_HDR) is macOS's EDR: the frame drawn into a BGRA8 scene, then mk5_hdr.hpp's pass (tools/window/shaders.py edr)
+// into an extended linear swap chain, with the ARCADE curve, the highlights and the emissive masks of Windows; paper white
+// is the system's SDR white (1) and the peak its headroom now, so MK1_HDR_PAPER_WHITE and MK1_HDR_PEAK are not used here.
+// shortcut: the 8x scenery is not drawn yet (off unless asked on Windows too); presentation_json lists it as off.
 #include "mk5_window.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
 #include "mk5_bezel.hpp"
+#include "mk5_color.hpp"
 #include "mk5_controls.hpp"
 #include "mk5_crt.hpp"
 #include "mk5_hud_8x.hpp"
@@ -81,7 +85,7 @@ std::string env(const char* name){const char* v=std::getenv(name);return v?std::
 // The presentation settings of mk5_window.cpp (Impl::settings), read and checked as there.
 struct Look {
     mk5video::Sampling filter=mk5video::Sampling::nearest;unsigned scale_mode=0,scalefx=0,cas=0,bilateral=0;
-    mk5crt::Settings crt;bool bezel=true,fill=false,smaa=false;std::string bezel_image;int color_mode=0,brightness=100;
+    mk5crt::Settings crt;bool bezel=true,fill=false,smaa=false;std::string bezel_image;int color_mode=0,brightness=100,hdr_mode=0;unsigned highlights=0;
     void load(){
         const auto sampling=env("MK1_FILTER");const auto& names=mk5video::sampling_names;
         const auto found=std::find(names.begin(),names.end(),sampling);
@@ -106,6 +110,9 @@ struct Look {
         if(!light.empty()&&light!="80"&&light!="90"&&light!="100"&&light!="110"&&light!="120")throw std::runtime_error("MK1_BRIGHTNESS must be 80, 90, 100, 110 or 120");
         brightness=light.empty()?100:std::stoi(light);
         bezel_image=env("MK1_BEZEL_IMAGE");
+        const auto mode=env("MK1_HDR");   // mk5_window.cpp settings: off, auto (an HDR display) or force
+        if(!mode.empty()&&mode!="off"&&mode!="auto"&&mode!="force")throw std::runtime_error("MK1_HDR must be off, auto or force");
+        hdr_mode=mode=="auto"?1:mode=="force"?2:0;highlights=percent("MK1_HDR_HIGHLIGHTS");
     }
     unsigned prefilter_passes()const{return unsigned(bilateral!=0)+unsigned(cas!=0);}
     bool chain()const{return scalefx||smaa||prefilter_passes();}
@@ -193,6 +200,11 @@ struct Mk5Window::Impl {
     struct LargeCopy{Uint32 offset;Box box;};std::vector<LargeCopy> large_copies;
     unsigned guard=0,guard_late=0;uint64_t guard_at=0,late_next=0;std::array<uint64_t,8> late_at{};bool large_stopped=false;
     uint64_t large_frames=0;
+    // HDR (macOS EDR): the scene (BGRA8, the output's size) the passes draw into, the EDR pass, the emissive mask (R8, the
+    // frame's size, ARCADE only). hdr_state: 0 off, 1 on, 2 no HDR display (auto), 3 no extended linear swap chain.
+    bool hdr=false;int hdr_state=0;float headroom=1;SDL_GPUGraphicsPipeline* hdr_pipeline=nullptr;
+    SDL_GPUTexture *scene=nullptr,*emissive_texture=nullptr;SDL_GPUTransferBuffer* emissive_upload=nullptr;
+    unsigned scene_w=0,scene_h=0,emissive_w=0,emissive_h=0;
     void open(){
         if(!SDL_InitSubSystem(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))fail("init");
         device=SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV|SDL_GPU_SHADERFORMAT_MSL|SDL_GPU_SHADERFORMAT_METALLIB,false,nullptr);
@@ -201,10 +213,21 @@ struct Mk5Window::Impl {
         window=SDL_CreateWindow("TriUnit Recomp | Alt+Enter tela cheia | Esc",int(800*across*3/(down*4)),508,
                                 SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY|(fullscreen?SDL_WINDOW_FULLSCREEN:0));
         if(!window||!SDL_ClaimWindowForGPUDevice(device,window))fail("window");
-        if(SDL_WindowSupportsGPUPresentMode(device,window,SDL_GPU_PRESENTMODE_MAILBOX)){
+        const bool mailbox=SDL_WindowSupportsGPUPresentMode(device,window,SDL_GPU_PRESENTMODE_MAILBOX);
+        if(mailbox){
             if(!SDL_SetGPUSwapchainParameters(device,window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR,SDL_GPU_PRESENTMODE_MAILBOX))fail("present mode");
             present_mode="mailbox";
         }
+        // HDR (mk5_window.cpp enable_hdr): auto wants the display's HDR on (macOS: System Settings > Displays > High Dynamic
+        // Range), force only the swap chain; the game area and the TV frame stay in SDR whites, as on Windows.
+        if(look.hdr_mode){
+            const bool display=SDL_GetBooleanProperty(SDL_GetDisplayProperties(SDL_GetDisplayForWindow(window)),SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN,false);
+            if(!SDL_WindowSupportsGPUSwapchainComposition(device,window,SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR))hdr_state=3;
+            else if(!display&&look.hdr_mode==1)hdr_state=2;
+            else if(SDL_SetGPUSwapchainParameters(device,window,SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR,mailbox?SDL_GPU_PRESENTMODE_MAILBOX:SDL_GPU_PRESENTMODE_VSYNC)){hdr=true;hdr_state=1;}
+            else hdr_state=3;
+        }
+        mk5look23::emissive_wanted=hdr&&look.color_mode==1;   // the masks cost CPU only where shown
         // Show the window and finish its fullscreen transition here, before the game's audio starts: on macOS the first
         // event pumps after it run that transition (~150 ms on this thread, the producer's), which emptied the audio
         // queue at the first frame and kept the session on the reserve an underrun restores.
@@ -246,13 +269,23 @@ struct Mk5Window::Impl {
     }
     // The session's variant: its CRT mode, sampler and ARCADE in SDR, the defines mk5_window.cpp compiles it with.
     void make_pipelines(){
-        const std::string variant="crt-m"+std::to_string(int(look.crt.mode))+"-s"+std::to_string(int(look.filter))+"-a"+(look.color_mode==1?"1":"0")+".fragment";
+        // ARCADE: in the main pass in SDR; in HDR the EDR pass grades it, in float (mk5_window.cpp's MK5_ARCADE 2: the main
+        // pass then has no ARCADE text, as a0).
+        const std::string variant="crt-m"+std::to_string(int(look.crt.mode))+"-s"+std::to_string(int(look.filter))+"-a"+(look.color_mode==1&&!hdr?"1":"0")+".fragment";
         SDL_GPUShader* vs=shader("crt.vertex",SDL_GPU_SHADERSTAGE_VERTEX,0,0);
         SDL_GPUShader *ps=nullptr,*over=nullptr,*frame=nullptr;
         try{
             ps=shader(variant,SDL_GPU_SHADERSTAGE_FRAGMENT,7,1);over=shader("overlay.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
             frame=shader("bezel.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,1,0);
-            main_pipeline=pipeline(vs,ps,false);overlay_pipeline=pipeline(vs,over,true);bezel_pipeline=pipeline(vs,frame,false);
+            const auto drawn=hdr?SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM:SDL_GPU_TEXTUREFORMAT_INVALID;   // HDR: into the scene
+            main_pipeline=pipeline(vs,ps,false,drawn);overlay_pipeline=pipeline(vs,over,true,drawn);bezel_pipeline=pipeline(vs,frame,false,drawn);
+            if(hdr){
+                const bool arcade=look.color_mode==1;
+                if(SDL_GPUShader* edr=shader(arcade?"edr-a2.fragment":"edr-a0.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,arcade?3:1,1)){
+                    try{hdr_pipeline=pipeline(vs,edr,false);}catch(...){SDL_ReleaseGPUShader(device,edr);throw;}
+                    SDL_ReleaseGPUShader(device,edr);
+                }
+            }
         }catch(...){for(auto* s:{vs,ps,over,frame}){if(s)SDL_ReleaseGPUShader(device,s);}throw;}
         for(auto* s:{vs,ps,over,frame})SDL_ReleaseGPUShader(device,s);
         SDL_GPUSamplerCreateInfo s{};s.min_filter=s.mag_filter=SDL_GPU_FILTER_LINEAR;s.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
@@ -354,6 +387,10 @@ struct Mk5Window::Impl {
         if(!device)return;
         for(auto* p:{main_pipeline,overlay_pipeline,bezel_pipeline})if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
         main_pipeline=overlay_pipeline=bezel_pipeline=nullptr;
+        if(hdr_pipeline){SDL_ReleaseGPUGraphicsPipeline(device,hdr_pipeline);hdr_pipeline=nullptr;}
+        for(auto** t:{&scene,&emissive_texture}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
+        if(emissive_upload){SDL_ReleaseGPUTransferBuffer(device,emissive_upload);emissive_upload=nullptr;}
+        scene_w=scene_h=emissive_w=emissive_h=0;
         for(auto*& p:scalefx_pipelines){if(p){SDL_ReleaseGPUGraphicsPipeline(device,p);p=nullptr;}}
         for(auto*& p:smaa_pipelines){if(p){SDL_ReleaseGPUGraphicsPipeline(device,p);p=nullptr;}}
         if(prefilter_pipeline){SDL_ReleaseGPUGraphicsPipeline(device,prefilter_pipeline);prefilter_pipeline=nullptr;}
@@ -645,10 +682,28 @@ struct Mk5Window::Impl {
             void* o=SDL_MapGPUTransferBuffer(device,overlay_upload,true);if(!o)fail("map");
             std::memcpy(o,overlay.data(),overlay.size()*4);SDL_UnmapGPUTransferBuffer(device,overlay_upload);
         }
+        // HDR ARCADE: the emissive bit of the scanout's mask (its bits 1..7 are the HUD's, read in prepare), per frame pixel.
+        const bool lit=hdr&&look.color_mode==1&&mask.size()==size_t(w)*h;
+        if(lit){
+            if(w!=emissive_w||h!=emissive_h||!emissive_texture){
+                if(emissive_texture)SDL_ReleaseGPUTexture(device,emissive_texture);
+                if(emissive_upload)SDL_ReleaseGPUTransferBuffer(device,emissive_upload);
+                emissive_texture=nullptr;emissive_upload=nullptr;
+                emissive_texture=texture_of(SDL_GPU_TEXTUREFORMAT_R8_UNORM,w,h,"emissive");emissive_upload=upload_of(size_t(w)*h);
+                emissive_w=w;emissive_h=h;
+            }
+            auto* bits=static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(device,emissive_upload,true));if(!bits)fail("map");
+            for(size_t i=0;i<mask.size();++i)bits[i]=mask[i]&1;
+            SDL_UnmapGPUTransferBuffer(device,emissive_upload);
+        }
         SDL_GPUCommandBuffer* cmd=SDL_AcquireGPUCommandBuffer(device);if(!cmd)fail("command buffer");
         SDL_GPUTexture* target=nullptr;Uint32 tw=0,th=0;
         if(!SDL_AcquireGPUSwapchainTexture(cmd,window,&target,&tw,&th))fail("swapchain");
         const bool wide=across*3!=down*4,framed=look.bezel&&!wide;   // the TV frame's glass is 4:3
+        if(hdr&&target&&tw&&th&&(tw!=scene_w||th!=scene_h||!scene)){
+            if(scene)SDL_ReleaseGPUTexture(device,scene);
+            scene=nullptr;scene=target_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,tw,th);scene_w=tw;scene_h=th;
+        }
         if(target&&tw&&th&&framed&&(int(tw)!=tv.width||int(th)!=tv.height))prepare_bezel(tw,th);
         if(large_texture&&!large_cleared){   // a new 8x texture: zeros, before its first tiles
             SDL_GPUColorTargetInfo clear{};clear.texture=large_texture;clear.load_op=SDL_GPU_LOADOP_CLEAR;clear.store_op=SDL_GPU_STOREOP_STORE;
@@ -665,6 +720,7 @@ struct Mk5Window::Impl {
         if(shown.stage)copy_to(copy,stage_upload,stage_texture,stage_w,stage_h,true);
         if(shown.pieces)copy_pieces(copy,w,h);
         if(over)copy_to(copy,overlay_upload,overlay_texture,w,h,true);
+        if(lit)copy_to(copy,emissive_upload,emissive_texture,w,h,true);
         if(framed&&bezel_dirty){copy_to(copy,bezel_upload,bezel_texture,unsigned(tv.width),unsigned(tv.height),false);bezel_dirty=false;}
         if(!standins_ready){   // zeros once: the flags keep them unread, a defined content all the same
             auto* zeros=upload_of(16);void* z=SDL_MapGPUTransferBuffer(device,zeros,false);if(!z)fail("map");
@@ -701,7 +757,7 @@ struct Mk5Window::Impl {
             c.horizontal_sharpness,float(look.color_mode),float(look.brightness)/100,look.scalefx?3.f:0.f,area.x,area.y,area.width,area.height,
             float(look.decode_phosphor()),0,0,float(shown.stage),float(shown.fighters),float(shown.large),float(shown.pieces&&shown.stage),0};
         SDL_PushGPUFragmentUniformData(cmd,0,settings,sizeof settings);
-        SDL_GPUColorTargetInfo color{};color.texture=target;color.load_op=SDL_GPU_LOADOP_CLEAR;color.store_op=SDL_GPU_STOREOP_STORE;
+        SDL_GPUColorTargetInfo color{};color.texture=hdr?scene:target;color.load_op=SDL_GPU_LOADOP_CLEAR;color.store_op=SDL_GPU_STOREOP_STORE;
         color.clear_color={0,0,0,1};
         SDL_GPURenderPass* pass=SDL_BeginGPURenderPass(cmd,&color,1,nullptr);
         const SDL_GPUViewport game{area.x,area.y,area.width,area.height,0,1};SDL_SetGPUViewport(pass,&game);
@@ -724,8 +780,29 @@ struct Mk5Window::Impl {
             const SDL_GPUTextureSamplerBinding art{bezel_texture,linear};SDL_BindGPUFragmentSamplers(pass,0,&art,1);
             SDL_DrawGPUPrimitives(pass,3,1,0,0);
         }
-        SDL_EndGPURenderPass(pass);++displayed;
+        SDL_EndGPURenderPass(pass);
+        if(hdr)edr_pass(cmd,target,tw,th,area,framed,lit);
+        ++displayed;
         if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
+    }
+    // mk5_window.cpp draw's HDR pass, on EDR: paper white 1 (the system's SDR white), peak the headroom now (it follows
+    // the display's brightness), the game picture's pixels (the scissor rule of validate_pixels) and the view the
+    // emissive mask is read through.
+    void edr_pass(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* target,Uint32 tw,Uint32 th,const mk5crt::Viewport& area,bool framed,bool lit){
+        headroom=std::max(1.f,SDL_GetFloatProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT,1.f));
+        const float curvature=look.crt.mode>=1&&look.crt.mode<=3?look.crt.curvature:0.f;   // mk5_window.cpp hdr_curvature
+        const float levels[16]={1.f,headroom,float(look.highlights)/100,look.color_mode==1?mk5color::arcade_decode(float(look.crt.mode)):0.f,
+            std::ceil(area.x-.5f),std::ceil(area.y-.5f),std::floor(area.x+area.width),std::floor(area.y+area.height),float(framed),
+            curvature,lit?float(emissive_w):0.f,lit?float(emissive_h):0.f,area.x,area.y,area.width,area.height};
+        SDL_PushGPUFragmentUniformData(cmd,0,levels,sizeof levels);
+        SDL_GPUColorTargetInfo out{};out.texture=target;out.load_op=SDL_GPU_LOADOP_DONT_CARE;out.store_op=SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* pass=SDL_BeginGPURenderPass(cmd,&out,1,nullptr);
+        const SDL_GPUViewport full{0,0,float(tw),float(th),0,1};SDL_SetGPUViewport(pass,&full);
+        SDL_BindGPUGraphicsPipeline(pass,hdr_pipeline);
+        const std::array<SDL_GPUTextureSamplerBinding,3> bound{{{scene,linear},{framed&&bezel_texture?bezel_texture:standins[0],linear},
+            {lit?emissive_texture:standins[0],linear}}};
+        SDL_BindGPUFragmentSamplers(pass,0,bound.data(),look.color_mode==1?3u:1u);
+        SDL_DrawGPUPrimitives(pass,3,1,0,0);SDL_EndGPURenderPass(pass);
     }
     void draw(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
               const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
@@ -813,10 +890,10 @@ Mk5Window::Mk5Window(bool,unsigned across,unsigned down):impl(std::make_unique<I
         throw std::runtime_error("MK1_CONTROLS is invalid");
     impl->frequency=1000000000ull;impl->interval=(impl->frequency*146234+4000000)/8000000;
     impl->look.load();
+    mk5look23::emissive_wanted=false;   // open() sets it: HDR with ARCADE only (mk5_window.cpp graphics)
     // MK1_FIGHTERS_8X: the folder of the fighters' 8x pictures (Hi-Res Art); absent: every fighter is drawn at 4x.
     if(const auto folder=env("MK1_FIGHTERS_8X");!folder.empty())
         impl->large_store=std::make_unique<mk5presentation::LargeStore>(std::filesystem::u8path(folder),read_png);
-    mk5look23::emissive_wanted=false;   // the emissive masks feed the HDR pass alone (mk5_window.cpp): none here
     impl->open();
 }
 Mk5Window::~Mk5Window()=default;
@@ -876,12 +953,14 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"cas\":"<<(i.main_pipeline?i.look.cas:0)<<",\"bilateral\":"<<(i.main_pipeline?i.look.bilateral:0)
      <<",\"stage_frames\":"<<i.stage_frames<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
      <<",\"prepare_ms\":"<<i.prepare_timing.json()
+     <<",\"hdr\":\""<<std::array<const char*,4>{"off","on","no HDR display","no extended linear swap chain"}[size_t(i.hdr_state)]<<"\",\"hdr_headroom\":"<<i.headroom
+     <<",\"hdr_highlights\":"<<i.look.highlights
      <<",\"fighters_8x_guard\":\""<<(!i.large_store?std::string("off"):std::array<const char*,4>{"on","testing@","stopped@","restored@"}[i.guard]+(i.guard?std::to_string(i.guard_at):std::string()))<<"\""
      <<",\"large_frames\":"<<i.large_frames<<",\"large_evicted\":"<<(i.large_store?i.large_store->Evicted():0)<<",\"fighter_waits\":"<<(i.large_store?i.large_store->FighterWaits():0)
      <<",\"off\":[\"scenery_8x\""<<(i.large_store&&i.main_pipeline?"":",\"fighters_8x\"")<<(i.main_pipeline?"":",\"backdrop\",\"hud_8x\",\"crt\",\"bezel\",\"scalefx\",\"smaa\",\"cas\",\"bilateral\"")
-     <<",\"hdr\",\"high_refresh\",\"emissive\",\"graphics_validation\",\"work_sections\""
+     <<(i.hdr?"":",\"hdr\"")<<",\"high_refresh\""<<(i.hdr&&i.look.color_mode==1?"":",\"emissive\"")<<",\"graphics_validation\",\"work_sections\""
      <<"]"<<",\"bezel_image\":\""<<(i.look.bezel_image.empty()?std::string("none"):!i.main_pipeline||!i.look.bezel||i.across*3!=i.down*4?std::string("off"):i.bezel_refused.empty()?std::string("shown"):"refused: "+i.bezel_refused)<<"\""
-     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("stages 3a-3c of the SDL_GPU port: the 8x scenery and HDR come later")
+     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("the 8x scenery (off unless asked on Windows too), VRR and high refresh")
                                             :"no game shaders: "+i.shader_error)<<"\"}";
     return s.str();
 }

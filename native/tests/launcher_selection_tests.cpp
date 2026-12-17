@@ -78,9 +78,15 @@ void videoMatrix(App& app,int game){
   cycleVideo(app,videoSmaa,&VideoConfig::smaa,{false,true});
   barVideo(app,videoBilateral,&VideoConfig::bilateral,0,100,5);
   app.key('2');
-  for(int id:{250,251,int(hdrMode),int(hdrPaper),int(hdrPeak),int(hdrHighlights)}){
+  for(int id:{250,251}){
    App::Row row;verify(app.rowOf(id,row),"display row present");
-   verify((row.text.rfind(L"WINDOWS ONLY FOR NOW",0)==0)==!windowsGameWindow,"a display option the SDL game window ignores says so off Windows");
+   verify((row.text.rfind(L"WINDOWS ONLY FOR NOW",0)==0)==!windowsGameWindow,"sync and refresh: the SDL game window ignores them, and says so off Windows");
+  }
+  for(int id:{int(hdrMode),int(hdrPaper),int(hdrPeak),int(hdrHighlights)}){   // HDR: Windows and macOS (EDR)
+   App::Row row;verify(app.rowOf(id,row),"HDR row present");
+   verify((row.text.rfind(L"WINDOWS AND MACOS ONLY FOR NOW",0)==0)==!hdrGameWindow,"HDR: the Linux game window says it has none");
+   verify((row.text.rfind(L"MACOS:",0)==0)==(edrGameWindow&&(id==hdrPaper||id==hdrPeak)),"on macOS paper white and peak are the system's");
+   verify(row.text.find(L"WINDOWS ONLY")==std::wstring::npos,"no HDR row says Windows only");
   }
   for(int id:{int(videoFullscreen),209}){App::Row row;verify(app.rowOf(id,row)&&row.text.find(L"WINDOWS ONLY")==std::wstring::npos&&row.text.find(L"Windows only")==std::wstring::npos,"fullscreen and the TV frame work in the SDL game window");}
   cycleVideo(app,250,&VideoConfig::sync,{1,2,0});

@@ -51,7 +51,7 @@ hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
 |---|---|
 | ⚙️ **Native, not emulated** | Each game's program becomes C++ compiled on your machine into an executable for your system (Windows, Linux or macOS). The board's hardware is modelled in the project's own C++. |
 | 🕹️ **Two editions per game** | *Arcade Original* keeps the arcade's image and audio; *Remastered* adds presentation options. Rules, timing, voices and effects are the same in both. |
-| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, CRT and scanline presets, ScaleFX, CAS, SMAA, VRR, high refresh and HDR10 (the GPU filters, VRR, high refresh and HDR10 on Windows). |
+| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, CRT and scanline presets, ScaleFX, CAS, SMAA, VRR, high refresh and HDR10 (VRR and high refresh on Windows; HDR on Windows and macOS). |
 | 🔊 **Studio sound** | Remastered masters the board's own sound in stereo, in real time: rebuilt treble, equalizer, stereo width and a short room. Nothing is replaced. |
 | 🎮 **Made to be played** | Save states, run-ahead (one frame less input lag), training mode with the game's own hit boxes, arcade sticks, your own music. |
 | 🔒 **Local and verifiable** | Nothing is downloaded. Every ROM file is checked against a manifest, and the generated output is checked against pinned digests. |
@@ -138,8 +138,8 @@ The Linux and macOS game window (SDL_GPU: Metal on macOS, Vulkan on Linux)
 draws the picture from the same shaders as the Windows one: the filters (CRT,
 ScaleFX, CAS, SMAA, the bilateral filter), the TV frame, the Remastered stage
 at 4x, the HUD and text at 8x, Hi-Res Art (fighters at 8x) and your own TV frame
-picture. What it does not have yet: HDR10, VRR and high refresh, and with them
-the light of emissive parts. A frame picture that cannot be used leaves the
+picture, and on macOS HDR (EDR) with the glowing light of emissive parts. What it
+does not have yet: VRR and high refresh, and HDR on Linux. A frame picture that cannot be used leaves the
 frame drawn in code there, and the game's log says why.
 
 The Remastered edition was checked on a Mac (Apple M4); widescreen and the
@@ -196,11 +196,12 @@ The digests that the generated output must reproduce are in
 | Light behind the Dead Pool's air vents (Remastered) | — | ✅ | — |
 | Stage looks (Remastered) | ✅ | ✅ | ✅ |
 | HUD and text at 8x (Remastered) | ✅ | ✅ | ✅ |
-| Glowing light in HDR10 (Windows) | ✅ | ✅ | ✅ |
+| Glowing light in HDR (Windows, macOS) | ✅ | ✅ | ✅ |
 | Hi-Res Art: fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
 | Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
 | Video filters, CRT presets, TV frame | ✅ | ✅ | ✅ |
-| VRR, HDR10 (Windows) | ✅ | ✅ | ✅ |
+| HDR: HDR10 on Windows, EDR on macOS | ✅ | ✅ | ✅ |
+| VRR (Windows) | ✅ | ✅ | ✅ |
 | Save states, run-ahead, training mode | ✅ | ✅ | ✅ |
 | Your own music (Remastered) | ✅ | ✅ | — |
 | Arcade adjustments (difficulty, coinage, free play, reset high scores) | ✅ | ✅ | ✅ |
@@ -338,7 +339,7 @@ Arcade Original edition does not have it.
 - **HUD and text at 8x (Remastered).** The fight's HUD and the text of the
   game's screens are drawn at 8x from the game's own letters and bars, in a
   refined style.
-- **Glowing light (HDR10, ARCADE colour, both editions).** Glowing parts of the
+- **Glowing light (HDR: HDR10 or EDR, ARCADE colour, both editions).** Glowing parts of the
   scenery and the projectiles (fireballs, ice, rings, lasers, energy blades,
   explosions) rise above paper white.
 
@@ -412,15 +413,18 @@ On every system:
   (no frame interpolation).
 - Fullscreen or window per edition.
 - **HDR10** when Windows HDR is on (paper white and peak from Windows or set by
-  hand; highlight expansion in Remastered only).
+  hand; highlight expansion in Remastered only). On macOS, **EDR** when High
+  Dynamic Range is on for the display (*System Settings > Displays*): paper
+  white is the system's SDR white and the peak the display's headroom at the
+  moment, so they follow the brightness; the highlights work as on Windows.
 - The arcade runs at its own **54.7069** frames per second.
 - **Screen** per game: the TV frame, plain 4:3 or
   [widescreen 16:9](#widescreen-169-remastered), also stretched over a screen
   of another shape.
 - The game draws in the monitor's own pixels under Windows display scaling.
 - On Linux and macOS the game window has V-Sync (mailbox when the system offers
-  it) and <kbd>Alt</kbd>+<kbd>Enter</kbd> between fullscreen and window; VRR,
-  high refresh and HDR10 are Windows only.
+  it) and <kbd>Alt</kbd>+<kbd>Enter</kbd> between fullscreen and window; VRR and
+  high refresh are Windows only, and HDR is not on Linux yet.
 
 ### Controls
 
@@ -704,7 +708,7 @@ Copy both before you start the game again: the next session replaces the log.
 
 | Planned | Status |
 |---------|--------|
-| **Linux and macOS: the GPU work of the Windows game window** | Planned ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). The filters, the TV frame, HDR10, VRR, high refresh and the Remastered picture work need the game's shaders on SDL_GPU. |
+| **Linux and macOS: the rest of the Windows game window** | In progress ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). The filters, the TV frame, the Remastered pictures, Hi-Res Art and HDR on macOS are on SDL_GPU; VRR, high refresh and HDR on Linux are not yet. |
 | **macOS on a Mac** | Not tested yet: the asset is built and started only by the CI. Logs and **Copy report** from Macs are welcome in [issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1). |
 
 Already shipped, most recent first: Linux and macOS versions (v0.35.0), with
