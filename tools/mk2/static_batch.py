@@ -47,14 +47,7 @@ OBSERVED_JUMP_SLOTS = {
     0xff888df0: (0xff888fa0, 0xff892e70),
 }
 
-# These selectors pop the encoded CALL continuation before reading the inline
-# longwords. The bool says whether another path jumps past the inline data.
-INLINE_POINTER_SELECTORS = {
-    0xff83d710: (1, True),  # FF83D8A0 / FF83D8D0 -> FF83D900.
-    0xff83d7e0: (1, True),  # Inverted actor C/D test, same shared tail.
-    0xff9c9b80: (2, True),  # FF9C9C40 / FF9C9C60.
-    0xff9c9ca0: (2, False),  # FF9C9FF0 reads slot 0 or 1, FF9CA000 jumps.
-}
+INLINE_POINTER_SELECTORS = architectural.INLINE_POINTER_SELECTORS
 
 
 # The first producer dominates each transfer. The second either adds to the

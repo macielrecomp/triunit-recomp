@@ -39,6 +39,14 @@ JUMP_EVIDENCE = {
     )),
     0xff85d960: ('A10', (0xff85dab0, 0xff85db40, 0xff85dbb0, 0xff85dc50)),  # Four render legs
 }
+# These selectors pop the encoded CALL continuation before reading the inline
+# longwords. The bool says whether another path jumps past the inline data.
+INLINE_POINTER_SELECTORS = {
+    0xff83d710: (1, True),  # FF83D8A0 / FF83D8D0 -> FF83D900.
+    0xff83d7e0: (1, True),  # Inverted actor C/D test, same shared tail.
+    0xff9c9b80: (2, True),  # FF9C9C40 / FF9C9C60.
+    0xff9c9ca0: (2, False),  # FF9C9FF0 reads slot 0 or 1, FF9CA000 jumps.
+}
 PARTITIONS = Path(__file__).with_name('partitions.json')
 TRANSFER_EVIDENCE = {'EXGPC': EXCHANGE_EVIDENCE, 'CALL': CALL_EVIDENCE, 'JUMP': JUMP_EVIDENCE}
 
@@ -52,10 +60,12 @@ def closure_targets(pc, size, asm, vector, *, rom=None, mk2=True):
     if transfer and size == 16 and parts == [op, transfer[0]]:
         if rom is not None and hashlib.sha256(rom).hexdigest() == emitter.PROGRAM_SHA256:
             return transfer[1]
-    # Authenticated FF83D7E0 pops A7, then either loads the inline pointer
-    # (actor C/D) or adds32 bits before JUMP A7. Both entries are executable roots.
-    if mk2 and op in ('CALLA','CALLR') and 0xff83d7e0 in (targets or ()):
-        targets=tuple(sorted(set(targets) | {pc+size+32}))
+    # A selector pops A7, then either loads an inline pointer or skips the inline longwords before JUMP A7
+    # (FF83D710 skips them for actor C/D, the sub-boss fan hit at FF8DC160; FF83D7E0 is the inverse). The skip is a root.
+    if mk2 and op in ('CALLA','CALLR'):
+        for callee in targets or ():
+            count,skips=INLINE_POINTER_SELECTORS.get(callee,(0,False))
+            if skips:targets=tuple(sorted(set(targets) | {pc+size+count*32}))
     if op in ('CALL','CALLA','CALLR','EXGPC','TRAP'):
         return tuple(sorted(set(targets or ()) | {pc+size}))
     return targets or ()

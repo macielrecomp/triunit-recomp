@@ -216,6 +216,12 @@ case 0x00001020u: { // unsupported
         from tools.mk2 import generate_architectural as static
         self.assertEqual(static.closure_targets(0xff9ba100,48,'CALLA FF83D7E0h',0xff8045d0),
                          (0xff83d7e0,0xff9ba130,0xff9ba150))
+        self.assertEqual(static.closure_targets(0xff8dc160,48,'CALLA FF83D710h',0xff8045d0),
+                         (0xff83d710,0xff8dc190,0xff8dc1b0))
+        self.assertEqual(static.closure_targets(0xff9c9000,48,'CALLA FF9C9B80h',0xff8045d0),
+                         (0xff9c9030,0xff9c9070,0xff9c9b80))
+        self.assertEqual(static.closure_targets(0xff9c9000,48,'CALLA FF9C9CA0h',0xff8045d0),
+                         (0xff9c9030,0xff9c9ca0))
         self.assertEqual(static.closure_targets(0xff9ba100,48,'CALLA FF83D7F0h',0xff8045d0),
                          (0xff83d7f0,0xff9ba130))
 
