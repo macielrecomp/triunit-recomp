@@ -1643,7 +1643,7 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
     // One sentence per cause: what was found, what is missing and what to install (issues #9 and #13).
     if(r.python.empty())return fail(5,0,backend.status()==L"Python 3 was not found on PATH."?
 #ifdef _WIN32
-        L"Python 3.12 or later was not found on PATH (python.exe or the py launcher). Install it from python.org and run the setup again (README, Requirements).":
+        L"Python 3.12 or later was not found (python.exe or the py launcher on PATH, or a python.org install). Install it from python.org and run the setup again (README, Requirements).":
 #else
         posixwin::pythonSentence:
 #endif

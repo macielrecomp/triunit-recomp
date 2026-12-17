@@ -392,15 +392,40 @@ void refreshPath(){
  if(added&&path.size()<32760)SetEnvironmentVariableW(L"PATH",path.c_str());
 #endif   // Linux and macOS: the PATH this process got
 }
-// The user's Python, looked up on PATH only (never the launcher or working folder): python.exe, then the py launcher.
+// The user's Python (never the launcher or working folder): python.exe, then the py launcher, on PATH; then the Pythons
+// registered by their installers (PEP 514), newest first. Issue #33: python.org installs without "Add to PATH" and
+// without the py launcher, or a PATH whose python.exe is the Microsoft Store alias, left no candidate that runs.
 std::vector<std::wstring> interpreters(){
 #ifdef _WIN32
- std::vector<std::wstring> out;const DWORD need=GetEnvironmentVariableW(L"PATH",nullptr,0);if(!need)return out;
- std::wstring path(need,L'\0');path.resize(GetEnvironmentVariableW(L"PATH",path.data(),need));
+ std::vector<std::wstring> out;std::set<std::wstring> seen;
+ const auto add=[&](const std::wstring& file,const wchar_t* arguments){
+  std::wstring key=file;for(auto& c:key)c=wchar_t(towlower(c));
+  if(seen.insert(key+arguments).second)out.push_back(quote(file)+arguments);};
+ const DWORD need=GetEnvironmentVariableW(L"PATH",nullptr,0);
+ std::wstring path(need,L'\0');path.resize(need?GetEnvironmentVariableW(L"PATH",path.data(),need):0);
  for(const auto& [name,arguments]:{std::pair{L"python.exe",L""},std::pair{L"py.exe",L" -3"}}){
-  std::vector<wchar_t> found(32768);const DWORD n=SearchPathW(path.c_str(),name,nullptr,DWORD(found.size()),found.data(),nullptr);
-  if(n&&n<found.size())out.push_back(quote(found.data())+arguments);
+  std::vector<wchar_t> found(32768);const DWORD n=path.empty()?0:SearchPathW(path.c_str(),name,nullptr,DWORD(found.size()),found.data(),nullptr);
+  if(n&&n<found.size())add(found.data(),arguments);
  }
+ std::vector<std::pair<std::pair<int,int>,std::wstring>> registered;   // ((major, minor), python.exe)
+ for(const auto& [root,view]:{std::pair{HKEY_CURRENT_USER,0},std::pair{HKEY_LOCAL_MACHINE,KEY_WOW64_64KEY},std::pair{HKEY_LOCAL_MACHINE,KEY_WOW64_32KEY}}){
+  HKEY core=nullptr;if(RegOpenKeyExW(root,L"Software\\Python\\PythonCore",0,KEY_READ|view,&core)!=ERROR_SUCCESS)continue;
+  wchar_t tag[256];for(DWORD i=0,size=256;RegEnumKeyExW(core,i,tag,&size,nullptr,nullptr,nullptr,nullptr)==ERROR_SUCCESS;++i,size=256){
+   int major=0,minor=0;if(swscanf(tag,L"%d.%d",&major,&minor)!=2)continue;
+   const std::wstring sub=std::wstring(tag)+L"\\InstallPath";std::wstring file;
+   for(const wchar_t* value:{L"ExecutablePath",static_cast<const wchar_t*>(nullptr)}){
+    DWORD bytes=0;if(RegGetValueW(core,sub.c_str(),value,RRF_RT_REG_SZ,nullptr,nullptr,&bytes)!=ERROR_SUCCESS||bytes<2*sizeof(wchar_t))continue;
+    std::wstring text(bytes/sizeof(wchar_t),L'\0');
+    if(RegGetValueW(core,sub.c_str(),value,RRF_RT_REG_SZ,nullptr,text.data(),&bytes)!=ERROR_SUCCESS)continue;
+    text.resize(wcsnlen(text.c_str(),text.size()));
+    file=value?text:(fs::path(text)/L"python.exe").wstring();break;
+   }
+   std::error_code error;if(!file.empty()&&fs::is_regular_file(file,error))registered.push_back({{major,minor},file});
+  }
+  RegCloseKey(core);
+ }
+ std::stable_sort(registered.begin(),registered.end(),[](const auto& a,const auto& b){return a.first>b.first;});
+ for(const auto& [version,file]:registered)add(file,L"");
  return out;
 #else
  // Linux and macOS: python3, then python, on PATH; absolute, so neither the launcher's nor the working folder is searched.

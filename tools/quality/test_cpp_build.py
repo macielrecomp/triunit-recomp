@@ -222,6 +222,9 @@ class CppBuildTests(unittest.TestCase):
         self.assertEqual(selected['sources'], [source, self.main])
         self.assertEqual(selected['flags'], ['-O1', '-DVALUE=7'])
         self.assertEqual(selected['link_flags'], ['-lbcrypt'])
+        # The MK2 build's own flags (package_native.FLAGS) take the parallel route: units, cache and progress.
+        from tools.mk2 import package_native
+        self.assertIsNotNone(builder.route([q.DEFAULT_CC, *package_native.FLAGS, source, self.main, '-o', self.scratch / 'out.exe']))
         for flag in ('-c', '-E', '-MM', '-flto', '-shared', '-save-temps', '-Bother',
                      '-specs=other', '--specs=other', '-include', '@response.cpp', '--'):
             with self.subTest(flag=flag):

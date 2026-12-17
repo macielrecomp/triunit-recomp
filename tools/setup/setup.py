@@ -66,6 +66,16 @@ def progress(step=None,**fields):
 def units(done,total):progress(units=dict(done=done,total=total))
 
 
+def heartbeat():
+    """Keeps `elapsed` in the --progress file current once a second while the setup runs: a long step (one compiler
+    unit, the generator) writes nothing for minutes, and the launcher shows the file's elapsed."""
+    def beat():
+        while True:
+            time.sleep(1)
+            if PROGRESS['state'].get('state')=='running':progress()
+    threading.Thread(target=beat,daemon=True,name='setup-progress').start()
+
+
 class SetupError(Exception):
     """A failure the launcher shows as written: `code` (launcher_main.cpp failureLine), one plain sentence and a hint.
     `detail`: one technical line (first compiler error, failing check) for the log and the launcher's Copy report."""
@@ -488,6 +498,7 @@ def main(argv=None):
     if a.fighters_8x:
         from tools.remaster import provide
         PROGRESS.update(file=a.progress.absolute() if a.progress else None,started=time.perf_counter(),state=dict(mode='hi-res-art',state='running'))
+        if a.progress:heartbeat()
         try:
             code=provide.provide(ROOT/'fighters_8x',(lambda _:'YES') if a.accept_download else input,report=progress)
             if code==0:progress(state='done')
@@ -507,6 +518,7 @@ def main(argv=None):
     PROGRESS.update(started=time.perf_counter(),state=dict(game=a.game,mode='verify' if a.verify_only else 'setup',
                                                            steps=STEPS,state='running'))
     progress('verify')
+    if a.progress:heartbeat()
     try:
         if sys.version_info<MIN_PYTHON:
             raise SetupError('python_old',f'Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or later is required; this PC has {sys.version.split()[0]}.',

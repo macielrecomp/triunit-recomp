@@ -128,7 +128,7 @@ def route(args):
             if i < last_source:
                 return None
             links.append(value)
-        elif value in ('-pthread', '-municode', '-static', '-s') or value.startswith(('-std=', '-O', '-I', '-D', '-U', '-g', '-fsanitize', '-fno-')) or (value.startswith('-W') and not value.startswith(('-Wa,', '-Wp,'))):
+        elif value in ('-pthread', '-municode', '-static', '-s') or value.startswith(('-std=', '-O', '-I', '-D', '-U', '-g', '-fsanitize', '-fno-', '-ffp-contract=')) or (value.startswith('-W') and not value.startswith(('-Wa,', '-Wp,'))):
             flags.append(value)
         else:
             return None
