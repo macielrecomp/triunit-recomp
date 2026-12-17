@@ -7,7 +7,8 @@ Windows:  TriUnit-Recomp-<version>-Windows-x64.zip, the git archive zip with tri
 Linux:    TriUnit-Recomp-<version>-Linux-x64.tar.gz.
 macOS:    TriUnit-Recomp-<version>-macOS-arm64.zip, the launcher universal (arm64 + x86_64: the Intel CI runs it).
 Linux and macOS add generated/tools/sdl3-<ver>-<system>/ (the static SDL3 the games are compiled against on the player's
-PC) and generated/tools/launcher-shaders/ (SPIR-V and MSL, read beside triunit). File modes are kept (triunit 0755) and
+PC), generated/tools/launcher-shaders/ (SPIR-V and MSL, read beside triunit) and generated/tools/game-shaders/ (the
+games' window, found above each game's executable). File modes are kept (triunit 0755) and
 every date is the commit's, so the same inputs give the same bytes.
 """
 from pathlib import Path
@@ -20,8 +21,10 @@ ROOT=q.ROOT
 SUFFIX={'windows':'Windows-x64.zip','linux':'Linux-x64.tar.gz','macos':'macOS-arm64.zip'}[q.SYSTEM]
 ARCH=('-arch','arm64','-arch','x86_64') if q.SYSTEM=='macos' else ()
 SHADERS=ROOT/'generated/tools/launcher-shaders'
+GAME_SHADERS=ROOT/'generated/tools/game-shaders'   # the games' window (tools/window/shaders.py, mk5_window_sdl.cpp)
 REQUIRED=(q.SDL3/'lib/libSDL3.a',q.SDL3/'include/SDL3/SDL.h',SHADERS/'launcher.vertex.spv',SHADERS/'launcher.fragment.spv',
-          *((SHADERS/'launcher.vertex.msl',SHADERS/'launcher.fragment.msl') if q.SYSTEM=='macos' else ()))
+          *((SHADERS/'launcher.vertex.msl',SHADERS/'launcher.fragment.msl') if q.SYSTEM=='macos' else ()),
+          GAME_SHADERS/'manifest.json',GAME_SHADERS/'crt.vertex.spv',*((GAME_SHADERS/'crt.vertex.msl',) if q.SYSTEM=='macos' else ()))
 
 
 def git(*args):
@@ -42,7 +45,7 @@ def tree(ref):
 def files(ref,launcher):
     missing=[str(p.relative_to(ROOT)) for p in REQUIRED if not p.is_file()]
     if missing:raise SystemExit('missing for the package: '+', '.join(missing))
-    extra=[(p.relative_to(ROOT).as_posix(),0o644,p.read_bytes()) for d in (q.SDL3,SHADERS) for p in sorted(d.rglob('*')) if p.is_file()]
+    extra=[(p.relative_to(ROOT).as_posix(),0o644,p.read_bytes()) for d in (q.SDL3,SHADERS,GAME_SHADERS) for p in sorted(d.rglob('*')) if p.is_file()]
     return [*tree(ref),('triunit',0o755,Path(launcher).read_bytes()),*extra]
 
 

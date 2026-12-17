@@ -43,11 +43,18 @@ jobs:
           tar xzf "$work/dxc.tar.gz" -C "$work/dxc"
           "$work/dxc/bin/dxc" --version
           python tools/launcher/shaders.py --dxc "$work/dxc/bin/dxc" --spirv-cross "$(command -v spirv-cross)"
+          # The games' window: the presentation pass, TV frame and overlay of mk5_window.cpp, every SDR variant.
+          python tools/window/shaders.py --dxc "$work/dxc/bin/dxc" --spirv-cross "$(command -v spirv-cross)"
       - name: Launcher shaders artifact
         uses: actions/upload-artifact@v4
         with:
           name: launcher-shaders
           path: generated/tools/launcher-shaders
+      - name: Game shaders artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-shaders
+          path: generated/tools/game-shaders
 
   build:
     needs: shaders   # the macOS jobs compile the MSL of the launcher-shaders artifact
@@ -127,6 +134,11 @@ jobs:
         with:
           name: launcher-shaders
           path: generated/tools/launcher-shaders
+      - name: Game shaders (artifact of the shaders job)
+        uses: actions/download-artifact@v4
+        with:
+          name: game-shaders
+          path: generated/tools/game-shaders
       - name: Launcher MSL through Apple's Metal compiler (SDL_GPU compiles the same text at run time)
         if: matrix.system == 'macos'
         run: |
@@ -139,6 +151,12 @@ jobs:
             xcrun -sdk macosx metal -c "$work/$stage.metal" -o "$work/$stage.air"
             shasum -a 256 "generated/tools/launcher-shaders/launcher.$stage.msl" "$work/$stage.air"
           done
+          for msl in generated/tools/game-shaders/*.msl; do   # the games' window (tools/window/shaders.py)
+            name=$(basename "$msl" .msl)
+            cp "$msl" "$work/$name.metal"
+            xcrun -sdk macosx metal -c "$work/$name.metal" -o "$work/$name.air"
+          done
+          ls generated/tools/game-shaders/*.msl | wc -l
       - name: Python tests without ROM
         run: |
           python -m unittest tools.publish.test_audit
@@ -146,6 +164,7 @@ jobs:
           python -B tools/quality/test_runner.py
           python -B tools/mk1/product/test_session.py
           python -B tools/launcher/test_shaders.py
+          python -B tools/window/test_shaders.py
       - name: Fast suite (C++ tests without ROM, portable units, SDL3 seam, setup CLI)
         run: python tools/quality/run.py fast
       # The release asset of this system (tools/publish/package.py), unpacked as a player gets it and started once: on the

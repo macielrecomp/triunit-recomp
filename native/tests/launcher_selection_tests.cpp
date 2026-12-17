@@ -65,10 +65,13 @@ void videoMatrix(App& app,int game){
   app.act(App::part(207,2));verify(app.video().color==2,"a click on a segment chooses it");app.act(App::part(207,0));
   // The SDL game window (macOS, Linux) draws sharp pixels only: the rows it ignores say so there and stay usable
   // (the profile is the Windows one too); on Windows they keep their own help.
-  for(int id:{int(videoScale),201,200,207,208,255,256,int(videoCas),int(videoSmaa),int(videoBilateral)}){
+  for(int id:{255,256,int(videoCas),int(videoSmaa),int(videoBilateral)}){
    App::Row row;verify(app.rowOf(id,row),"picture row present");
    verify((row.text.rfind(L"WINDOWS ONLY FOR NOW",0)==0)==!windowsGameWindow&&row.enabled==(id!=256||app.scaleFxActive()),
           "a picture option the SDL game window ignores says so off Windows, and stays usable");
+  }
+  for(int id:{int(videoScale),201,200,207,208}){   // the SDL window's presentation pass draws these (stage 3a)
+   App::Row row;verify(app.rowOf(id,row)&&row.text.rfind(L"WINDOWS ONLY",0)!=0,"a picture option the SDL game window draws keeps its help");
   }
   cycleVideo(app,videoScale,&VideoConfig::scaleMode,{0,1,2,3,4,5});
   cycleVideo(app,201,&VideoConfig::filter,{0,1,2,3});
@@ -84,7 +87,7 @@ void videoMatrix(App& app,int game){
    App::Row row;verify(app.rowOf(id,row),"display row present");
    verify((row.text.rfind(L"WINDOWS ONLY FOR NOW",0)==0)==!windowsGameWindow,"a display option the SDL game window ignores says so off Windows");
   }
-  {App::Row row;verify(app.rowOf(videoFullscreen,row)&&row.text.rfind(L"WINDOWS ONLY",0)!=0,"fullscreen works in the SDL game window");}
+  for(int id:{int(videoFullscreen),209}){App::Row row;verify(app.rowOf(id,row)&&row.text.find(L"WINDOWS ONLY")==std::wstring::npos&&row.text.find(L"Windows only")==std::wstring::npos,"fullscreen and the TV frame work in the SDL game window");}
   cycleVideo(app,250,&VideoConfig::sync,{1,2,0});
   cycleVideo(app,251,&VideoConfig::highRefresh,{false,true});
   if(app.widescreenAvailable()){   // MK1, native MK2 and MK3, Remastered profile: SCREEN is TV FRAME, 4:3, WIDE, STRETCH
