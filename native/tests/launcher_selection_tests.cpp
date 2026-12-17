@@ -15,6 +15,13 @@ void verifyFrameCadence(){
   verify(cadence.next==start+3*interval,"late launcher frames retain phase");
   verify(frameDue(cadence,start+2*interval+8000,10),"launcher changes cadence immediately on losing focus");
  }
+ // The SDL loop's wait (ms): a minimized window has no frame deadline and sleeps the whole delay, never 0 (a busy loop).
+ verify(idleWaitMs(true,200,0)==200,"minimized launcher sleeps its delay");
+ verify(idleWaitMs(false,100,0)==0,"a frame already due does not wait");
+ verify(idleWaitMs(false,100,1)==1,"a deadline under 1 ms waits 1 ms");
+ verify(idleWaitMs(false,100,250000)==25,"the frame deadline bounds the wait");
+ verify(idleWaitMs(false,4,250000)==4,"the delay bounds the wait");
+ verify(idleWaitMs(false,100,~uint64_t(0))==100,"a far deadline cannot wrap to 0");
 }
 auto videoValues(const VideoConfig& v){
  return std::tie(v.scanlines,v.filter,v.sync,v.color,v.brightness,v.scalefxAmount,v.scaleMode,
@@ -56,6 +63,13 @@ void videoMatrix(App& app,int game){
   app.act(App::part(200,29));verify(app.listOpen==200,"a click opens the list");
   app.act(App::part(200,0));verify(app.listOpen<0&&app.video().scanlines==0,"a click on an item chooses it");
   app.act(App::part(207,2));verify(app.video().color==2,"a click on a segment chooses it");app.act(App::part(207,0));
+  // The SDL game window (macOS, Linux) draws sharp pixels only: the rows it ignores say so there and stay usable
+  // (the profile is the Windows one too); on Windows they keep their own help.
+  for(int id:{int(videoScale),201,200,207,208,255,256,int(videoCas),int(videoSmaa),int(videoBilateral)}){
+   App::Row row;verify(app.rowOf(id,row),"picture row present");
+   verify((row.text.rfind(L"WINDOWS ONLY FOR NOW",0)==0)==!windowsGameWindow&&row.enabled==(id!=256||app.scaleFxActive()),
+          "a picture option the SDL game window ignores says so off Windows, and stays usable");
+  }
   cycleVideo(app,videoScale,&VideoConfig::scaleMode,{0,1,2,3,4,5});
   cycleVideo(app,201,&VideoConfig::filter,{0,1,2,3});
   cycleVideo(app,200,&VideoConfig::scanlines,{0,4,5,6,7,8,9});   // 1..3: removed scanline levels
@@ -66,6 +80,11 @@ void videoMatrix(App& app,int game){
   cycleVideo(app,videoSmaa,&VideoConfig::smaa,{false,true});
   barVideo(app,videoBilateral,&VideoConfig::bilateral,0,100,5);
   app.key('2');
+  for(int id:{250,251,int(hdrMode),int(hdrPaper),int(hdrPeak),int(hdrHighlights)}){
+   App::Row row;verify(app.rowOf(id,row),"display row present");
+   verify((row.text.rfind(L"WINDOWS ONLY FOR NOW",0)==0)==!windowsGameWindow,"a display option the SDL game window ignores says so off Windows");
+  }
+  {App::Row row;verify(app.rowOf(videoFullscreen,row)&&row.text.rfind(L"WINDOWS ONLY",0)!=0,"fullscreen works in the SDL game window");}
   cycleVideo(app,250,&VideoConfig::sync,{1,2,0});
   cycleVideo(app,251,&VideoConfig::highRefresh,{false,true});
   if(app.widescreenAvailable()){   // MK1, native MK2 and MK3, Remastered profile: SCREEN is TV FRAME, 4:3, WIDE, STRETCH

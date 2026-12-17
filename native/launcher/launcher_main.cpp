@@ -58,6 +58,20 @@ bool frameDue(mk5timing::Cadence& cadence,uint64_t now,unsigned fps){
     cadence.presented(now);
     return true;
 }
+// The SDL loop's wait in ms: the delay, or less when the next frame is due sooner (left, in frameTicks). A minimized
+// window has no frame deadline and sleeps the whole delay, as MsgWaitForMultipleObjectsEx does on Windows; rounding a
+// far deadline up must not wrap to 0, which would spin the loop on a whole core.
+// The game window with the shaders (D3D12): filters, TV frame, HDR, VRR. The SDL one (macOS, Linux) draws sharp pixels.
+#ifdef _WIN32
+constexpr bool windowsGameWindow=true;
+#else
+constexpr bool windowsGameWindow=false;
+#endif
+uint64_t idleWaitMs(bool minimized,uint64_t delay,uint64_t left){
+    if(minimized)return delay;
+    const uint64_t ms=left/10000+(left%10000!=0);
+    return std::min(delay,ms);
+}
 #ifdef _WIN32
 struct FrameTimer {
     HANDLE handle=CreateWaitableTimerExW(nullptr,nullptr,0x00000002,TIMER_ALL_ACCESS);
@@ -287,6 +301,7 @@ struct App {
         if(!ready(game))return name+L"  /  "+missing(game);
         if(!settingsEnabled())return name+L"  /  CLOSE THE GAME FIRST";
         if((k==4||k==5)&&!cabinetRemastered(game))return name+L"  /  REMASTERED ONLY";
+        if(!windowsGameWindow&&(k==2||k==3))return name+L"  /  WINDOWS ONLY FOR NOW: the macOS and Linux game window has no "+(k==2?L"HDR.":L"VRR.");
         return name+L"  /  "+help[size_t(k)];
     }
     void quick(int game,int k){
@@ -1258,6 +1273,11 @@ struct App {
             r.push_back({runAheadControl,L"RUN-AHEAD",L"Shows the next frame: one frame less input lag. Off is the arcade.",rowToggle,onOff(L"1 FRAME"),draftControls.runAhead,true});
             r.push_back({trainingControl,L"TRAINING MODE",L"Shows each player's inputs and the game's hit boxes over the image.",rowToggle,onOff(),draftControls.training,true});
         }else r.push_back({230,L"LOGS",L"Opens the collection's logs folder: the launcher, the setup and every game.",rowButton,{L"OPEN LOGS"},0,true});
+        if(!windowsGameWindow&&category<=1)for(auto& row:r){   // what the SDL game window does not draw yet (mk5_window_sdl.cpp)
+            if(row.id==209&&row.kind==rowSegments)row.text=L"TV FRAME and STRETCH: Windows only for now. WIDE: the arena beyond 4:3.";
+            else if(row.kind!=rowHeader&&row.id!=videoFullscreen&&row.id!=209)row.text=L"WINDOWS ONLY FOR NOW: macOS and Linux draw sharp pixels without it.";
+            else if(row.id==209)row.text=L"WINDOWS ONLY FOR NOW: macOS and Linux show the game without the TV frame.";
+        }
         float y=category==controlsTab?630.f:264.f;for(auto& row:r){row.y=y;y+=row.kind==rowHeader?40.f:58.f;}
         return r;
     }
@@ -1771,8 +1791,8 @@ int launcherMain(){
                 throw std::runtime_error("launcher message wait");
 #else
             const DWORD delay=fadingMusic||(!minimized&&app.active)?4:(minimized?200:100);
-            const uint64_t at=frameTicks(),left=minimized?~uint64_t(0):frameTimer.due>at?frameTimer.due-at:0;
-            SDL_WaitEventTimeout(nullptr,int(std::min<uint64_t>(delay,(left+9999)/10000)));   // an event or the frame deadline
+            const uint64_t at=frameTicks(),left=frameTimer.due>at?frameTimer.due-at:0;
+            SDL_WaitEventTimeout(nullptr,int(idleWaitMs(minimized,delay,left)));   // an event or the frame deadline
 #endif
         }
         eventLog(root,"launcher-close frames="+std::to_string(app.graphics->frames()));return 0;
