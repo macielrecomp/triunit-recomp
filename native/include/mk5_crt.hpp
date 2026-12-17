@@ -8,6 +8,10 @@
 #include <string>
 #include <type_traits>
 #include <vector>
+#ifdef __APPLE__
+#include <cstdlib>
+#include <xlocale.h>   // strtod_l, newlocale
+#endif
 namespace mk5crt {
 struct Settings {
  std::string preset="off";float mode=0,scanline_strength=.85f,beam_min=.22f,beam_max=.40f;
@@ -43,8 +47,16 @@ struct Settings {
    bool digit=false,dot=false;double value=0;
    for(char c:text){if(c>='0'&&c<='9'){digit=true;}
     else if(c=='.'&&!dot){dot=true;}else throw std::runtime_error(key+" requires an unsigned decimal");}
+#ifdef __APPLE__
+   // libc++ has the floating from_chars from macOS 26 only (the release targets 11): strtod in the C locale, whatever the
+   // user's decimal separator, on a text the loop above has kept to digits and one dot.
+   static const locale_t c_locale=newlocale(LC_ALL_MASK,"C",nullptr);char* end=nullptr;
+   value=strtod_l(text.c_str(),&end,c_locale);const bool whole=c_locale&&end==text.c_str()+text.size();
+#else
    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value);
-   if(!digit||parsed.ec!=std::errc()||parsed.ptr!=text.data()+text.size()||!std::isfinite(value)||value<p.low||value>p.high)throw std::runtime_error(key+" outside validated range");
+   const bool whole=parsed.ec==std::errc()&&parsed.ptr==text.data()+text.size();
+#endif
+   if(!digit||!whole||!std::isfinite(value)||value<p.low||value>p.high)throw std::runtime_error(key+" outside validated range");
    *p.value=float(value);
   }
   if(mask_scale!=std::floor(mask_scale) || (mode==2 && (int(mask_scale)%2)))throw std::runtime_error("MK1_CRT_MASK_SCALE requires an integer; RGB-black requires 2 or 4");
