@@ -21,7 +21,6 @@
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
 #include "mk5_bezel.hpp"
-#include "mk5_color.hpp"
 #include "mk5_controls.hpp"
 #include "mk5_crt.hpp"
 #include "mk5_hud_8x.hpp"
@@ -39,6 +38,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -202,6 +202,11 @@ struct Mk5Window::Impl {
     uint64_t large_frames=0;
     // HDR (macOS EDR): the scene (BGRA8, the output's size) the passes draw into, the EDR pass, the emissive mask (R8, the
     // frame's size, ARCADE only). hdr_state: 0 off, 1 on, 2 no HDR display (auto), 3 no extended linear swap chain.
+    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false,large=false;};   // what prepare() made of a frame
+    // MK1_HIGH_REFRESH: the frame last drawn (its textures stay) and the display's cadence; repeats: presents of it again.
+    struct Last{SDL_GPUTexture* input=nullptr;Shown shown;unsigned w=0,h=0;bool over=false,lit=false,valid=false;} last;
+    bool high_refresh=false;unsigned display_hz=0;mk5timing::Cadence repeat_clock;uint64_t repeats=0,repeat_misses=0;
+    mk5timing::Stats acquire_timing,repeat_acquire_timing;   // the swap chain image's wait (Metal's nextDrawable), new frames and repeats
     bool hdr=false;int hdr_state=0;float headroom=1;SDL_GPUGraphicsPipeline* hdr_pipeline=nullptr;
     SDL_GPUTexture *scene=nullptr,*emissive_texture=nullptr;SDL_GPUTransferBuffer* emissive_upload=nullptr;
     unsigned scene_w=0,scene_h=0,emissive_w=0,emissive_h=0;
@@ -232,6 +237,10 @@ struct Mk5Window::Impl {
         // event pumps after it run that transition (~150 ms on this thread, the producer's), which emptied the audio
         // queue at the first frame and kept the session on the reserve an underrun restores.
         SDL_SyncWindow(window);SDL_PumpEvents();
+        // The display's rate for MK1_HIGH_REFRESH's repeats (mk5_window.cpp: at most 360 Hz; presentation only).
+        const SDL_DisplayMode* mode=SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+        display_hz=mode&&mode->refresh_rate>1?unsigned(std::lround(mode->refresh_rate)):60;
+        repeat_clock.interval=1000000000ull/std::min(360u,display_hz);
         // The shaders (a first session compiles them: ~0.8 s on an M4, then the system's cache) and the TV frame at the
         // window's size, here too: before the audio starts.
         try{
@@ -390,7 +399,7 @@ struct Mk5Window::Impl {
         if(hdr_pipeline){SDL_ReleaseGPUGraphicsPipeline(device,hdr_pipeline);hdr_pipeline=nullptr;}
         for(auto** t:{&scene,&emissive_texture}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
         if(emissive_upload){SDL_ReleaseGPUTransferBuffer(device,emissive_upload);emissive_upload=nullptr;}
-        scene_w=scene_h=emissive_w=emissive_h=0;
+        scene_w=scene_h=emissive_w=emissive_h=0;last.valid=false;
         for(auto*& p:scalefx_pipelines){if(p){SDL_ReleaseGPUGraphicsPipeline(device,p);p=nullptr;}}
         for(auto*& p:smaa_pipelines){if(p){SDL_ReleaseGPUGraphicsPipeline(device,p);p=nullptr;}}
         if(prefilter_pipeline){SDL_ReleaseGPUGraphicsPipeline(device,prefilter_pipeline);prefilter_pipeline=nullptr;}
@@ -454,7 +463,6 @@ struct Mk5Window::Impl {
     // leave the 4x picture), the HUD's and a chosen screen's text placed by the scanout's mask, the stage at 4x, then the
     // 8x fighters' tiles. Returns the frame's own picture (the fighters' underlay
     // where the frame has their layers: the chain and the 1x pass read it, as there).
-    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false,large=false;};
     Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
                   const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
         const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
@@ -698,13 +706,10 @@ struct Mk5Window::Impl {
         }
         SDL_GPUCommandBuffer* cmd=SDL_AcquireGPUCommandBuffer(device);if(!cmd)fail("command buffer");
         SDL_GPUTexture* target=nullptr;Uint32 tw=0,th=0;
+        const uint64_t asked=clock_ns();
         if(!SDL_AcquireGPUSwapchainTexture(cmd,window,&target,&tw,&th))fail("swapchain");
-        const bool wide=across*3!=down*4,framed=look.bezel&&!wide;   // the TV frame's glass is 4:3
-        if(hdr&&target&&tw&&th&&(tw!=scene_w||th!=scene_h||!scene)){
-            if(scene)SDL_ReleaseGPUTexture(device,scene);
-            scene=nullptr;scene=target_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,tw,th);scene_w=tw;scene_h=th;
-        }
-        if(target&&tw&&th&&framed&&(int(tw)!=tv.width||int(th)!=tv.height))prepare_bezel(tw,th);
+        if(frames>=60)acquire_timing.duration(clock_ns()-asked,frequency);
+        const bool framed=fit_output(target,tw,th);
         if(large_texture&&!large_cleared){   // a new 8x texture: zeros, before its first tiles
             SDL_GPUColorTargetInfo clear{};clear.texture=large_texture;clear.load_op=SDL_GPU_LOADOP_CLEAR;clear.store_op=SDL_GPU_STOREOP_STORE;
             clear.clear_color={0,0,0,0};SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd,&clear,1,nullptr));large_cleared=true;
@@ -741,7 +746,59 @@ struct Mk5Window::Impl {
         }
         SDL_EndGPUCopyPass(copy);
         if(!target||!tw||!th){++coalesced;if(!SDL_SubmitGPUCommandBuffer(cmd)){fail("submit");}return;}
-        SDL_GPUTexture* input=look.chain()?run_chain(cmd,w,h):texture;
+        last={look.chain()?run_chain(cmd,w,h):texture,shown,w,h,over,lit,true};
+        render(cmd,target,tw,th,framed);
+        ++displayed;repeat_clock.presented(clock_ns());
+        if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
+    }
+    // The producer's wait for its next frame. With MK1_HIGH_REFRESH the last frame is presented again at the display's
+    // cadence meanwhile (mk5_window.cpp's repeat_clock), but not within half a refresh of the deadline: the new frame's
+    // present finds a free image. A refresh without a free image waits a millisecond (nothing blocks on the swap chain).
+    void wait_until(uint64_t deadline){
+        const auto sleep=[](uint64_t until){std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(until)));};
+        while(high_refresh&&last.valid){
+            const uint64_t now=clock_ns();
+            if(now+repeat_clock.interval>=deadline)break;
+            if(!repeat_clock.due(now)){sleep(std::min(repeat_clock.next,deadline));continue;}
+            if(!repeat()){++repeat_misses;sleep(std::min(now+1000000,deadline));}
+        }
+        if(clock_ns()<deadline)sleep(deadline);
+    }
+    // The scene (HDR) and the TV frame at the output's size; whether the frame is drawn (its glass is 4:3).
+    bool fit_output(SDL_GPUTexture* target,Uint32 tw,Uint32 th){
+        const bool wide=across*3!=down*4,framed=look.bezel&&!wide;
+        if(hdr&&target&&tw&&th&&(tw!=scene_w||th!=scene_h||!scene)){
+            if(scene)SDL_ReleaseGPUTexture(device,scene);
+            scene=nullptr;scene=target_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,tw,th);scene_w=tw;scene_h=th;
+        }
+        if(target&&tw&&th&&framed&&(int(tw)!=tv.width||int(th)!=tv.height))prepare_bezel(tw,th);
+        return framed;
+    }
+    // MK1_HIGH_REFRESH (mk5_window.cpp draw(repeat)): the last frame presented again at the display's rate, from the
+    // textures it left (no upload, no chain); false when no image was free (nothing waits for one).
+    bool repeat(){
+        if(!last.valid||!main_pipeline)return false;
+        SDL_GPUCommandBuffer* cmd=SDL_AcquireGPUCommandBuffer(device);if(!cmd)fail("command buffer");
+        SDL_GPUTexture* target=nullptr;Uint32 tw=0,th=0;
+        const uint64_t asked=clock_ns();
+        if(!SDL_AcquireGPUSwapchainTexture(cmd,window,&target,&tw,&th))fail("swapchain");
+        if(frames>=60)repeat_acquire_timing.duration(clock_ns()-asked,frequency);
+        if(!target||!tw||!th){if(!SDL_SubmitGPUCommandBuffer(cmd)){fail("submit");}return false;}
+        const bool framed=fit_output(target,tw,th);
+        if(framed&&bezel_dirty){
+            SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(cmd);
+            copy_to(copy,bezel_upload,bezel_texture,unsigned(tv.width),unsigned(tv.height),false);bezel_dirty=false;SDL_EndGPUCopyPass(copy);
+        }
+        render(cmd,target,tw,th,framed);
+        ++displayed;++repeats;repeat_clock.presented(clock_ns());
+        if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
+        return true;
+    }
+    // draw_shaded's passes for the frame in `last`: the presentation pass over the game area, the training overlay, the TV
+    // frame, then (HDR) the EDR pass.
+    void render(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* target,Uint32 tw,Uint32 th,bool framed){
+        const unsigned w=last.w,h=last.h;const Shown& shown=last.shown;SDL_GPUTexture* input=last.input;
+        const bool wide=across*3!=down*4,over=last.over,lit=last.lit;
         // mk5_window.cpp's game area: a whole-line height under a CRT (not for a wide frame), Phosphor's raster, the glass
         // with a TV frame, then the integer scale; MK1_FILL stretches a wide frame over the surface.
         auto area=look.crt.phosphor()?mk5crt::phosphor_viewport(tw,th,h,across,down)
@@ -782,8 +839,6 @@ struct Mk5Window::Impl {
         }
         SDL_EndGPURenderPass(pass);
         if(hdr)edr_pass(cmd,target,tw,th,area,framed,lit);
-        ++displayed;
-        if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
     }
     // mk5_window.cpp draw's HDR pass, on EDR: paper white 1 (the system's SDR white), peak the headroom now (it follows
     // the display's brightness), the game picture's pixels (the scissor rule of validate_pixels) and the view the
@@ -791,7 +846,10 @@ struct Mk5Window::Impl {
     void edr_pass(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* target,Uint32 tw,Uint32 th,const mk5crt::Viewport& area,bool framed,bool lit){
         headroom=std::max(1.f,SDL_GetFloatProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT,1.f));
         const float curvature=look.crt.mode>=1&&look.crt.mode<=3?look.crt.curvature:0.f;   // mk5_window.cpp hdr_curvature
-        const float levels[16]={1.f,headroom,float(look.highlights)/100,look.color_mode==1?mk5color::arcade_decode(float(look.crt.mode)):0.f,
+        // mk5color::arcade_decode, the ARCADE curve's exponent: the bvm/pvm presets (modes 1-2) carry 2.2. Not included:
+        // mk5_color.hpp's HLSL text in a #define is refused by Ubuntu 22.04's g++ 11 (a raw string over lines in a macro).
+        const int mode=int(look.crt.mode);const float decode=mode==1||mode==2?2.2f:2.4f;
+        const float levels[16]={1.f,headroom,float(look.highlights)/100,look.color_mode==1?decode:0.f,
             std::ceil(area.x-.5f),std::ceil(area.y-.5f),std::floor(area.x+area.width),std::floor(area.y+area.height),float(framed),
             curvature,lit?float(emissive_w):0.f,lit?float(emissive_h):0.f,area.x,area.y,area.width,area.height};
         SDL_PushGPUFragmentUniformData(cmd,0,levels,sizeof levels);
@@ -872,7 +930,7 @@ struct Mk5Window::Impl {
                 ahead_low=reserve>=0&&reserve<50?ahead_low+1:0;
                 ahead_stopped=ahead_low>=8||(ahead_late>=4&&reserve>=0&&reserve<75);
             }
-            if(next_due>now){std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(next_due)));now=clock_ns();}
+            if(next_due>now){wait_until(next_due);now=clock_ns();}
             const bool output_clock=mk5audio::GameAudioUsesOutputClock();const int reserve=mk5audio::output_reserve_percent;
             next_due=mk5timing::ProducerDeadline(next_due,now,mk5timing::ProducerInterval(interval,output_clock,reserve),output_clock,reserve>=100);
         }
@@ -886,6 +944,7 @@ struct Mk5Window::Impl {
 Mk5Window::Mk5Window(bool,unsigned across,unsigned down):impl(std::make_unique<Impl>()){
     impl->across=across;impl->down=down;
     impl->fullscreen=flag("MK1_FULLSCREEN",true);impl->legacy_pacing=flag("MK1_DIAGNOSTIC_LEGACY_PACING",false);
+    impl->high_refresh=flag("MK1_HIGH_REFRESH",false);
     if(const char* text=std::getenv("MK1_CONTROLS");text&&*text&&(std::string(text).size()>=4096||!mk5controls::parse(text,impl->controls)))
         throw std::runtime_error("MK1_CONTROLS is invalid");
     impl->frequency=1000000000ull;impl->interval=(impl->frequency*146234+4000000)/8000000;
@@ -953,14 +1012,16 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"cas\":"<<(i.main_pipeline?i.look.cas:0)<<",\"bilateral\":"<<(i.main_pipeline?i.look.bilateral:0)
      <<",\"stage_frames\":"<<i.stage_frames<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
      <<",\"prepare_ms\":"<<i.prepare_timing.json()
+     <<",\"high_refresh\":"<<(i.high_refresh&&i.main_pipeline?"true":"false")<<",\"display_hz\":"<<i.display_hz<<",\"repeated_frames\":"<<i.repeats<<",\"repeat_misses\":"<<i.repeat_misses
+     <<",\"acquire_ms\":"<<i.acquire_timing.json()<<",\"repeat_acquire_ms\":"<<i.repeat_acquire_timing.json()
      <<",\"hdr\":\""<<std::array<const char*,4>{"off","on","no HDR display","no extended linear swap chain"}[size_t(i.hdr_state)]<<"\",\"hdr_headroom\":"<<i.headroom
      <<",\"hdr_highlights\":"<<i.look.highlights
      <<",\"fighters_8x_guard\":\""<<(!i.large_store?std::string("off"):std::array<const char*,4>{"on","testing@","stopped@","restored@"}[i.guard]+(i.guard?std::to_string(i.guard_at):std::string()))<<"\""
      <<",\"large_frames\":"<<i.large_frames<<",\"large_evicted\":"<<(i.large_store?i.large_store->Evicted():0)<<",\"fighter_waits\":"<<(i.large_store?i.large_store->FighterWaits():0)
      <<",\"off\":[\"scenery_8x\""<<(i.large_store&&i.main_pipeline?"":",\"fighters_8x\"")<<(i.main_pipeline?"":",\"backdrop\",\"hud_8x\",\"crt\",\"bezel\",\"scalefx\",\"smaa\",\"cas\",\"bilateral\"")
-     <<(i.hdr?"":",\"hdr\"")<<",\"high_refresh\""<<(i.hdr&&i.look.color_mode==1?"":",\"emissive\"")<<",\"graphics_validation\",\"work_sections\""
+     <<(i.hdr?"":",\"hdr\"")<<(i.high_refresh&&i.main_pipeline?"":",\"high_refresh\"")<<(i.hdr&&i.look.color_mode==1?"":",\"emissive\"")<<",\"graphics_validation\",\"work_sections\""
      <<"]"<<",\"bezel_image\":\""<<(i.look.bezel_image.empty()?std::string("none"):!i.main_pipeline||!i.look.bezel||i.across*3!=i.down*4?std::string("off"):i.bezel_refused.empty()?std::string("shown"):"refused: "+i.bezel_refused)<<"\""
-     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("the 8x scenery (off unless asked on Windows too), VRR and high refresh")
+     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("the 8x scenery (off unless asked on Windows too) and VRR")
                                             :"no game shaders: "+i.shader_error)<<"\"}";
     return s.str();
 }

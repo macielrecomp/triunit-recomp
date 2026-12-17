@@ -51,7 +51,7 @@ hardware (**ADSP-2105 DCS**, **6809** sound board, **YM2151**, **OKI ADPCM**).
 |---|---|
 | ⚙️ **Native, not emulated** | Each game's program becomes C++ compiled on your machine into an executable for your system (Windows, Linux or macOS). The board's hardware is modelled in the project's own C++. |
 | 🕹️ **Two editions per game** | *Arcade Original* keeps the arcade's image and audio; *Remastered* adds presentation options. Rules, timing, voices and effects are the same in both. |
-| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, CRT and scanline presets, ScaleFX, CAS, SMAA, VRR, high refresh and HDR10 (VRR and high refresh on Windows; HDR on Windows and macOS). |
+| 🖥️ **Modern display** | Widescreen 16:9 drawn by the game itself, CRT and scanline presets, ScaleFX, CAS, SMAA, VRR, high refresh and HDR10 (VRR on Windows; HDR on Windows and macOS). |
 | 🔊 **Studio sound** | Remastered masters the board's own sound in stereo, in real time: rebuilt treble, equalizer, stereo width and a short room. Nothing is replaced. |
 | 🎮 **Made to be played** | Save states, run-ahead (one frame less input lag), training mode with the game's own hit boxes, arcade sticks, your own music. |
 | 🔒 **Local and verifiable** | Nothing is downloaded. Every ROM file is checked against a manifest, and the generated output is checked against pinned digests. |
@@ -139,7 +139,7 @@ draws the picture from the same shaders as the Windows one: the filters (CRT,
 ScaleFX, CAS, SMAA, the bilateral filter), the TV frame, the Remastered stage
 at 4x, the HUD and text at 8x, Hi-Res Art (fighters at 8x) and your own TV frame
 picture, and on macOS HDR (EDR) with the glowing light of emissive parts. What it
-does not have yet: VRR and high refresh, and HDR on Linux. A frame picture that cannot be used leaves the
+does not have yet: VRR, and HDR on Linux. A frame picture that cannot be used leaves the
 frame drawn in code there, and the game's log says why.
 
 The Remastered edition was checked on a Mac (Apple M4); widescreen and the
@@ -423,8 +423,10 @@ On every system:
   of another shape.
 - The game draws in the monitor's own pixels under Windows display scaling.
 - On Linux and macOS the game window has V-Sync (mailbox when the system offers
-  it) and <kbd>Alt</kbd>+<kbd>Enter</kbd> between fullscreen and window; VRR and
-  high refresh are Windows only, and HDR is not on Linux yet.
+  it), high refresh, and <kbd>Alt</kbd>+<kbd>Enter</kbd> between fullscreen and
+  window; VRR is Windows only, and HDR is not on Linux yet. With V-Sync the
+  display already holds the last frame, so high refresh shows the same picture
+  there; it is kept for parity with Windows.
 
 ### Controls
 
@@ -708,7 +710,7 @@ Copy both before you start the game again: the next session replaces the log.
 
 | Planned | Status |
 |---------|--------|
-| **Linux and macOS: the rest of the Windows game window** | In progress ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). The filters, the TV frame, the Remastered pictures, Hi-Res Art and HDR on macOS are on SDL_GPU; VRR, high refresh and HDR on Linux are not yet. |
+| **Linux and macOS: the rest of the Windows game window** | In progress ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). The filters, the TV frame, the Remastered pictures, Hi-Res Art, high refresh and HDR on macOS are on SDL_GPU; VRR and HDR on Linux are not yet. |
 | **macOS on a Mac** | Not tested yet: the asset is built and started only by the CI. Logs and **Copy report** from Macs are welcome in [issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1). |
 
 Already shipped, most recent first: Linux and macOS versions (v0.35.0), with

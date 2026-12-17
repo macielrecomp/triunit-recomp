@@ -64,6 +64,17 @@ struct WaveOutSink::Impl {
    checked(AudioUnitSetProperty(unit,kAudioUnitProperty_SetRenderCallback,kAudioUnitScope_Input,0,&callback,sizeof(callback)),"render callback");
    checked(AudioUnitInitialize(unit),"initialize");
   }catch(...){AudioComponentInstanceDispose(unit);throw;}
+  std::clog<<"{\"audio_device\":\""<<device_name()<<"\"}\n";   // where the sound goes: the system's default output now
+ }
+ // The default output unit's device (it follows the system's default output), for the log; "" when it cannot be read.
+ std::string device_name()const{
+  AudioDeviceID device=0;UInt32 size=sizeof(device);
+  if(AudioUnitGetProperty(unit,kAudioOutputUnitProperty_CurrentDevice,kAudioUnitScope_Global,0,&device,&size)!=noErr)return "";
+  CFStringRef name=nullptr;size=sizeof(name);const AudioObjectPropertyAddress address{kAudioObjectPropertyName,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+  if(AudioObjectGetPropertyData(device,&address,0,nullptr,&size,&name)!=noErr||!name)return "";
+  char text[256]{};const bool ok=CFStringGetCString(name,text,sizeof text,kCFStringEncodingUTF8);CFRelease(name);
+  std::string out=ok?text:"";for(char& ch:out){if(ch=='"'||ch=='\\'||static_cast<unsigned char>(ch)<0x20)ch='\'';}
+  return out;
  }
  // The render thread: no lock, no allocation. A render the ring cannot fill plays silence for the rest.
  static OSStatus render(void* self,AudioUnitRenderActionFlags*,const AudioTimeStamp*,UInt32,UInt32 frames,AudioBufferList* io){

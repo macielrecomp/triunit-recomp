@@ -61,8 +61,8 @@ bool frameDue(mk5timing::Cadence& cadence,uint64_t now,unsigned fps){
 // The SDL loop's wait in ms: the delay, or less when the next frame is due sooner (left, in frameTicks). A minimized
 // window has no frame deadline and sleeps the whole delay, as MsgWaitForMultipleObjectsEx does on Windows; rounding a
 // far deadline up must not wrap to 0, which would spin the loop on a whole core.
-// The Windows game window (D3D12) has every display option; the SDL one (macOS, Linux) has no VRR and no high refresh,
-// and HDR on macOS alone (EDR: its paper white and peak are the system's).
+// The Windows game window (D3D12) has every display option; the SDL one (macOS, Linux) has no VRR (the sync row), and
+// HDR on macOS alone (EDR: its paper white and peak are the system's).
 #ifdef _WIN32
 constexpr bool windowsGameWindow=true;
 #else
@@ -1286,11 +1286,11 @@ struct App {
             r.push_back({runAheadControl,L"RUN-AHEAD",L"Shows the next frame: one frame less input lag. Off is the arcade.",rowToggle,onOff(L"1 FRAME"),draftControls.runAhead,true});
             r.push_back({trainingControl,L"TRAINING MODE",L"Shows each player's inputs and the game's hit boxes over the image.",rowToggle,onOff(),draftControls.training,true});
         }else r.push_back({230,L"LOGS",L"Opens the collection's logs folder: the launcher, the setup and every game.",rowButton,{L"OPEN LOGS"},0,true});
-        // What the SDL game window does not draw yet (mk5_window_sdl.cpp): sync and refresh, and HDR off macOS; on macOS
+        // What the SDL game window does not draw yet (mk5_window_sdl.cpp): the sync modes (VRR), and HDR off macOS; on macOS
         // HDR is EDR, whose paper white and peak are the system's (the values here stay for Windows).
         if(!windowsGameWindow&&category<=1)for(auto& row:r){
             const bool hdrRow=row.id==hdrMode||row.id==hdrPaper||row.id==hdrPeak||row.id==hdrHighlights;
-            if(row.id==250||row.id==251)row.text=L"WINDOWS ONLY FOR NOW: the macOS and Linux game window does not draw it yet.";
+            if(row.id==250)row.text=L"WINDOWS ONLY FOR NOW: the macOS and Linux game window has V-Sync alone.";
             else if(hdrRow&&!hdrGameWindow)row.text=L"WINDOWS AND MACOS ONLY FOR NOW: the Linux game window does not draw it yet.";
             else if(row.id==hdrMode)row.text=L"HDR (EDR) when macOS High Dynamic Range is on for this display; SDR otherwise.";
             else if(row.id==hdrPaper)row.text=L"MACOS: the system's SDR white (its brightness). This value is for Windows.";
