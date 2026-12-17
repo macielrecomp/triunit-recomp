@@ -11,6 +11,7 @@
 #include "mk5_sdl_input.hpp"
 #include "mk5_timing.hpp"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -54,7 +55,7 @@ struct Mk5Window::Impl {
     unsigned width=0,height=0;std::string present_mode="vsync";
     mk5controls::Config controls;mutable std::array<mk5controls::Socd,2> socd{};mutable unsigned pads=0;
     std::vector<Mk5Window::StateRequest> requests;
-    uint64_t frames=0,events=0,displayed=0,coalesced=0,late_frames=0;
+    uint64_t frames=0,events=0,displayed=0,coalesced=0,late_frames=0;unsigned hitch_lines=0;
     uint64_t frequency=0,interval=0,next_due=0,work_from=0;unsigned ahead_low=0,ahead_late=0;bool ahead_stopped=false;
     mk5timing::Stats producer_timing,work_timing;
     mk5training::History history;std::vector<uint32_t> overlay;
@@ -71,6 +72,10 @@ struct Mk5Window::Impl {
             if(!SDL_SetGPUSwapchainParameters(device,window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR,SDL_GPU_PRESENTMODE_MAILBOX))fail("present mode");
             present_mode="mailbox";
         }
+        // Show the window and finish its fullscreen transition here, before the game's audio starts: on macOS the first
+        // event pumps after it run that transition (~150 ms on this thread, the producer's), which emptied the audio
+        // queue at the first frame and kept the session on the reserve an underrun restores.
+        SDL_SyncWindow(window);SDL_PumpEvents();
     }
     ~Impl(){
         if(device){if(texture)SDL_ReleaseGPUTexture(device,texture);if(upload)SDL_ReleaseGPUTransferBuffer(device,upload);
@@ -143,9 +148,13 @@ struct Mk5Window::Impl {
         if(!running)return;
         if(!w||!h||pixels.size()!=size_t(w)*h)throw std::runtime_error("MK5 window requires complete RGB frame");
         if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
-        const uint64_t entry=clock_ns();
-        if(work_from&&frames>=60){work_timing.duration(entry-work_from,frequency);late_frames+=next_due&&entry>next_due;}
-        mk5audio::push_ticks.exchange(0);   // shortcut: the work sections (issue #28) are not measured here yet
+        const uint64_t entry=clock_ns(),audio=uint64_t(std::max<int64_t>(0,mk5audio::push_ticks.exchange(0)));
+        if(work_from&&frames>=60){work_timing.duration(entry-work_from,frequency);late_frames+=next_due&&entry>next_due;
+            // A frame over 25 ms, as mk5_window.cpp records it: work since the last present and, of it, the wait in the
+            // audio sink (a full queue). The other sections (issue #28) are not measured here yet.
+            if(hitch_lines<200&&entry-work_from>25000000ull){++hitch_lines;
+                std::fprintf(stderr,"{\"hitch_frame\":%llu,\"work_ms\":%.2f,\"audio\":%.2f}\n",static_cast<unsigned long long>(frames),
+                             double(entry-work_from)/1e6,double(audio)/1e6);}}
         if(!(legacy_pacing&&mk5audio::GameAudioUsesOutputClock())){
             // The native raster clock and the run-ahead guard of mk5_window.cpp's present_frame, in clock_ns.
             uint64_t now=clock_ns();
@@ -210,7 +219,7 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"gamepads_connected\":"<<i.pads<<",\"native_frame_ms\":18.27925"
      <<",\"run_ahead\":\""<<(!i.controls.runAhead?"off":i.ahead_stopped?"stopped":"on")<<"\""
      <<",\"audio_reserve_percent\":"<<mk5audio::output_reserve_percent.load()
-     <<",\"producer_intervals\":"<<i.producer_timing.json()<<",\"producer_work_ms\":"<<i.work_timing.json()<<",\"late_frames\":"<<i.late_frames
+     <<",\"producer_intervals\":"<<i.producer_timing.json()<<",\"producer_work_ms\":"<<i.work_timing.json()<<",\"late_frames\":"<<i.late_frames<<",\"hitch_lines\":"<<i.hitch_lines
      <<",\"submitted_frames\":"<<i.frames<<",\"displayed_frames\":"<<i.displayed<<",\"coalesced_host_frames\":"<<i.coalesced
      <<",\"filter\":\"nearest\",\"source_width\":"<<i.width<<",\"source_height\":"<<i.height
      <<",\"viewport_x\":"<<i.viewport[0]<<",\"viewport_y\":"<<i.viewport[1]<<",\"viewport_width\":"<<i.viewport[2]<<",\"viewport_height\":"<<i.viewport[3]

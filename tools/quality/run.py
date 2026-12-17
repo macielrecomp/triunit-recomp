@@ -159,7 +159,9 @@ COMPILE_ONLY = {"-c", "-S", "-E", "-M", "-MM", "-fsyntax-only"}
 # Empty on Windows, so the Windows commands stay as written. Only the games and the launcher use these.
 SDL3 = ROOT / "generated/tools" / f"sdl3-3.4.22-{SYSTEM}"
 PLATFORM_SOURCES = {} if SYSTEM == "windows" else {"native/src/mk5_window.cpp": "native/src/mk5_window_sdl.cpp",
-                                                   "native/src/mk5_audio_output.cpp": "native/src/mk5_audio_output_sdl.cpp",
+                                                   # macOS: the default output AudioUnit (mk5_audio_output_coreaudio.cpp says why not SDL's)
+                                                   "native/src/mk5_audio_output.cpp": "native/src/mk5_audio_output_coreaudio.cpp" if SYSTEM == "macos"
+                                                   else "native/src/mk5_audio_output_sdl.cpp",
                                                    "native/launcher/launcher_renderer.cpp": "native/launcher/launcher_renderer_sdl.cpp"}
 # stb_truetype.h (pinned commit, downloaded like the SDL3; the launcher's text from the system font) sits beside it.
 SDL_FLAGS = [] if SYSTEM == "windows" else ["-isystem", str(SDL3 / "include"), "-isystem", str(ROOT / "generated/tools/stb")]
@@ -618,6 +620,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         ("fighter-bicubic", ["native/tests/mk5_fighter_bicubic_tests.cpp"], [], []),
         ("audio-lifetime", ["native/tests/mk5_audio_lifetime_tests.cpp"], [], []),
         ("game-volume", ["native/tests/mk5_game_volume_tests.cpp"], [], []),
+        ("pcm-ring", ["native/tests/mk5_pcm_ring_tests.cpp"], ["-pthread"], []),
         ("host-gain", ["native/tests/host_gain_tests.cpp"], [], []),
         ("sinc-resampler", ["native/tests/sinc_resampler_tests.cpp"], [], []),
         ("studio-master", ["native/tests/studio_master_tests.cpp"], [], []),
