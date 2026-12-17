@@ -11,8 +11,9 @@
 // map and the places), from the same headers, on the game's thread (prepare_ms in the log).
 // The fighters at 8x too (MK1_FIGHTERS_8X, Hi-Res Art): their pictures read by mk5_large_store.hpp with SDL's PNG loader,
 // composed into tiles of an 8x texture of the frame, with mk5_window.cpp's guard for a session that runs late.
-// shortcut: a TV frame picture of the user's, HDR and the 8x scenery are not drawn yet (stages 3c-3 to 3d of the SDL_GPU
-// port); presentation_json lists them as off.
+// The TV frame is the one drawn in code or the user's own picture (MK1_BEZEL_IMAGE, mk5_user_bezel.hpp); a picture that
+// cannot be used leaves the drawn frame, and the log says why (on Windows the game stops).
+// shortcut: HDR and the 8x scenery are not drawn yet (stage 3d of the SDL_GPU port); presentation_json lists them as off.
 #include "mk5_window.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
@@ -28,6 +29,7 @@
 #include "mk5_smaa_shader.hpp"   // SMAA's area and search tables (the upstream LUTs)
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_timing.hpp"
+#include "mk5_user_bezel.hpp"
 #include "mk5_video.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -79,7 +81,7 @@ std::string env(const char* name){const char* v=std::getenv(name);return v?std::
 // The presentation settings of mk5_window.cpp (Impl::settings), read and checked as there.
 struct Look {
     mk5video::Sampling filter=mk5video::Sampling::nearest;unsigned scale_mode=0,scalefx=0,cas=0,bilateral=0;
-    mk5crt::Settings crt;bool bezel=true,fill=false,smaa=false,bezel_image=false;int color_mode=0,brightness=100;
+    mk5crt::Settings crt;bool bezel=true,fill=false,smaa=false;std::string bezel_image;int color_mode=0,brightness=100;
     void load(){
         const auto sampling=env("MK1_FILTER");const auto& names=mk5video::sampling_names;
         const auto found=std::find(names.begin(),names.end(),sampling);
@@ -103,7 +105,7 @@ struct Look {
         const auto light=env("MK1_BRIGHTNESS");
         if(!light.empty()&&light!="80"&&light!="90"&&light!="100"&&light!="110"&&light!="120")throw std::runtime_error("MK1_BRIGHTNESS must be 80, 90, 100, 110 or 120");
         brightness=light.empty()?100:std::stoi(light);
-        bezel_image=!env("MK1_BEZEL_IMAGE").empty();
+        bezel_image=env("MK1_BEZEL_IMAGE");
     }
     unsigned prefilter_passes()const{return unsigned(bilateral!=0)+unsigned(cas!=0);}
     bool chain()const{return scalefx||smaa||prefilter_passes();}
@@ -161,6 +163,7 @@ struct Mk5Window::Impl {
     SDL_GPUTexture *overlay_texture=nullptr,*bezel_texture=nullptr;std::array<SDL_GPUTexture*,6> standins{};bool standins_ready=false;
     SDL_GPUTransferBuffer *overlay_upload=nullptr,*bezel_upload=nullptr;unsigned overlay_w=0,overlay_h=0;
     mk5bezel::Tv tv;std::vector<uint32_t> bezel_pixels;bool bezel_dirty=false;
+    std::shared_ptr<mk5presentation::LargeFighter> user_frame;std::string bezel_refused;   // the user's picture, read once; why it is not shown
     // The chain before the presentation pass (mk5_window.cpp draw): ScaleFX's five passes (1x RGBA32F, the last BGRA8 at
     // 3x), SMAA's three at the scaled size (edges RG8, weights RGBA8, the blend BGRA8), then the prefilters (BGRA8).
     std::array<SDL_GPUGraphicsPipeline*,5> scalefx_pipelines{};std::array<SDL_GPUGraphicsPipeline*,3> smaa_pipelines{};
@@ -320,14 +323,27 @@ struct Mk5Window::Impl {
         SDL_GPUTransferBufferCreateInfo b{};b.usage=SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;b.size=Uint32(bytes);
         auto* made=SDL_CreateGPUTransferBuffer(device,&b);if(!made){fail("upload buffer");}return made;
     }
-    // The TV frame at the output size, drawn in code (mk5_bezel.hpp) on every core, as mk5_window.cpp's load_bezel.
-    // shortcut: the user's own frame (MK1_BEZEL_IMAGE, a PNG) needs a PNG reader off Windows; the built-in one shows.
+    // The TV frame at the output size: the user's own picture (MK1_BEZEL_IMAGE, mk5_window.cpp's load_user_bezel), else
+    // the one drawn in code (mk5_bezel.hpp) on every core, as mk5_window.cpp's load_bezel.
     void prepare_bezel(unsigned w,unsigned h){
-        tv=mk5bezel::tv_layout(int(w),int(h));bezel_pixels.assign(size_t(w)*h,0);
-        const int workers=int(std::max(1u,std::thread::hardware_concurrency()));std::vector<std::thread> threads;
-        for(int k=0;k<workers;++k)threads.emplace_back([&,k]{
-            for(int y=k;y<tv.height;y+=workers)for(int x=0;x<tv.width;++x)bezel_pixels[size_t(y)*w+size_t(x)]=mk5bezel::tv_pixel(tv,x,y);});
-        for(auto& thread:threads)thread.join();
+        tv=mk5bezel::tv_layout(int(w),int(h));bezel_pixels.clear();
+        if(!look.bezel_image.empty()&&bezel_refused.empty()){
+            try{
+                if(!user_frame){user_frame=read_png(std::filesystem::u8path(look.bezel_image));}
+                if(!user_frame){throw std::runtime_error(std::string("custom frame image unreadable: ")+SDL_GetError());}
+                bezel_pixels=mk5bezel::UserBezel(user_frame->pixels,user_frame->width,user_frame->height,tv);
+            }catch(const std::exception& error){
+                bezel_refused=error.what();user_frame.reset();tv=mk5bezel::tv_layout(int(w),int(h));bezel_pixels.clear();
+                for(char& ch:bezel_refused)if(ch=='"'||ch=='\\'||static_cast<unsigned char>(ch)<0x20)ch='\'';   // into presentation_json as it is
+            }
+        }
+        if(bezel_pixels.empty()){
+            bezel_pixels.assign(size_t(w)*h,0);
+            const int workers=int(std::max(1u,std::thread::hardware_concurrency()));std::vector<std::thread> threads;
+            for(int k=0;k<workers;++k)threads.emplace_back([&,k]{
+                for(int y=k;y<tv.height;y+=workers)for(int x=0;x<tv.width;++x)bezel_pixels[size_t(y)*w+size_t(x)]=mk5bezel::tv_pixel(tv,x,y);});
+            for(auto& thread:threads)thread.join();
+        }
         if(bezel_texture)SDL_ReleaseGPUTexture(device,bezel_texture);
         if(bezel_upload)SDL_ReleaseGPUTransferBuffer(device,bezel_upload);
         bezel_texture=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"TV frame");bezel_upload=upload_of(bezel_pixels.size()*4);
@@ -864,8 +880,8 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"large_frames\":"<<i.large_frames<<",\"large_evicted\":"<<(i.large_store?i.large_store->Evicted():0)<<",\"fighter_waits\":"<<(i.large_store?i.large_store->FighterWaits():0)
      <<",\"off\":[\"scenery_8x\""<<(i.large_store&&i.main_pipeline?"":",\"fighters_8x\"")<<(i.main_pipeline?"":",\"backdrop\",\"hud_8x\",\"crt\",\"bezel\",\"scalefx\",\"smaa\",\"cas\",\"bilateral\"")
      <<",\"hdr\",\"high_refresh\",\"emissive\",\"graphics_validation\",\"work_sections\""
-     <<(i.main_pipeline&&i.look.bezel_image?",\"bezel_image\"":"")<<"]"
-     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("stages 3a-3c2 of the SDL_GPU port: the 8x scenery, a frame picture and HDR come later")
+     <<"]"<<",\"bezel_image\":\""<<(i.look.bezel_image.empty()?std::string("none"):!i.main_pipeline||!i.look.bezel||i.across*3!=i.down*4?std::string("off"):i.bezel_refused.empty()?std::string("shown"):"refused: "+i.bezel_refused)<<"\""
+     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("stages 3a-3c of the SDL_GPU port: the 8x scenery and HDR come later")
                                             :"no game shaders: "+i.shader_error)<<"\"}";
     return s.str();
 }

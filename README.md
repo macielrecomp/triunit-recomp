@@ -137,12 +137,10 @@ The setup checks each compiled game as on Windows (the
 The Linux and macOS game window (SDL_GPU: Metal on macOS, Vulkan on Linux)
 draws the picture from the same shaders as the Windows one: the filters (CRT,
 ScaleFX, CAS, SMAA, the bilateral filter), the TV frame, the Remastered stage
-at 4x, the HUD and text at 8x, and Hi-Res Art (fighters at 8x). What it does not
-have yet:
-
-- HDR10, VRR and high refresh, and with them the light of emissive parts;
-- a TV frame picture of your own (`custom_bezel/<game>/bezel.png`): the frame
-  drawn in code shows instead.
+at 4x, the HUD and text at 8x, Hi-Res Art (fighters at 8x) and your own TV frame
+picture. What it does not have yet: HDR10, VRR and high refresh, and with them
+the light of emissive parts. A frame picture that cannot be used leaves the
+frame drawn in code there, and the game's log says why.
 
 The Remastered edition was checked on a Mac (Apple M4); widescreen and the
 Linux game window with the Remastered pictures have not been checked on a
@@ -396,7 +394,7 @@ on macOS (Apple silicon); on Linux they run on the processor, far slower.
 
 ### Video filters and scaling
 
-On every system (your own TV frame picture: Windows only for now):
+On every system:
 
 | Area | Options |
 |------|---------|
