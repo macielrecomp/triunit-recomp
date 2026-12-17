@@ -5,7 +5,8 @@ Weights are the upstream Real-ESRGAN release files, which the user provides (the
 inside a zip: it is read by an unpickler that accepts only tensors and ordered dictionaries, so no code from the file
 runs. The graph is built here from the weights; float32 only (float16 moved the result by up to 3/255).
 
-Needs numpy, onnx and onnxruntime (onnxruntime-directml uses the GPU; the CPU package works, about 60 times slower).
+Needs numpy, onnx and onnxruntime: onnxruntime-directml uses the GPU on Windows, the macOS onnxruntime uses Core ML (Net);
+the CPU alone works, about 60 times slower than DirectML.
 """
 import hashlib, io, pickle, threading, zipfile
 from pathlib import Path
@@ -81,14 +82,26 @@ def graph(p):
     return model.SerializeToString()
 
 
+# Core ML runs the graph as an ML Program on the CPU and the GPU: float32 there, within 0.003/255 of the CPU alone on an
+# M4 and 5-6 times faster (the large network, a 112 x 64 pose: 1536 ms on the CPU, 319 ms). Its older NeuralNetwork format
+# runs float16 on the GPU and moved the result by 5.4/255; the Neural Engine (ALL) computes in float16 when it takes a part.
+COREML = ('CoreMLExecutionProvider', {'ModelFormat': 'MLProgram', 'MLComputeUnits': 'CPUAndGPU'})
+
+
+def providers(available):
+    """The session's providers, the GPU's first: DirectML (Windows), Core ML (macOS), then the CPU."""
+    wanted = [name for name in ('DmlExecutionProvider',) if name in available]
+    if not wanted and COREML[0] in available: wanted.append(COREML)
+    return wanted + [name for name in ('CPUExecutionProvider',) if name in available]
+
+
 class Net:
     """A network as a function: picture (h x w x 3, float32 0..1) -> 4x picture; several pictures of one size -> a list of
     them, in one run. Threads may share it (GPU)."""
     def __init__(self, params):
         import onnxruntime as ort
         options = ort.SessionOptions(); options.log_severity_level = 3
-        wanted = [name for name in ('DmlExecutionProvider', 'CPUExecutionProvider') if name in ort.get_available_providers()]
-        self.session = ort.InferenceSession(graph(params), options, providers=wanted)
+        self.session = ort.InferenceSession(graph(params), options, providers=providers(ort.get_available_providers()))
     def __call__(self, *pictures):
         x = np.stack([np.pad(p, ((PAD, PAD), (PAD, PAD), (0, 0)), mode='edge') for p in pictures]).transpose(0, 3, 1, 2).astype(np.float32)
         with GPU: y = self.session.run(None, {'x': x})[0].transpose(0, 2, 3, 1)

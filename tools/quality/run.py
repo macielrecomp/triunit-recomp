@@ -621,6 +621,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         ("audio-lifetime", ["native/tests/mk5_audio_lifetime_tests.cpp"], [], []),
         ("game-volume", ["native/tests/mk5_game_volume_tests.cpp"], [], []),
         ("pcm-ring", ["native/tests/mk5_pcm_ring_tests.cpp"], ["-pthread"], []),
+        ("large-store", ["native/tests/mk5_large_store_tests.cpp"], ["-pthread"], []),
         ("crt-settings", ["native/tests/mk5_crt_settings_tests.cpp"], [], []),
         ("host-gain", ["native/tests/host_gain_tests.cpp"], [], []),
         ("sinc-resampler", ["native/tests/sinc_resampler_tests.cpp"], [], []),

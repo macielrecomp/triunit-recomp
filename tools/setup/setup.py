@@ -96,7 +96,7 @@ def classify(error,step):
     if isinstance(error,SetupError):return error
     if not isinstance(error,Exception) and not (isinstance(error,SystemExit) and isinstance(error.code,str)):return error
     text=str(error).strip()
-    if step=='python':return SetupError('python_version',text,'Then prepare again; in a terminal: py -3.13 tools/setup/setup.py --fighters-8x')   # provide.PYTHONS
+    if step=='python':return SetupError('python_version',text,'Then prepare again; in a terminal: '+('py -3.13' if os.name=='nt' else 'python3.13')+' tools/setup/setup.py --fighters-8x')   # provide.PYTHONS
     if isinstance(error,OSError) and (error.errno==28 or getattr(error,'winerror',None) in (39,112)):
         return SetupError('disk_full','The disk is full.',DISK_HINT,text)
     if step=='verify':

@@ -174,8 +174,9 @@ The Windows asset has neither.
 - Python packages of that optional step, installed from PyPI into the user's
   own environment (`fighters_8x/python`) and not distributed here: NumPy and
   SciPy (BSD-3-Clause), Pillow (MIT-CMU), ONNX (Apache-2.0) and ONNX Runtime
-  with DirectML (MIT; the DirectML library it carries has Microsoft's own
-  terms). Their licenses apply to those installations.
+  (MIT): with DirectML on Windows (the DirectML library it carries has
+  Microsoft's own terms), the PyPI build elsewhere (on macOS it uses the
+  system's Core ML). Their licenses apply to those installations.
 
 ## Toolchain and Python
 

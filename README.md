@@ -134,18 +134,19 @@ works and is reported as not tested.
 The setup checks each compiled game as on Windows (the
 [self-check](#build-a-game-from-the-command-line), step 7).
 
-What this first Linux and macOS release does not have yet: the game window
-shows the game's own frame, scaled with sharp pixels at the game's aspect.
-Everything the Windows window adds on the GPU is off:
+The Linux and macOS game window (SDL_GPU: Metal on macOS, Vulkan on Linux)
+draws the picture from the same shaders as the Windows one: the filters (CRT,
+ScaleFX, CAS, SMAA, the bilateral filter), the TV frame, the Remastered stage
+at 4x, the HUD and text at 8x, and Hi-Res Art (fighters at 8x). What it does not
+have yet:
 
-- the filters (CRT, ScaleFX, CAS, SMAA, the bilateral filter), the TV frame,
-  HDR10, VRR and high refresh;
-- the Remastered picture work: the smooth scaling of the scenery, the stage
-  looks, the HUD and text at 8x, and the light of emissive parts;
-- Hi-Res Art (fighters at 8x), which needs DirectML.
+- HDR10, VRR and high refresh, and with them the light of emissive parts;
+- a TV frame picture of your own (`custom_bezel/<game>/bezel.png`): the frame
+  drawn in code shows instead.
 
-The Remastered edition and widescreen have not been checked in a game window
-outside Windows yet.
+The Remastered edition was checked on a Mac (Apple M4); widescreen and the
+Linux game window with the Remastered pictures have not been checked on a
+desktop yet.
 
 > [!WARNING]
 > **macOS was not tested on a Mac** before this release. The asset is built and
@@ -195,12 +196,13 @@ The digests that the generated output must reproduce are in
 | Widescreen 16:9 (Remastered) | ✅ | ✅ | ✅ |
 | Floor blood that stays (Remastered) | ✅ | ✅ | ✅ |
 | Light behind the Dead Pool's air vents (Remastered) | — | ✅ | — |
-| Stage looks (Remastered; Windows) | ✅ | ✅ | ✅ |
-| HUD and text at 8x (Remastered; Windows) | ✅ | ✅ | ✅ |
+| Stage looks (Remastered) | ✅ | ✅ | ✅ |
+| HUD and text at 8x (Remastered) | ✅ | ✅ | ✅ |
 | Glowing light in HDR10 (Windows) | ✅ | ✅ | ✅ |
-| Hi-Res Art: fighters at 8x (Remastered, optional; Windows) | ✅ | ✅ | ✅ |
+| Hi-Res Art: fighters at 8x (Remastered, optional) | ✅ | ✅ | ✅ |
 | Studio sound in stereo (Remastered) | ✅ | ✅ | ✅ |
-| Video filters, CRT presets, TV frame, VRR, HDR10 (Windows) | ✅ | ✅ | ✅ |
+| Video filters, CRT presets, TV frame | ✅ | ✅ | ✅ |
+| VRR, HDR10 (Windows) | ✅ | ✅ | ✅ |
 | Save states, run-ahead, training mode | ✅ | ✅ | ✅ |
 | Your own music (Remastered) | ✅ | ✅ | — |
 | Arcade adjustments (difficulty, coinage, free play, reset high scores) | ✅ | ✅ | ✅ |
@@ -356,12 +358,14 @@ arcade's own pixels: the mean of each 8x8 block is the original pixel, and no
 value leaves the range of that pixel's neighbourhood. The networks only choose
 where an outline passes inside each original pixel; they cannot add a shape or
 a colour. It is a presentation layer: the game's state, rules and timing do
-not change. Windows only: it needs DirectML.
+not change. The networks run on the GPU through DirectML on Windows and Core ML
+on macOS (Apple silicon); on Linux they run on the processor, far slower.
 
 - **The game never runs a network.** A pose without a picture is drawn as
   before and left in `fighters_8x/<game>/pending`. While no game is running,
   the app draws the pending poses in the background (about 1 second a pose
-  on the GPU it was measured on, far longer without one); the game shows a
+  on the Windows GPU it was measured on, about 3.5 seconds on an Apple M4, far
+  longer without a GPU); the game shows a
   pose at 8x from the next session on. The poses seen in the most frames of
   your sessions are drawn first, so what you play most turns 8x soonest, and
   the queue starts with the game selected in the app. A pose the game showed
@@ -392,8 +396,7 @@ not change. Windows only: it needs DirectML.
 
 ### Video filters and scaling
 
-On Windows (the Linux and macOS game window shows sharp pixels at the game's
-aspect):
+On every system (your own TV frame picture: Windows only for now):
 
 | Area | Options |
 |------|---------|

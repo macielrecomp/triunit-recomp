@@ -18,6 +18,7 @@
 #include <climits>
 #include <cwctype>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -392,6 +393,20 @@ void refreshPath(){
  if(added&&path.size()<32760)SetEnvironmentVariableW(L"PATH",path.c_str());
 #endif   // Linux and macOS: the PATH this process got
 }
+#ifndef _WIN32
+// The first file of each name on PATH (absolute folders only), quoted.
+std::vector<std::wstring> onPath(std::initializer_list<const char*> names){
+ std::vector<std::wstring> out;const char* list=getenv("PATH");
+ for(const char* name:names)
+  for(std::string rest=list?list:"";;){
+   const auto end=rest.find(':');const auto folder=rest.substr(0,end);
+   if(!folder.empty()&&folder[0]=='/'&&access((folder+"/"+name).c_str(),X_OK)==0){out.push_back(quote(fs::path(folder+"/"+name).wstring()));break;}
+   if(end==std::string::npos)break;
+   rest.erase(0,end+1);
+  }
+ return out;
+}
+#endif
 // The user's Python (never the launcher or working folder): python.exe, then the py launcher, on PATH; then the Pythons
 // registered by their installers (PEP 514), newest first. Issue #33: python.org installs without "Add to PATH" and
 // without the py launcher, or a PATH whose python.exe is the Microsoft Store alias, left no candidate that runs.
@@ -429,21 +444,29 @@ std::vector<std::wstring> interpreters(){
  return out;
 #else
  // Linux and macOS: python3, then python, on PATH; absolute, so neither the launcher's nor the working folder is searched.
- std::vector<std::wstring> out;const char* list=getenv("PATH");
- for(const char* name:{"python3","python"})
-  for(std::string rest=list?list:"";;){
-   const auto end=rest.find(':');const auto folder=rest.substr(0,end);
-   if(!folder.empty()&&folder[0]=='/'&&access((folder+"/"+name).c_str(),X_OK)==0){out.push_back(quote(fs::path(folder+"/"+name).wstring()));break;}
-   if(end==std::string::npos)break;
-   rest.erase(0,end+1);
-  }
- return out;
+ return onPath({"python3","python"});
+#endif
+}
+// Hi-Res Art's setup runs with a Python its fixed packages exist for (provide.py PYTHONS): off Windows, python3.13 or
+// python3.12 on PATH when there is one (python3 is often newer), else the setup's own, which then says what to install.
+std::wstring artInterpreter(const std::wstring& setup){
+#ifndef _WIN32
+ if(const auto found=onPath({"python3.13","python3.12"});!found.empty())return found.front();
+#endif
+ return setup;
+}
+// The interpreter of the environment tools/setup/setup.py --fighters-8x makes (provide.py venv_python).
+fs::path ownPython(const fs::path& root){
+#ifdef _WIN32
+ return fightersFolder(root)/L"python/Scripts/python.exe";
+#else
+ return fightersFolder(root)/L"python/bin/python";
 #endif
 }
 // The 8x fighter tool's Python: the one tools/setup/setup.py --fighters-8x made with the tool's packages, else the first on
 // PATH, which may lack them (the run then fails and the note says so).
 std::wstring fightersPython(const fs::path& root){
- const auto own=fightersFolder(root)/L"python/Scripts/python.exe";
+ const auto own=ownPython(root);
  try{if(ordinary(own))return quote(own.wstring());}catch(...){}
  const auto found=interpreters();return found.empty()?std::wstring():found.front();
 }
@@ -654,7 +677,7 @@ bool Backend::prepareArt(){
  return queueSetup(artJob,false);
 }
 bool Backend::artReady()const{
- try{return fighterNetworksPresent(root_)&&ordinary(fightersFolder(root_)/L"python/Scripts/python.exe");}catch(...){return false;}
+ try{return fighterNetworksPresent(root_)&&ordinary(ownPython(root_));}catch(...){return false;}
 }
 void Backend::checkRequirements(){
  if(activeSetup_.game==-1&&setupProcess_)return;
@@ -705,10 +728,10 @@ void Backend::startSetupJob(SetupJob job){
  if(!art){unlinked(game.folder);if(!fs::is_directory(game.folder))throw std::runtime_error("ROM folder not found");}
  const auto progress=setupProgress(root_,size_t(job.game));unlinked(progress);DeleteFileW(progress.c_str());
  // Hi-Res Art: the 8x drawing stops while its environment (fighters_8x/python) is made; drawFighters waits for the end.
- // shortcut: it runs with the setup's Python (the first >= 3.12); with a newer one first on PATH and 3.13 only behind py.exe
- // the run asks to install 3.13; try py -3.13 / -3.12 here if users meet it.
+ // shortcut (Windows): it runs with the setup's Python (the first >= 3.12); with a newer one first on PATH and 3.13 only
+ // behind py.exe the run asks to install 3.13; try py -3.13 / -3.12 here if users meet it.
  if(art&&!job.verify)stopFighters();
- std::wstring command=art?interpreter_+L" -I "+script+L" --fighters-8x --progress "+quote(progress.wstring())+(job.verify?L"":L" --accept-download"):
+ std::wstring command=art?artInterpreter(interpreter_)+L" -I "+script+L" --fighters-8x --progress "+quote(progress.wstring())+(job.verify?L"":L" --accept-download"):
                       interpreter_+L" -I "+script+L" --game "+compatibleGames[size_t(job.game)].setupId+L" --roms "+
                       quote(game.folder.wstring())+L" --progress "+quote(progress.wstring())+(job.verify?L" --verify-only":L"");
  setupProcess_=spawnSetup(root_,command,setupLog(job.game),setupLog(job.game),setupJob_);

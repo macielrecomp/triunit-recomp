@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy import ndimage
-from tools.remaster import faithful, sprites
+from tools.remaster import faithful, networks, sprites
 
 
 class Exchange(unittest.TestCase):
@@ -106,6 +106,16 @@ class Exchange(unittest.TestCase):
             self.assertGreater(np.abs(part - full).mean(), 1e-4)                                              # and it is another picture
         with self.assertRaises(ValueError): sprites.convert('.', enlarge, enlarge, 1.5)
 
+
+
+class Providers(unittest.TestCase):
+    def test_the_gpu_runtime_comes_first_and_core_ml_runs_float32(self):
+        self.assertEqual(networks.providers(['DmlExecutionProvider', 'CoreMLExecutionProvider', 'CPUExecutionProvider']),
+                         ['DmlExecutionProvider', 'CPUExecutionProvider'])
+        self.assertEqual(networks.providers(['CoreMLExecutionProvider', 'AzureExecutionProvider', 'CPUExecutionProvider']),
+                         [networks.COREML, 'CPUExecutionProvider'])
+        self.assertEqual(networks.COREML[1], {'ModelFormat': 'MLProgram', 'MLComputeUnits': 'CPUAndGPU'})   # not NeuralNetwork, not ALL
+        self.assertEqual(networks.providers(['CPUExecutionProvider']), ['CPUExecutionProvider'])
 
 if __name__ == '__main__':
     unittest.main()

@@ -316,9 +316,9 @@ class FightersTests(unittest.TestCase):
             with mock.patch.object(provide,'PYTHONS',((3,0),)),self.assertRaises(SystemExit):provide.provide(folder,lambda _:'YES',ran.append,fetch)   # a Python the fixed versions do not exist for
             self.assertEqual(provide.provide(folder,lambda _:'yes',ran.append,fetch),1)          # only YES is a yes
             self.assertEqual((ran,asked,folder.exists()),([],[],False))
-            self.assertIn(provide.ORIGIN+'v0.1.0/large.pth',said.getvalue());self.assertIn('onnxruntime-directml',said.getvalue())
+            self.assertIn(provide.ORIGIN+'v0.1.0/large.pth',said.getvalue());self.assertIn(provide.RUNTIME,said.getvalue())
             self.assertEqual(provide.provide(folder,lambda _:'YES',lambda command,check:ran.append(command),fetch),0)
-            self.assertEqual([c[1:3] for c in ran],[['-m','venv'],['-m','pip']]);self.assertEqual(ran[1][0],str(folder/'python'/'Scripts'/'python.exe'))
+            self.assertEqual([c[1:3] for c in ran],[['-m','venv'],['-m','pip']]);self.assertEqual(ran[1][0],str(provide.venv_python(folder/'python')))
             self.assertEqual(sorted(p.name for p in folder.iterdir()),['large.pth','light.pth']);self.assertEqual(len(asked),2)
             self.assertEqual(provide.provide(folder,lambda _:'YES',lambda command,check:None,fetch),0)
             self.assertEqual(len(asked),2)                                                       # files with the right SHA-256 are not fetched again
@@ -326,6 +326,13 @@ class FightersTests(unittest.TestCase):
             with self.assertRaises(SystemExit):provide.provide(folder,lambda _:'YES',lambda command,check:None,fetch)
             self.assertEqual(sorted(p.name for p in folder.iterdir()),['large.pth','light.pth'])   # a wrong download is not kept, nor its partial file
             self.assertEqual((folder/'large.pth').read_bytes(),b'damaged')
+
+    def test_the_runtime_and_the_interpreter_are_this_system_s(self):
+        from tools.remaster import provide
+        self.assertIn(provide.RUNTIME,provide.PACKAGES)
+        self.assertEqual(provide.RUNTIME,'onnxruntime-directml==1.24.4' if os.name=='nt' else 'onnxruntime==1.24.4')
+        self.assertEqual(provide.venv_python(Path('v'),windows=True),Path('v/Scripts/python.exe'))
+        self.assertEqual(provide.venv_python(Path('v'),windows=False),Path('v/bin/python'))
 
     def test_the_launcher_shows_the_lines_the_terminal_prints(self):
         # One source: the lines go to the terminal and, in the progress file, to the launcher's PREPARE HI-RES ART.

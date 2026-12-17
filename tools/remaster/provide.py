@@ -6,23 +6,31 @@ None of it is in this repository or its releases. The command says what it will 
 after the user types YES, or with --accept-download: the launcher's prepare button shows the same lines (the --progress
 file) and runs it so after its CONFIRM:
   fighters_8x/python/   a virtual environment of this Python with PACKAGES, from PyPI; the launcher runs the tool with it
+                        (venv_python: Scripts/python.exe on Windows, bin/python elsewhere)
   fighters_8x/<file>    the two Real-ESRGAN weight files, from their author's release pages (ORIGIN); a file is kept only
                         when its SHA-256 is the one in WEIGHTS, and one already there with it is not fetched again
 The author's repository gives a licence for the code (BSD 3-Clause) and none for the weight files: THIRD_PARTY_NOTICES.md.
 Standard library only: this runs before the packages exist.
 """
-import hashlib, subprocess, sys, urllib.request
+import hashlib, os, subprocess, sys, urllib.request
 from pathlib import Path
 
 WEIGHTS = {'large': ('RealESRGAN_x4plus.pth', '4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1'),
            'light': ('realesr-general-x4v3.pth', '8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292')}
 ORIGIN = 'https://github.com/xinntao/Real-ESRGAN/releases/download/'
 RELEASE = {'large': 'v0.1.0', 'light': 'v0.2.5.0'}
-# The versions the pictures were approved with (29/11/2026, Python 3.13); onnxruntime-directml runs the networks on the GPU.
-PACKAGES = ('numpy==2.2.3', 'scipy==1.18.1', 'pillow==11.1.0', 'onnx==1.23.2', 'onnxruntime-directml==1.24.4')
+# The versions the pictures were approved with (29/11/2026, Python 3.13). The network runtime is the one with this system's
+# GPU: onnxruntime-directml on Windows; elsewhere onnxruntime, whose macOS build has Core ML (networks.py Net).
+RUNTIME = 'onnxruntime-directml==1.24.4' if os.name == 'nt' else 'onnxruntime==1.24.4'
+PACKAGES = ('numpy==2.2.3', 'scipy==1.18.1', 'pillow==11.1.0', 'onnx==1.23.2', RUNTIME)
 PYTHONS = ((3, 12), (3, 13))   # the Pythons PyPI has every one of those versions for (3.14 has no numpy 2.2.3)
 # The name the user reads (launcher_backend.hpp artName, the same); fighters_8x/, the fighters8x key and MK1_FIGHTERS_8X keep theirs.
 NAME = 'Hi-Res Art'
+
+
+def venv_python(python, windows=os.name == 'nt'):
+    """The interpreter of the virtual environment at `python` (the folder venv made)."""
+    return python / 'Scripts' / 'python.exe' if windows else python / 'bin' / 'python'
 
 
 def sha256(path):
@@ -56,8 +64,9 @@ def provide(folder, accept=input, run=subprocess.run, fetch=urllib.request.urlop
     if answer.strip() != 'YES': print('Nothing was fetched.'); report(state='declined'); return 1
     folder.mkdir(parents=True, exist_ok=True)
     report('packages')
-    run([sys.executable, '-m', 'venv', str(python)], check=True)
-    run([str(python / 'Scripts' / 'python.exe'), '-m', 'pip', 'install', '--disable-pip-version-check', *PACKAGES], check=True)
+    # Copies, not links, off Windows: the launcher runs no file reached through a link (launcher_backend.cpp unlinked).
+    run([sys.executable, '-m', 'venv', *([] if os.name == 'nt' else ['--copies']), str(python)], check=True)
+    run([str(venv_python(python)), '-m', 'pip', 'install', '--disable-pip-version-check', *PACKAGES], check=True)
     report('weights')
     for done, (name, sha, url) in enumerate(missing):
         report(units=dict(done=done, total=len(missing)))

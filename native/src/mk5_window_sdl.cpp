@@ -9,8 +9,10 @@
 // And the Remastered pictures of mk5_window.cpp's prepare_frame and upload: the stage at 4x (the backdrop's bicubic, the
 // fighters' layers composed at 4x, MK1's stars) and the HUD's and a chosen screen's text at 8x (the atlas, the writers'
 // map and the places), from the same headers, on the game's thread (prepare_ms in the log).
-// shortcut: a TV frame picture of the user's, HDR, the 8x fighters (Hi-Res Art) and the 8x scenery are not drawn yet
-// (stages 3c-2 to 3d of the SDL_GPU port); presentation_json lists them as off.
+// The fighters at 8x too (MK1_FIGHTERS_8X, Hi-Res Art): their pictures read by mk5_large_store.hpp with SDL's PNG loader,
+// composed into tiles of an 8x texture of the frame, with mk5_window.cpp's guard for a session that runs late.
+// shortcut: a TV frame picture of the user's, HDR and the 8x scenery are not drawn yet (stages 3c-3 to 3d of the SDL_GPU
+// port); presentation_json lists them as off.
 #include "mk5_window.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
@@ -18,6 +20,7 @@
 #include "mk5_controls.hpp"
 #include "mk5_crt.hpp"
 #include "mk5_hud_8x.hpp"
+#include "mk5_large_store.hpp"
 #include "mk5_look.hpp"
 #include "mk5_look23.hpp"
 #include "mk5_pieces_8x.hpp"
@@ -119,6 +122,16 @@ std::filesystem::path shader_folder(){
     }
     return {};
 }
+// A Hi-Res Art picture (mk5_large_store.hpp's reader, on its thread): the PNG as 0xAARRGGBB words, or null.
+std::shared_ptr<mk5presentation::LargeFighter> read_png(const std::filesystem::path& path){
+    SDL_Surface* loaded=SDL_LoadPNG(path.u8string().c_str());if(!loaded){return nullptr;}
+    SDL_Surface* argb=SDL_ConvertSurface(loaded,SDL_PIXELFORMAT_ARGB8888);SDL_DestroySurface(loaded);if(!argb){return nullptr;}
+    auto art=std::make_shared<mk5presentation::LargeFighter>();art->width=unsigned(argb->w);art->height=unsigned(argb->h);
+    art->pixels.resize(size_t(art->width)*art->height);
+    for(unsigned y=0;y<art->height;++y)
+        std::memcpy(art->pixels.data()+size_t(y)*art->width,static_cast<const unsigned char*>(argb->pixels)+size_t(y)*size_t(argb->pitch),size_t(art->width)*4);
+    SDL_DestroySurface(argb);return art;
+}
 std::string slurp(const std::filesystem::path& path){
     std::ifstream file(path,std::ios::binary);return {std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
 }
@@ -167,6 +180,16 @@ struct Mk5Window::Impl {
     struct AtlasCopy{Uint32 offset;unsigned width,height;int x,y;};std::vector<AtlasCopy> atlas_copies;
     static constexpr unsigned kAtlas=8192;static constexpr size_t kAtlasUpload=size_t(96)<<20;
     mk5timing::Stats prepare_timing;uint64_t stage_frames=0,piece_frames=0,piece_pixels=0,hud_made=0;
+    // The 8x fighters (mk5_window.cpp: large_store, the 8x texture, the guard): a texture of the whole frame at 8x that
+    // receives only the fighters' tiles, last frame's tiles emptied before this frame's are written (large_copies, made
+    // in draw_shaded's copy pass). guard: 0 armed, 1 testing at 4x, 2 stopped (4x kept), 3 restored (8x, no more tests).
+    std::unique_ptr<mk5presentation::LargeStore> large_store;std::vector<mk5presentation::LargeTile> tiles;
+    SDL_GPUTexture* large_texture=nullptr;SDL_GPUTransferBuffer* large_upload=nullptr;size_t large_upload_size=0;
+    unsigned large_w=0,large_h=0;bool large_cleared=false;
+    struct Box{unsigned x,y,w,h;};std::vector<Box> large_boxes;   // the tiles in the texture now
+    struct LargeCopy{Uint32 offset;Box box;};std::vector<LargeCopy> large_copies;
+    unsigned guard=0,guard_late=0;uint64_t guard_at=0,late_next=0;std::array<uint64_t,8> late_at{};bool large_stopped=false;
+    uint64_t large_frames=0;
     void open(){
         if(!SDL_InitSubSystem(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))fail("init");
         device=SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV|SDL_GPU_SHADERFORMAT_MSL|SDL_GPU_SHADERFORMAT_METALLIB,false,nullptr);
@@ -325,9 +348,9 @@ struct Mk5Window::Impl {
         for(auto*& t:standins){if(t){SDL_ReleaseGPUTexture(device,t);t=nullptr;}}
         for(auto** t:{&overlay_texture,&bezel_texture}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
         for(auto** b:{&overlay_upload,&bezel_upload}){if(*b){SDL_ReleaseGPUTransferBuffer(device,*b);}*b=nullptr;}
-        for(auto** t:{&stage_texture,&writer_texture,&shadow_texture,&place_texture,&atlas}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
-        for(auto** b:{&stage_upload,&writer_upload,&place_upload,&atlas_upload}){if(*b){SDL_ReleaseGPUTransferBuffer(device,*b);}*b=nullptr;}
-        stage_w=stage_h=pieces_w=pieces_h=place_width=0;atlas_upload_size=0;
+        for(auto** t:{&stage_texture,&writer_texture,&shadow_texture,&place_texture,&atlas,&large_texture}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
+        for(auto** b:{&stage_upload,&writer_upload,&place_upload,&atlas_upload,&large_upload}){if(*b){SDL_ReleaseGPUTransferBuffer(device,*b);}*b=nullptr;}
+        stage_w=stage_h=pieces_w=pieces_h=place_width=large_w=large_h=0;atlas_upload_size=large_upload_size=0;large_boxes.clear();
     }
     ~Impl(){
         if(device){release_shaded();if(texture)SDL_ReleaseGPUTexture(device,texture);if(upload)SDL_ReleaseGPUTransferBuffer(device,upload);
@@ -374,22 +397,28 @@ struct Mk5Window::Impl {
         SDL_GPUTextureRegion region{};region.texture=to;region.w=w;region.h=h;region.d=1;
         SDL_UploadToGPUTexture(copy,&source,&region,cycle);
     }
-    // mk5_window.cpp's prepare_frame for a frame without the 8x fighters or the 8x scenery: the HUD's and a chosen screen's
-    // text placed by the scanout's mask, then the stage at 4x. Returns the frame's own picture (the fighters' underlay
+    // mk5_window.cpp's prepare_frame for a frame without the 8x scenery: the layers whose 8x picture is in memory (they
+    // leave the 4x picture), the HUD's and a chosen screen's text placed by the scanout's mask, the stage at 4x, then the
+    // 8x fighters' tiles. Returns the frame's own picture (the fighters' underlay
     // where the frame has their layers: the chain and the 1x pass read it, as there).
-    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false;};
+    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false,large=false;};
     Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
                   const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
         const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
         const bool actors=!fighters.layers.empty()&&fighters.underlay.size()==area;
         const bool scenery=actors?fighters.backdrop.size()==area:backdrop.size()==area;
         const auto& colours=actors?fighters.underlay:pixels;
+        mk5presentation::LargeFighters large;std::vector<uint8_t> chosen;
+        if(actors&&large_store&&!large_stopped){
+            for(const auto& layer:fighters.layers)large.push_back(layer.smooth?large_store->Find(layer):nullptr);
+            chosen=mk5presentation::LargeLayers(fighters.layers,large);
+        }
         pieces.places.clear();pieces.writers.clear();pieces.shadow.clear();
         const uint8_t game=mk5look23::hud_game.load(std::memory_order_relaxed);
         mk5presentation::PlaceHudMask(mask,w,h,colours,fighters,game,hud_pictures,pieces,true);
         mk5presentation::PlaceScreenText(mask,w,h,colours,game,screen_text,pieces);
         hud_made=hud_pictures.made+screen_text.made;
-        if(actors)mk5presentation::ComposeFighterFrame4x(fighters,w,h,scaled);
+        if(actors)mk5presentation::ComposeFighterFrame4x(fighters,w,h,scaled,chosen);
         else if(scenery)mk5stage::Bicubic4x(pixels,backdrop,w,h,scaled);
         else if(!pieces.places.empty()){   // a screen without scenery whose pictures are drawn at 8x: its pixels repeated
             constexpr unsigned k=mk5stage::scale;const unsigned sw=w*k;scaled.resize(size_t(sw)*h*k);
@@ -397,8 +426,10 @@ struct Mk5Window::Impl {
         }
         else scaled.clear();
         if(scenery)mk5look::Stars4x(actors?fighters.backdrop:backdrop,w,h,scaled);   // MK1 Throne A
+        if(std::find(chosen.begin(),chosen.end(),1)!=chosen.end())mk5presentation::ComposeFighters8x(fighters,w,h,large,chosen,tiles);
+        else tiles.clear();
         if(frames>=60)prepare_timing.duration(clock_ns()-before,frequency);
-        Shown shown{&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area};
+        Shown shown{&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area,!tiles.empty()};
         if(shown.stage&&scaled.size()!=area*mk5stage::scale*mk5stage::scale)shown.stage=false;   // no stage: the 1x pass alone
         return shown;
     }
@@ -480,6 +511,36 @@ struct Mk5Window::Impl {
         for(const uint32_t writer:pieces.writers)if(const uint32_t at=writer&0xffff){piece_pixels+=pieces.places[at-1].width!=0;}
         ++piece_frames;
     }
+    // mk5_window.cpp's 8x fighters upload: last frame's tiles emptied (zeros), this frame's written, into one upload
+    // buffer; the copies are made in draw_shaded's copy pass (a new texture is cleared first).
+    void large_tiles(unsigned w,unsigned h){
+        const unsigned lw=w*mk5presentation::large_scale,lh=h*mk5presentation::large_scale;
+        if(!large_texture||lw!=large_w||lh!=large_h){
+            if(large_texture)SDL_ReleaseGPUTexture(device,large_texture);
+            large_texture=nullptr;large_texture=target_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,lw,lh);
+            large_w=lw;large_h=lh;large_cleared=false;large_boxes.clear();
+        }
+        const auto align=[](size_t n){return (n+255)&~size_t(255);};
+        size_t zeros=0;for(const auto& b:large_boxes){zeros=std::max(zeros,size_t(b.w)*b.h*4);}
+        size_t need=align(zeros);for(const auto& tile:tiles){need+=align(size_t(tile.width)*tile.height*4);}
+        large_copies.clear();
+        if(!need)return;
+        if(need>large_upload_size){
+            if(large_upload)SDL_ReleaseGPUTransferBuffer(device,large_upload);
+            large_upload=nullptr;large_upload_size=std::max(need,size_t(8)<<20);large_upload=upload_of(large_upload_size);
+        }
+        auto* mapped=static_cast<unsigned char*>(SDL_MapGPUTransferBuffer(device,large_upload,true));if(!mapped)fail("map");
+        std::memset(mapped,0,zeros);
+        if(large_cleared)for(const auto& b:large_boxes)large_copies.push_back({0,b});   // a new texture is cleared whole
+        large_boxes.clear();size_t at=align(zeros);
+        for(const auto& tile:tiles){
+            std::memcpy(mapped+at,tile.pixels.data(),size_t(tile.width)*tile.height*4);
+            const Box box{unsigned(tile.x),unsigned(tile.y),tile.width,tile.height};
+            large_copies.push_back({Uint32(at),box});large_boxes.push_back(box);at+=align(size_t(tile.width)*tile.height*4);
+        }
+        SDL_UnmapGPUTransferBuffer(device,large_upload);
+        if(!tiles.empty())++large_frames;
+    }
     // The copies place_pieces prepared: the atlas's new pictures, the writers, the places (the shadows: zeros, once; only
     // the 8x scenery's floor shadows write them).
     void copy_pieces(SDL_GPUCopyPass* copy,unsigned w,unsigned h){
@@ -555,6 +616,7 @@ struct Mk5Window::Impl {
         std::memcpy(mapped,shown.image->data(),size_t(w)*h*4);SDL_UnmapGPUTransferBuffer(device,upload);
         if(shown.stage){stage_texture_for(w,h);++stage_frames;}
         if(shown.pieces)place_pieces(w,h);
+        if(shown.large||!large_boxes.empty())large_tiles(w,h);
         const bool over=overlay.size()==pixels.size();
         if(over){
             if(overlay_w!=w||overlay_h!=h){
@@ -572,8 +634,18 @@ struct Mk5Window::Impl {
         if(!SDL_AcquireGPUSwapchainTexture(cmd,window,&target,&tw,&th))fail("swapchain");
         const bool wide=across*3!=down*4,framed=look.bezel&&!wide;   // the TV frame's glass is 4:3
         if(target&&tw&&th&&framed&&(int(tw)!=tv.width||int(th)!=tv.height))prepare_bezel(tw,th);
+        if(large_texture&&!large_cleared){   // a new 8x texture: zeros, before its first tiles
+            SDL_GPUColorTargetInfo clear{};clear.texture=large_texture;clear.load_op=SDL_GPU_LOADOP_CLEAR;clear.store_op=SDL_GPU_STOREOP_STORE;
+            clear.clear_color={0,0,0,0};SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd,&clear,1,nullptr));large_cleared=true;
+        }
         SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(cmd);
         copy_to(copy,upload,texture,w,h,true);
+        for(const auto& c:large_copies){
+            SDL_GPUTextureTransferInfo source{};source.transfer_buffer=large_upload;source.offset=c.offset;source.pixels_per_row=c.box.w;source.rows_per_layer=c.box.h;
+            SDL_GPUTextureRegion region{};region.texture=large_texture;region.x=c.box.x;region.y=c.box.y;region.w=c.box.w;region.h=c.box.h;region.d=1;
+            SDL_UploadToGPUTexture(copy,&source,&region,false);
+        }
+        large_copies.clear();
         if(shown.stage)copy_to(copy,stage_upload,stage_texture,stage_w,stage_h,true);
         if(shown.pieces)copy_pieces(copy,w,h);
         if(over)copy_to(copy,overlay_upload,overlay_texture,w,h,true);
@@ -611,7 +683,7 @@ struct Mk5Window::Impl {
         const float settings[32]={float(h),0,float(w),0,c.scanline_strength,c.beam_min,c.beam_max,c.mask_strength,
             c.mask_scale,c.horizontal_blend,c.halation,c.gamma_in,c.gamma_out,c.gain,c.curvature,area.height/float(h),
             c.horizontal_sharpness,float(look.color_mode),float(look.brightness)/100,look.scalefx?3.f:0.f,area.x,area.y,area.width,area.height,
-            float(look.decode_phosphor()),0,0,float(shown.stage),float(shown.fighters),0,float(shown.pieces&&shown.stage),0};
+            float(look.decode_phosphor()),0,0,float(shown.stage),float(shown.fighters),float(shown.large),float(shown.pieces&&shown.stage),0};
         SDL_PushGPUFragmentUniformData(cmd,0,settings,sizeof settings);
         SDL_GPUColorTargetInfo color{};color.texture=target;color.load_op=SDL_GPU_LOADOP_CLEAR;color.store_op=SDL_GPU_STOREOP_STORE;
         color.clear_color={0,0,0,1};
@@ -620,7 +692,7 @@ struct Mk5Window::Impl {
         const SDL_Rect whole{0,0,int(tw),int(th)};SDL_SetGPUScissor(pass,&whole);
         SDL_BindGPUGraphicsPipeline(pass,main_pipeline);
         const auto either=[](SDL_GPUTexture* t,SDL_GPUTexture* standin){return t?t:standin;};   // the flags read only what is shown
-        const std::array<SDL_GPUTextureSamplerBinding,7> bound{{{input,linear},{shown.stage?stage_texture:standins[0],linear},{standins[1],linear},
+        const std::array<SDL_GPUTextureSamplerBinding,7> bound{{{input,linear},{shown.stage?stage_texture:standins[0],linear},{shown.large?large_texture:standins[1],linear},
             {either(writer_texture,standins[2]),linear},{either(place_texture,standins[3]),linear},{either(atlas,standins[4]),linear},
             {either(shadow_texture,standins[5]),linear}}};
         SDL_BindGPUFragmentSamplers(pass,0,bound.data(),Uint32(bound.size()));
@@ -684,7 +756,15 @@ struct Mk5Window::Impl {
         if(!w||!h||pixels.size()!=size_t(w)*h)throw std::runtime_error("MK5 window requires complete RGB frame");
         if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
         const uint64_t entry=clock_ns(),audio=uint64_t(std::max<int64_t>(0,mk5audio::push_ticks.exchange(0)));
-        if(work_from&&frames>=60){work_timing.duration(entry-work_from,frequency);late_frames+=next_due&&entry>next_due;
+        if(work_from&&frames>=60){work_timing.duration(entry-work_from,frequency);
+            const bool late=next_due&&entry>next_due;late_frames+=late;
+            // mk5_window.cpp's 8x guard: 8 late frames within 1200 after the first 600 draw the next 1200 at 4x; at most 2
+            // late frames there keep 4x for the session, more mean the session is late for another reason and 8x stays.
+            if(large_store&&frames>=600){
+                if(guard==0&&late){late_at[late_next++%late_at.size()]=frames;
+                    if(late_next>=late_at.size()&&frames-late_at[late_next%late_at.size()]<1200){guard=1;guard_late=0;guard_at=frames;large_stopped=true;}}
+                else if(guard==1&&(guard_late+=late,frames-guard_at>=1200)){guard=guard_late<=2?2:3;guard_at=frames;large_stopped=guard==2;}
+            }
             // A frame over 25 ms, as mk5_window.cpp records it: work since the last present and, of it, the wait in the
             // audio sink (a full queue). The other sections (issue #28) are not measured here yet.
             if(hitch_lines<200&&entry-work_from>25000000ull){++hitch_lines;
@@ -717,6 +797,9 @@ Mk5Window::Mk5Window(bool,unsigned across,unsigned down):impl(std::make_unique<I
         throw std::runtime_error("MK1_CONTROLS is invalid");
     impl->frequency=1000000000ull;impl->interval=(impl->frequency*146234+4000000)/8000000;
     impl->look.load();
+    // MK1_FIGHTERS_8X: the folder of the fighters' 8x pictures (Hi-Res Art); absent: every fighter is drawn at 4x.
+    if(const auto folder=env("MK1_FIGHTERS_8X");!folder.empty())
+        impl->large_store=std::make_unique<mk5presentation::LargeStore>(std::filesystem::u8path(folder),read_png);
     mk5look23::emissive_wanted=false;   // the emissive masks feed the HDR pass alone (mk5_window.cpp): none here
     impl->open();
 }
@@ -777,10 +860,12 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"cas\":"<<(i.main_pipeline?i.look.cas:0)<<",\"bilateral\":"<<(i.main_pipeline?i.look.bilateral:0)
      <<",\"stage_frames\":"<<i.stage_frames<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
      <<",\"prepare_ms\":"<<i.prepare_timing.json()
-     <<",\"off\":[\"fighters_8x\",\"scenery_8x\""<<(i.main_pipeline?"":",\"backdrop\",\"hud_8x\",\"crt\",\"bezel\",\"scalefx\",\"smaa\",\"cas\",\"bilateral\"")
+     <<",\"fighters_8x_guard\":\""<<(!i.large_store?std::string("off"):std::array<const char*,4>{"on","testing@","stopped@","restored@"}[i.guard]+(i.guard?std::to_string(i.guard_at):std::string()))<<"\""
+     <<",\"large_frames\":"<<i.large_frames<<",\"large_evicted\":"<<(i.large_store?i.large_store->Evicted():0)<<",\"fighter_waits\":"<<(i.large_store?i.large_store->FighterWaits():0)
+     <<",\"off\":[\"scenery_8x\""<<(i.large_store&&i.main_pipeline?"":",\"fighters_8x\"")<<(i.main_pipeline?"":",\"backdrop\",\"hud_8x\",\"crt\",\"bezel\",\"scalefx\",\"smaa\",\"cas\",\"bilateral\"")
      <<",\"hdr\",\"high_refresh\",\"emissive\",\"graphics_validation\",\"work_sections\""
      <<(i.main_pipeline&&i.look.bezel_image?",\"bezel_image\"":"")<<"]"
-     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("stages 3a-3c1 of the SDL_GPU port: the 8x fighters (Hi-Res Art), a frame picture and HDR come later")
+     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("stages 3a-3c2 of the SDL_GPU port: the 8x scenery, a frame picture and HDR come later")
                                             :"no game shaders: "+i.shader_error)<<"\"}";
     return s.str();
 }
