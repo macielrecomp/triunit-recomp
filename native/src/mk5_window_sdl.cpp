@@ -6,17 +6,24 @@
 // integer scales, the TV frame and the training overlay, over the same viewport and constants as Windows. Without those
 // files the frame is blitted nearest, letterboxed, as before them.
 // The chain before it too: ScaleFX, SMAA, the bilateral filter and CAS (MK1_SCALEFX, MK1_SMAA, MK1_BILATERAL, MK1_CAS).
-// shortcut: a TV frame picture of the user's, HDR, the backdrop and the 8x pictures are not drawn yet (stages 3c-3d of
-// the SDL_GPU port); presentation_json lists them as off.
+// And the Remastered pictures of mk5_window.cpp's prepare_frame and upload: the stage at 4x (the backdrop's bicubic, the
+// fighters' layers composed at 4x, MK1's stars) and the HUD's and a chosen screen's text at 8x (the atlas, the writers'
+// map and the places), from the same headers, on the game's thread (prepare_ms in the log).
+// shortcut: a TV frame picture of the user's, HDR, the 8x fighters (Hi-Res Art) and the 8x scenery are not drawn yet
+// (stages 3c-2 to 3d of the SDL_GPU port); presentation_json lists them as off.
 #include "mk5_window.hpp"
 #include "mk5_audio_link.hpp"
 #include "mk5_audio_output.hpp"
 #include "mk5_bezel.hpp"
 #include "mk5_controls.hpp"
 #include "mk5_crt.hpp"
+#include "mk5_hud_8x.hpp"
+#include "mk5_look.hpp"
 #include "mk5_look23.hpp"
+#include "mk5_pieces_8x.hpp"
 #include "mk5_sdl_input.hpp"
 #include "mk5_smaa_shader.hpp"   // SMAA's area and search tables (the upstream LUTs)
+#include "mk5_stage_bicubic.hpp"
 #include "mk5_timing.hpp"
 #include "mk5_video.hpp"
 #include <SDL3/SDL.h>
@@ -29,10 +36,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_set>
 
 // The producer's clock, in ns. Not SDL's performance counter: on Linux that is CLOCK_MONOTONIC_RAW, which under WSL2
 // ran 3-9% fast against real time (and the 48 kHz device), so the game outran its audio and waited on the full queue.
@@ -144,6 +154,19 @@ struct Mk5Window::Impl {
     SDL_GPUGraphicsPipeline* prefilter_pipeline=nullptr;SDL_GPUSampler* point=nullptr;
     std::array<SDL_GPUTexture*,5> scalefx_images{};std::array<SDL_GPUTexture*,3> smaa_images{};std::array<SDL_GPUTexture*,2> prefiltered{};
     SDL_GPUTexture *smaa_area=nullptr,*smaa_search=nullptr,*float_standin=nullptr;bool smaa_lut_ready=false;unsigned chain_w=0,chain_h=0;
+    // The Remastered pictures (mk5_window.cpp prepare_frame, upload and upload_pieces, without the 8x fighters and the 8x
+    // scenery): the stage at 4x and the HUD's pictures. The atlas (kAtlas square) keeps the blocks' pictures from its top
+    // and the HUD's from its bottom; a frame's new pictures go through atlas_upload (at most kAtlasUpload bytes a frame).
+    mk5presentation::HudPictures hud_pictures,screen_text;mk5presentation::PieceFrame pieces;std::vector<uint32_t> scaled;
+    SDL_GPUTexture *stage_texture=nullptr,*writer_texture=nullptr,*shadow_texture=nullptr,*place_texture=nullptr,*atlas=nullptr;
+    SDL_GPUTransferBuffer *stage_upload=nullptr,*writer_upload=nullptr,*place_upload=nullptr,*atlas_upload=nullptr;
+    unsigned stage_w=0,stage_h=0,pieces_w=0,pieces_h=0,place_width=0;size_t atlas_upload_size=0;bool shadow_cleared=false;
+    std::array<std::map<const mk5presentation::LargeFighter*,std::pair<int,int>>,2> atlas_at;      // a picture's place in the atlas
+    std::array<std::vector<std::shared_ptr<const mk5presentation::LargeFighter>>,2> atlas_held;    // the pictures it holds (kept alive)
+    std::array<mk5presentation::AtlasShelf,2> shelf;
+    struct AtlasCopy{Uint32 offset;unsigned width,height;int x,y;};std::vector<AtlasCopy> atlas_copies;
+    static constexpr unsigned kAtlas=8192;static constexpr size_t kAtlasUpload=size_t(96)<<20;
+    mk5timing::Stats prepare_timing;uint64_t stage_frames=0,piece_frames=0,piece_pixels=0,hud_made=0;
     void open(){
         if(!SDL_InitSubSystem(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))fail("init");
         device=SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV|SDL_GPU_SHADERFORMAT_MSL|SDL_GPU_SHADERFORMAT_METALLIB,false,nullptr);
@@ -297,11 +320,14 @@ struct Mk5Window::Impl {
         if(prefilter_pipeline){SDL_ReleaseGPUGraphicsPipeline(device,prefilter_pipeline);prefilter_pipeline=nullptr;}
         if(point){SDL_ReleaseGPUSampler(device,point);point=nullptr;}
         release_chain_images();
-        for(auto** t:{&smaa_area,&smaa_search,&float_standin}){if(*t)SDL_ReleaseGPUTexture(device,*t);*t=nullptr;}
+        for(auto** t:{&smaa_area,&smaa_search,&float_standin}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
         if(linear){SDL_ReleaseGPUSampler(device,linear);linear=nullptr;}
         for(auto*& t:standins){if(t){SDL_ReleaseGPUTexture(device,t);t=nullptr;}}
-        for(auto** t:{&overlay_texture,&bezel_texture}){if(*t)SDL_ReleaseGPUTexture(device,*t);*t=nullptr;}
-        for(auto** b:{&overlay_upload,&bezel_upload}){if(*b)SDL_ReleaseGPUTransferBuffer(device,*b);*b=nullptr;}
+        for(auto** t:{&overlay_texture,&bezel_texture}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
+        for(auto** b:{&overlay_upload,&bezel_upload}){if(*b){SDL_ReleaseGPUTransferBuffer(device,*b);}*b=nullptr;}
+        for(auto** t:{&stage_texture,&writer_texture,&shadow_texture,&place_texture,&atlas}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
+        for(auto** b:{&stage_upload,&writer_upload,&place_upload,&atlas_upload}){if(*b){SDL_ReleaseGPUTransferBuffer(device,*b);}*b=nullptr;}
+        stage_w=stage_h=pieces_w=pieces_h=place_width=0;atlas_upload_size=0;
     }
     ~Impl(){
         if(device){release_shaded();if(texture)SDL_ReleaseGPUTexture(device,texture);if(upload)SDL_ReleaseGPUTransferBuffer(device,upload);
@@ -347,6 +373,131 @@ struct Mk5Window::Impl {
         SDL_GPUTextureTransferInfo source{};source.transfer_buffer=from;
         SDL_GPUTextureRegion region{};region.texture=to;region.w=w;region.h=h;region.d=1;
         SDL_UploadToGPUTexture(copy,&source,&region,cycle);
+    }
+    // mk5_window.cpp's prepare_frame for a frame without the 8x fighters or the 8x scenery: the HUD's and a chosen screen's
+    // text placed by the scanout's mask, then the stage at 4x. Returns the frame's own picture (the fighters' underlay
+    // where the frame has their layers: the chain and the 1x pass read it, as there).
+    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false;};
+    Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
+                  const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
+        const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
+        const bool actors=!fighters.layers.empty()&&fighters.underlay.size()==area;
+        const bool scenery=actors?fighters.backdrop.size()==area:backdrop.size()==area;
+        const auto& colours=actors?fighters.underlay:pixels;
+        pieces.places.clear();pieces.writers.clear();pieces.shadow.clear();
+        const uint8_t game=mk5look23::hud_game.load(std::memory_order_relaxed);
+        mk5presentation::PlaceHudMask(mask,w,h,colours,fighters,game,hud_pictures,pieces,true);
+        mk5presentation::PlaceScreenText(mask,w,h,colours,game,screen_text,pieces);
+        hud_made=hud_pictures.made+screen_text.made;
+        if(actors)mk5presentation::ComposeFighterFrame4x(fighters,w,h,scaled);
+        else if(scenery)mk5stage::Bicubic4x(pixels,backdrop,w,h,scaled);
+        else if(!pieces.places.empty()){   // a screen without scenery whose pictures are drawn at 8x: its pixels repeated
+            constexpr unsigned k=mk5stage::scale;const unsigned sw=w*k;scaled.resize(size_t(sw)*h*k);
+            for(unsigned y=0;y<h*k;++y)for(unsigned x=0;x<sw;++x)scaled[size_t(y)*sw+x]=pixels[size_t(y/k)*w+x/k]&0xffffff;
+        }
+        else scaled.clear();
+        if(scenery)mk5look::Stars4x(actors?fighters.backdrop:backdrop,w,h,scaled);   // MK1 Throne A
+        if(frames>=60)prepare_timing.duration(clock_ns()-before,frequency);
+        Shown shown{&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area};
+        if(shown.stage&&scaled.size()!=area*mk5stage::scale*mk5stage::scale)shown.stage=false;   // no stage: the 1x pass alone
+        return shown;
+    }
+    // The stage texture at 4x (sRGB where the frame's is) and this frame's into its upload buffer.
+    void stage_texture_for(unsigned w,unsigned h){
+        const unsigned sw=w*mk5stage::scale,sh=h*mk5stage::scale;
+        if(sw!=stage_w||sh!=stage_h||!stage_texture){
+            if(stage_texture)SDL_ReleaseGPUTexture(device,stage_texture);
+            if(stage_upload)SDL_ReleaseGPUTransferBuffer(device,stage_upload);
+            stage_texture=nullptr;stage_upload=nullptr;
+            const bool srgb=look.crt.phosphor()&&!look.decode_phosphor();
+            stage_texture=texture_of(srgb?SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB:SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,sw,sh,"stage");
+            stage_upload=upload_of(size_t(sw)*sh*4);stage_w=sw;stage_h=sh;
+        }
+        void* mapped=SDL_MapGPUTransferBuffer(device,stage_upload,true);if(!mapped)fail("map");
+        std::memcpy(mapped,scaled.data(),scaled.size()*4);SDL_UnmapGPUTransferBuffer(device,stage_upload);
+    }
+    // mk5_window.cpp's upload_pieces: the frame's new pictures onto the atlas's shelves (a full atlas drops the HUD's, then
+    // the blocks', before the frame is placed; a picture past this frame's upload is left at 4x, size 0), into
+    // atlas_upload; the places (two texels each) and the writers' map into theirs. The copies are made in draw_shaded.
+    void place_pieces(unsigned w,unsigned h){
+        if(!atlas)atlas=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,kAtlas,kAtlas,"atlas");
+        if(w!=pieces_w||h!=pieces_h||!writer_texture){
+            for(auto** t:{&writer_texture,&shadow_texture}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
+            if(writer_upload){SDL_ReleaseGPUTransferBuffer(device,writer_upload);}writer_upload=nullptr;
+            writer_texture=texture_of(SDL_GPU_TEXTUREFORMAT_R32_UINT,w,h,"writers");
+            shadow_texture=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"shadows");shadow_cleared=false;
+            writer_upload=upload_of(size_t(w)*h*4);pieces_w=w;pieces_h=h;
+        }
+        const unsigned texels=unsigned(2*pieces.places.size());
+        if(!place_texture||place_width<texels){
+            if(place_texture)SDL_ReleaseGPUTexture(device,place_texture);
+            if(place_upload)SDL_ReleaseGPUTransferBuffer(device,place_upload);
+            place_width=std::max(512u,texels);place_texture=texture_of(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT,place_width,1,"places");
+            place_upload=upload_of(size_t(place_width)*16);
+        }
+        const auto fits=[&]{   // this frame's new pictures, on a copy of the shelves
+            auto trial=shelf;std::unordered_set<const mk5presentation::LargeFighter*> fresh;int ax=0,ay=0;
+            for(const auto& place:pieces.places){
+                const unsigned s=place.hud;
+                if(atlas_at[s].count(place.art.get())||!fresh.insert(place.art.get()).second)continue;
+                if(!mk5presentation::Shelve(trial[s],trial[!s],int(kAtlas),int(place.art->width),int(place.art->height),ax,ay))return false;
+            }
+            return true;
+        };
+        for(const unsigned s:{1u,0u}){if(fits()){break;}atlas_at[s].clear();atlas_held[s].clear();shelf[s]={};}
+        // The new pictures' bytes first (aligned as a copy's source wants), so that the upload buffer is made once.
+        size_t wanted=0;{std::unordered_set<const mk5presentation::LargeFighter*> fresh;
+            for(const auto& place:pieces.places)if(!atlas_at[place.hud].count(place.art.get())&&fresh.insert(place.art.get()).second)
+                wanted=((wanted+255)&~size_t(255))+size_t(place.art->width)*place.art->height*4;}
+        wanted=std::min(wanted,kAtlasUpload);
+        if(wanted&&wanted>atlas_upload_size){
+            if(atlas_upload)SDL_ReleaseGPUTransferBuffer(device,atlas_upload);
+            atlas_upload_size=std::max(wanted,size_t(4)<<20);atlas_upload=upload_of(atlas_upload_size);
+        }
+        atlas_copies.clear();size_t used=0;unsigned char* mapped=nullptr;
+        if(wanted){mapped=static_cast<unsigned char*>(SDL_MapGPUTransferBuffer(device,atlas_upload,true));if(!mapped)fail("map");}
+        for(auto& place:pieces.places){
+            const unsigned s=place.hud;auto at=atlas_at[s].find(place.art.get());
+            const int pw=int(place.art->width),ph=int(place.art->height);   // the whole picture (a place may show some of its rows)
+            if(at==atlas_at[s].end()){
+                const size_t offset=(used+255)&~size_t(255),bytes=size_t(pw)*size_t(ph)*4;
+                int ax=0,ay=0;   // past the upload buffer: the next frame; no place: more pictures than an empty atlas holds
+                if(!mapped||offset+bytes>atlas_upload_size||!mk5presentation::Shelve(shelf[s],shelf[!s],int(kAtlas),pw,ph,ax,ay)){place.width=place.height=0;continue;}
+                if(s)ay=int(kAtlas)-ay-ph;
+                std::memcpy(mapped+offset,place.art->pixels.data(),bytes);used=offset+bytes;
+                atlas_copies.push_back({Uint32(offset),unsigned(pw),unsigned(ph),ax,ay});
+                at=atlas_at[s].emplace(place.art.get(),std::make_pair(ax,ay)).first;atlas_held[s].push_back(place.art);
+            }
+            place.ax=at->second.first;place.ay=at->second.second;
+        }
+        if(mapped)SDL_UnmapGPUTransferBuffer(device,atlas_upload);
+        void* writers=SDL_MapGPUTransferBuffer(device,writer_upload,true);if(!writers)fail("map");
+        std::memcpy(writers,pieces.writers.data(),pieces.writers.size()*4);SDL_UnmapGPUTransferBuffer(device,writer_upload);
+        auto* texel=static_cast<int32_t*>(SDL_MapGPUTransferBuffer(device,place_upload,true));if(!texel)fail("map");
+        for(const auto& place:pieces.places){const int32_t a[8]={place.ox,place.oy,place.ax,place.ay+place.sy,int32_t(place.width),int32_t(place.height),place.shear,int32_t(place.dim)};
+            std::memcpy(texel,a,sizeof a);texel+=8;}
+        SDL_UnmapGPUTransferBuffer(device,place_upload);
+        for(const uint32_t writer:pieces.writers)if(const uint32_t at=writer&0xffff){piece_pixels+=pieces.places[at-1].width!=0;}
+        ++piece_frames;
+    }
+    // The copies place_pieces prepared: the atlas's new pictures, the writers, the places (the shadows: zeros, once; only
+    // the 8x scenery's floor shadows write them).
+    void copy_pieces(SDL_GPUCopyPass* copy,unsigned w,unsigned h){
+        for(const auto& c:atlas_copies){
+            SDL_GPUTextureTransferInfo source{};source.transfer_buffer=atlas_upload;source.offset=c.offset;source.pixels_per_row=c.width;source.rows_per_layer=c.height;
+            SDL_GPUTextureRegion region{};region.texture=atlas;region.x=Uint32(c.x);region.y=Uint32(c.y);region.w=c.width;region.h=c.height;region.d=1;
+            SDL_UploadToGPUTexture(copy,&source,&region,false);
+        }
+        atlas_copies.clear();
+        copy_to(copy,writer_upload,writer_texture,w,h,true);
+        SDL_GPUTextureTransferInfo source{};source.transfer_buffer=place_upload;
+        SDL_GPUTextureRegion region{};region.texture=place_texture;region.w=unsigned(2*pieces.places.size());region.h=1;region.d=1;
+        SDL_UploadToGPUTexture(copy,&source,&region,true);
+        if(!shadow_cleared){
+            auto* zeros=upload_of(size_t(w)*h*4);void* z=SDL_MapGPUTransferBuffer(device,zeros,false);if(!z)fail("map");
+            std::memset(z,0,size_t(w)*h*4);SDL_UnmapGPUTransferBuffer(device,zeros);copy_to(copy,zeros,shadow_texture,w,h,false);
+            SDL_ReleaseGPUTransferBuffer(device,zeros);shadow_cleared=true;
+        }
     }
     // mk5_window.cpp's chain, in its order: ScaleFX, SMAA, then the prefilters (bilateral first). Each pass is a render
     // pass of its own; a ScaleFX pass is handed a stand-in where its own target sits among the five inputs (SDL_GPU does
@@ -396,10 +547,14 @@ struct Mk5Window::Impl {
     }
     // mk5_window.cpp's draw for an SDR frame: the presentation pass over the game area, the
     // training overlay over it, then the TV frame (its rounded glass corners cover the picture's).
-    void draw_shaded(const std::vector<uint32_t>& pixels,unsigned w,unsigned h){
+    void draw_shaded(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
+                     const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
+        const Shown shown=prepare(pixels,w,h,backdrop,fighters,mask);
         frame_texture(w,h);chain_images(w,h);
         void* mapped=SDL_MapGPUTransferBuffer(device,upload,true);if(!mapped)fail("map");
-        std::memcpy(mapped,pixels.data(),pixels.size()*4);SDL_UnmapGPUTransferBuffer(device,upload);
+        std::memcpy(mapped,shown.image->data(),size_t(w)*h*4);SDL_UnmapGPUTransferBuffer(device,upload);
+        if(shown.stage){stage_texture_for(w,h);++stage_frames;}
+        if(shown.pieces)place_pieces(w,h);
         const bool over=overlay.size()==pixels.size();
         if(over){
             if(overlay_w!=w||overlay_h!=h){
@@ -419,6 +574,8 @@ struct Mk5Window::Impl {
         if(target&&tw&&th&&framed&&(int(tw)!=tv.width||int(th)!=tv.height))prepare_bezel(tw,th);
         SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(cmd);
         copy_to(copy,upload,texture,w,h,true);
+        if(shown.stage)copy_to(copy,stage_upload,stage_texture,stage_w,stage_h,true);
+        if(shown.pieces)copy_pieces(copy,w,h);
         if(over)copy_to(copy,overlay_upload,overlay_texture,w,h,true);
         if(framed&&bezel_dirty){copy_to(copy,bezel_upload,bezel_texture,unsigned(tv.width),unsigned(tv.height),false);bezel_dirty=false;}
         if(!standins_ready){   // zeros once: the flags keep them unread, a defined content all the same
@@ -454,7 +611,7 @@ struct Mk5Window::Impl {
         const float settings[32]={float(h),0,float(w),0,c.scanline_strength,c.beam_min,c.beam_max,c.mask_strength,
             c.mask_scale,c.horizontal_blend,c.halation,c.gamma_in,c.gamma_out,c.gain,c.curvature,area.height/float(h),
             c.horizontal_sharpness,float(look.color_mode),float(look.brightness)/100,look.scalefx?3.f:0.f,area.x,area.y,area.width,area.height,
-            float(look.decode_phosphor()),0,0,0,0,0,0,0};
+            float(look.decode_phosphor()),0,0,float(shown.stage),float(shown.fighters),0,float(shown.pieces&&shown.stage),0};
         SDL_PushGPUFragmentUniformData(cmd,0,settings,sizeof settings);
         SDL_GPUColorTargetInfo color{};color.texture=target;color.load_op=SDL_GPU_LOADOP_CLEAR;color.store_op=SDL_GPU_STOREOP_STORE;
         color.clear_color={0,0,0,1};
@@ -462,8 +619,10 @@ struct Mk5Window::Impl {
         const SDL_GPUViewport game{area.x,area.y,area.width,area.height,0,1};SDL_SetGPUViewport(pass,&game);
         const SDL_Rect whole{0,0,int(tw),int(th)};SDL_SetGPUScissor(pass,&whole);
         SDL_BindGPUGraphicsPipeline(pass,main_pipeline);
-        const std::array<SDL_GPUTextureSamplerBinding,7> bound{{{input,linear},{standins[0],linear},{standins[1],linear},
-            {standins[2],linear},{standins[3],linear},{standins[4],linear},{standins[5],linear}}};
+        const auto either=[](SDL_GPUTexture* t,SDL_GPUTexture* standin){return t?t:standin;};   // the flags read only what is shown
+        const std::array<SDL_GPUTextureSamplerBinding,7> bound{{{input,linear},{shown.stage?stage_texture:standins[0],linear},{standins[1],linear},
+            {either(writer_texture,standins[2]),linear},{either(place_texture,standins[3]),linear},{either(atlas,standins[4]),linear},
+            {either(shadow_texture,standins[5]),linear}}};
         SDL_BindGPUFragmentSamplers(pass,0,bound.data(),Uint32(bound.size()));
         SDL_DrawGPUPrimitives(pass,3,1,0,0);
         if(over){
@@ -480,8 +639,9 @@ struct Mk5Window::Impl {
         SDL_EndGPURenderPass(pass);++displayed;
         if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
     }
-    void draw(const std::vector<uint32_t>& pixels,unsigned w,unsigned h){
-        if(main_pipeline){draw_shaded(pixels,w,h);return;}
+    void draw(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
+              const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
+        if(main_pipeline){draw_shaded(pixels,w,h,backdrop,fighters,mask);return;}
         if(w!=width||h!=height){
             if(texture)SDL_ReleaseGPUTexture(device,texture);
             if(upload)SDL_ReleaseGPUTransferBuffer(device,upload);
@@ -519,7 +679,7 @@ struct Mk5Window::Impl {
         if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
     }
     void present(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
-                 const std::vector<mk5training::Box>& boxes){
+                 const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const std::vector<uint8_t>& mask){
         if(!running)return;
         if(!w||!h||pixels.size()!=size_t(w)*h)throw std::runtime_error("MK5 window requires complete RGB frame");
         if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
@@ -545,7 +705,7 @@ struct Mk5Window::Impl {
         }
         if(controls.training){for(unsigned p=0;p<2;++p)history.Push(p,mk5training::held[p]);mk5training::Draw(overlay,w,h,history,boxes);}
         else overlay.clear();
-        draw(pixels,w,h);
+        draw(pixels,w,h,backdrop,fighters,mask);
         const uint64_t stamp=clock_ns();if(frames>=60)producer_timing.observe(stamp,frequency);
         work_from=stamp;++frames;
     }
@@ -576,12 +736,19 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
 bool Mk5Window::RunAhead()const{return impl->controls.runAhead&&!impl->ahead_stopped;}
 bool Mk5Window::Training()const{return impl->controls.training;}
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,const std::vector<uint32_t>& backdrop,
-                        const mk5presentation::FighterFrame&,const std::vector<mk5training::Box>& boxes,const mk5draw::Frame&,
-                        const std::vector<uint8_t>&){impl->present(pixels,width,height,backdrop,boxes);}
+                        const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const mk5draw::Frame&,
+                        const std::vector<uint8_t>& emissive){
+    if(!emissive.empty()&&emissive.size()!=pixels.size())throw std::runtime_error("MK5 window requires a complete emissive mask");
+    impl->present(pixels,width,height,backdrop,fighters,boxes,emissive);
+}
 // Nothing is swapped: the caller's buffers keep this frame, which the contract allows (no frame's content to read).
 void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
-                            mk5presentation::FighterFrame&,const std::vector<mk5training::Box>& boxes,mk5draw::Frame&,
-                            std::vector<uint8_t>*){impl->present(pixels,width,height,backdrop,boxes);}
+                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame&,
+                            std::vector<uint8_t>* emissive){
+    static const std::vector<uint8_t> none;const auto& mask=emissive?*emissive:none;
+    if(!mask.empty()&&mask.size()!=pixels.size())throw std::runtime_error("MK5 window requires a complete emissive mask");
+    impl->present(pixels,width,height,backdrop,fighters,boxes,mask);
+}
 void Mk5Window::Frontier(uint32_t pc){
     char title[128];std::snprintf(title,sizeof title,"TriUnit Recomp | fronteira 0x%08x | Esc para fechar",unsigned(pc));
     SDL_SetWindowTitle(impl->window,title);
@@ -608,10 +775,12 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"physical_aspect\":\""<<(i.across*3==i.down*4?"4:3":"wide")<<"\""
      <<",\"scalefx\":"<<(i.main_pipeline?i.look.scalefx:0)<<",\"smaa\":"<<(i.main_pipeline&&i.look.smaa?"true":"false")
      <<",\"cas\":"<<(i.main_pipeline?i.look.cas:0)<<",\"bilateral\":"<<(i.main_pipeline?i.look.bilateral:0)
-     <<",\"off\":[\"backdrop\",\"fighters_8x\",\"scenery_8x\""<<(i.main_pipeline?"":",\"crt\",\"bezel\",\"scalefx\",\"smaa\",\"cas\",\"bilateral\"")
+     <<",\"stage_frames\":"<<i.stage_frames<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
+     <<",\"prepare_ms\":"<<i.prepare_timing.json()
+     <<",\"off\":[\"fighters_8x\",\"scenery_8x\""<<(i.main_pipeline?"":",\"backdrop\",\"hud_8x\",\"crt\",\"bezel\",\"scalefx\",\"smaa\",\"cas\",\"bilateral\"")
      <<",\"hdr\",\"high_refresh\",\"emissive\",\"graphics_validation\",\"work_sections\""
      <<(i.main_pipeline&&i.look.bezel_image?",\"bezel_image\"":"")<<"]"
-     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("stages 3a-3b of the SDL_GPU port: the Remastered pictures and HDR come later")
+     <<",\"off_reason\":\""<<(i.main_pipeline?std::string("stages 3a-3c1 of the SDL_GPU port: the 8x fighters (Hi-Res Art), a frame picture and HDR come later")
                                             :"no game shaders: "+i.shader_error)<<"\"}";
     return s.str();
 }
