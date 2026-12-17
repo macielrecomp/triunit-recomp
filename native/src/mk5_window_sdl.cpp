@@ -101,7 +101,7 @@ std::filesystem::path shader_folder(){
     for(int up=0;up<10&&!at.empty();++up){
         const auto folder=at/"generated/tools/game-shaders";
         std::error_code error;if(std::filesystem::is_regular_file(folder/"manifest.json",error))return folder;
-        const auto parent=at.parent_path();if(parent==at)break;at=parent;
+        const auto parent=at.parent_path();if(parent==at){break;}at=parent;
     }
     return {};
 }
@@ -191,7 +191,7 @@ struct Mk5Window::Impl {
             ps=shader(variant,SDL_GPU_SHADERSTAGE_FRAGMENT,7,1);over=shader("overlay.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
             frame=shader("bezel.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,1,0);
             main_pipeline=pipeline(vs,ps,false);overlay_pipeline=pipeline(vs,over,true);bezel_pipeline=pipeline(vs,frame,false);
-        }catch(...){for(auto* s:{vs,ps,over,frame})if(s)SDL_ReleaseGPUShader(device,s);throw;}
+        }catch(...){for(auto* s:{vs,ps,over,frame}){if(s)SDL_ReleaseGPUShader(device,s);}throw;}
         for(auto* s:{vs,ps,over,frame})SDL_ReleaseGPUShader(device,s);
         SDL_GPUSamplerCreateInfo s{};s.min_filter=s.mag_filter=SDL_GPU_FILTER_LINEAR;s.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
         s.address_mode_u=s.address_mode_v=s.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
@@ -208,7 +208,7 @@ struct Mk5Window::Impl {
     }
     SDL_GPUTransferBuffer* upload_of(size_t bytes){
         SDL_GPUTransferBufferCreateInfo b{};b.usage=SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;b.size=Uint32(bytes);
-        auto* made=SDL_CreateGPUTransferBuffer(device,&b);if(!made)fail("upload buffer");return made;
+        auto* made=SDL_CreateGPUTransferBuffer(device,&b);if(!made){fail("upload buffer");}return made;
     }
     // The TV frame at the output size, drawn in code (mk5_bezel.hpp) on every core, as mk5_window.cpp's load_bezel.
     // shortcut: the user's own frame (MK1_BEZEL_IMAGE, a PNG) needs a PNG reader off Windows; the built-in one shows.
@@ -228,8 +228,8 @@ struct Mk5Window::Impl {
         if(!device)return;
         for(auto* p:{main_pipeline,overlay_pipeline,bezel_pipeline})if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
         main_pipeline=overlay_pipeline=bezel_pipeline=nullptr;
-        if(linear)SDL_ReleaseGPUSampler(device,linear);linear=nullptr;
-        for(auto*& t:standins){if(t)SDL_ReleaseGPUTexture(device,t);t=nullptr;}
+        if(linear){SDL_ReleaseGPUSampler(device,linear);linear=nullptr;}
+        for(auto*& t:standins){if(t){SDL_ReleaseGPUTexture(device,t);t=nullptr;}}
         for(auto** t:{&overlay_texture,&bezel_texture}){if(*t)SDL_ReleaseGPUTexture(device,*t);*t=nullptr;}
         for(auto** b:{&overlay_upload,&bezel_upload}){if(*b)SDL_ReleaseGPUTransferBuffer(device,*b);*b=nullptr;}
     }
@@ -312,7 +312,7 @@ struct Mk5Window::Impl {
             SDL_ReleaseGPUTransferBuffer(device,zeros);standins_ready=true;
         }
         SDL_EndGPUCopyPass(copy);
-        if(!target||!tw||!th){++coalesced;if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");return;}
+        if(!target||!tw||!th){++coalesced;if(!SDL_SubmitGPUCommandBuffer(cmd)){fail("submit");}return;}
         // mk5_window.cpp's game area: a whole-line height under a CRT (not for a wide frame), Phosphor's raster, the glass
         // with a TV frame, then the integer scale; MK1_FILL stretches a wide frame over the surface.
         auto area=look.crt.phosphor()?mk5crt::phosphor_viewport(tw,th,h,across,down)
