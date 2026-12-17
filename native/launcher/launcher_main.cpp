@@ -1273,9 +1273,9 @@ struct App {
             r.push_back({runAheadControl,L"RUN-AHEAD",L"Shows the next frame: one frame less input lag. Off is the arcade.",rowToggle,onOff(L"1 FRAME"),draftControls.runAhead,true});
             r.push_back({trainingControl,L"TRAINING MODE",L"Shows each player's inputs and the game's hit boxes over the image.",rowToggle,onOff(),draftControls.training,true});
         }else r.push_back({230,L"LOGS",L"Opens the collection's logs folder: the launcher, the setup and every game.",rowButton,{L"OPEN LOGS"},0,true});
-        // What the SDL game window does not draw yet (mk5_window_sdl.cpp: the chain passes, sync and refresh, HDR); it
-        // draws the scale, the sampler, the CRT, the colours, brightness and the TV frame.
-        constexpr std::array<int,10> windowsOnly{255,256,videoCas,videoSmaa,videoBilateral,250,251,hdrMode,hdrPaper,hdrPeak};
+        // What the SDL game window does not draw yet (mk5_window_sdl.cpp: sync and refresh, HDR); it draws the scale, the
+        // sampler, the CRT, the colours, brightness, the TV frame and the chain (ScaleFX, SMAA, CAS, the bilateral filter).
+        constexpr std::array<int,5> windowsOnly{250,251,hdrMode,hdrPaper,hdrPeak};
         if(!windowsGameWindow&&category<=1)for(auto& row:r)
             if(row.id==hdrHighlights||std::find(windowsOnly.begin(),windowsOnly.end(),row.id)!=windowsOnly.end())
                 row.text=L"WINDOWS ONLY FOR NOW: the macOS and Linux game window does not draw it yet.";

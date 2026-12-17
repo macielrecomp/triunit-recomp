@@ -30,9 +30,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CRT = ROOT / "native/include/mk5_crt_shader.hpp"
 COLOR = ROOT / "native/include/mk5_color.hpp"
+SCALEFX = ROOT / "native/include/mk5_scalefx_shader.hpp"
+SMAA = ROOT / "native/include/mk5_smaa_shader.hpp"
 WINDOW = ROOT / "native/src/mk5_window.cpp"
 OUT = ROOT / "generated/tools/game-shaders"
 STAGES = {"vertex": ("vs_6_0", "vert"), "fragment": ("ps_6_0", "frag")}
+
+
+RAW = re.compile(r'R"([^(\s]*)\((.*?)\)\1"', re.S)
 
 
 def _one(pattern: str, text: str, what: str) -> str:
@@ -42,23 +47,56 @@ def _one(pattern: str, text: str, what: str) -> str:
     return found[0]
 
 
+def joined(text: str, start: str, macros: dict[str, str], folder: Path | None = None) -> str:
+    """The string the C++ compiler makes of the initializer after `start`: its raw literals joined, a macro naming a
+    string replaced by it, an #include by the raw literals of that file (mk5_smaa_shader.hpp includes the upstream SMAA
+    HLSL so), comments skipped, up to the closing ';'."""
+    if text.count(start) != 1:
+        raise SystemExit(f"'{start}' occurs {text.count(start)} times, expected 1")
+    at, out = text.index(start) + len(start), []
+    while True:
+        if at >= len(text):
+            raise SystemExit(f"'{start}': no closing ';'")
+        if text[at].isspace():
+            at += 1
+        elif text.startswith("//", at):
+            at = text.find("\n", at) + 1 or len(text)
+        elif text[at] == ";":
+            return "".join(out)
+        elif (raw := RAW.match(text, at)) is not None:
+            out.append(raw.group(2))
+            at = raw.end()
+        elif (include := re.match(r'#include\s+"([^"]+)"', text[at:])) is not None:
+            if folder is None:
+                raise SystemExit(f"'{start}': an #include with no folder")
+            out.append("".join(m.group(2) for m in RAW.finditer((folder / include.group(1)).read_text(encoding="utf-8"))))
+            at += include.end()
+        elif (name := re.match(r"[A-Za-z_]\w*", text[at:])) is not None and name.group(0) in macros:
+            out.append(macros[name.group(0)])
+            at += name.end()
+        else:
+            raise SystemExit(f"'{start}': unexpected text {text[at:at + 40]!r}")
+
+
 def sources() -> dict[str, str]:
     oklab = _one(r'#define MK5_OKLAB_HLSL R"HLSL\((.*?)\)HLSL"', COLOR.read_text(encoding="utf-8"), "MK5_OKLAB_HLSL")
-    crt = _one(r'constexpr char shader\[\]=R"HLSL\((.*?)\)HLSL";', CRT.read_text(encoding="utf-8"), "mk5crt::shader")
-    joint = ')HLSL" MK5_OKLAB_HLSL R"HLSL('
-    if crt.count(joint) != 1:
-        raise SystemExit(f"mk5crt::shader: the MK5_OKLAB_HLSL joint occurs {crt.count(joint)} times, expected 1")
     window = WINDOW.read_text(encoding="utf-8")
-    return {"crt": crt.replace(joint, oklab),
-            "bezel": _one(r'constexpr char bezel_shader\[\]=R"HLSL\((.*?)\)HLSL";', window, "bezel_shader"),
-            "overlay": _one(r'constexpr char overlay_shader\[\]=R"HLSL\((.*?)\)HLSL";', window, "overlay_shader")}
+    return {"crt": joined(CRT.read_text(encoding="utf-8"), "constexpr char shader[]=", {"MK5_OKLAB_HLSL": oklab}),
+            "bezel": joined(window, "constexpr char bezel_shader[]=", {}),
+            "overlay": joined(window, "constexpr char overlay_shader[]=", {}),
+            "scalefx": joined(SCALEFX.read_text(encoding="utf-8"), "constexpr char shader[]=", {}),
+            "smaa": joined(SMAA.read_text(encoding="utf-8"), "inline constexpr char shader[] =", {}, ROOT / "native/include")}
 
 
-def fragment_text(hlsl: str) -> str:
-    """Every register of the text moved to SDL_GPU's fragment spaces; each register must be declared once."""
+# SDL_gpu.h, SDL_CreateGPUShader: vertex textures and samplers in space0, uniforms in space1; fragment ones in 2 and 3.
+SPACES = {"vertex": {"t": 0, "s": 0, "b": 1}, "fragment": {"t": 2, "s": 2, "b": 3}}
+
+
+def stage_text(hlsl: str, stage: str) -> str:
+    """Every register of the text moved to SDL_GPU's spaces for the stage; each register must be declared once."""
     def space(match: re.Match) -> str:
         kind = match.group(1)
-        return f"register({kind}{match.group(2)},space{3 if kind == 'b' else 2})"
+        return f"register({kind}{match.group(2)},space{SPACES[stage][kind]})"
     for kind, number in set(re.findall(r"register\(([tsb])(\d+)\)", hlsl)):
         if hlsl.count(f"register({kind}{number})") != 1:
             raise SystemExit(f"register({kind}{number}) is declared {hlsl.count(f'register({kind}{number})')} times")
@@ -84,6 +122,13 @@ def variants() -> list[Variant]:
                                    {"MK5_CRT_MODE": mode, "MK5_SAMPLE_MODE": sample, "MK5_ARCADE": arcade}))
     out.append(Variant("bezel.fragment", "bezel", "fragment", "ps", 1))
     out.append(Variant("overlay.fragment", "overlay", "fragment", "ps", 1))
+    # The chain before the presentation pass (mk5_window.cpp draw): ScaleFX's five passes, SMAA's three, the prefilter
+    # (bilateral, then CAS) of mk5crt::shader.
+    out.append(Variant("prefilter.fragment", "crt", "fragment", "psPrefilter", 7, {"MK5_CRT_MODE": 0, "MK5_SAMPLE_MODE": 0, "MK5_ARCADE": 0}))
+    out.append(Variant("scalefx.vertex", "scalefx", "vertex", "vs", 0))
+    out += [Variant(f"scalefx-{n}.fragment", "scalefx", "fragment", f"ps{n}", 5) for n in range(5)]
+    for name, vertex, pixel in (("edge", "edgeVS", "edgePS"), ("weights", "weightsVS", "weightsPS"), ("blend", "neighborhoodVS", "neighborhoodPS")):
+        out += [Variant(f"smaa-{name}.vertex", "smaa", "vertex", vertex, 0), Variant(f"smaa-{name}.fragment", "smaa", "fragment", pixel, 3)]
     return out
 
 
@@ -117,10 +162,11 @@ def build(compiler: str, tool: str, spirv_cross: str | None, out: Path) -> dict:
                 "shaders": {}}
     with tempfile.TemporaryDirectory() as scratch:
         for name, text in texts.items():
-            (Path(scratch) / f"{name}.hlsl").write_text(fragment_text(text), encoding="utf-8")
+            for stage in STAGES:
+                (Path(scratch) / f"{name}.{stage}.hlsl").write_text(stage_text(text, stage), encoding="utf-8")
         for variant in variants():
             spv = out / f"{variant.name}.spv"
-            compile_spirv(compiler, tool, variant, Path(scratch) / f"{variant.source}.hlsl", spv)
+            compile_spirv(compiler, tool, variant, Path(scratch) / f"{variant.source}.{variant.stage}.hlsl", spv)
             row = {"stage": variant.stage, "entry": variant.entry, "textures": variant.textures, "defines": variant.defines,
                    "spirv": spv.name, "spirv_sha256": hashlib.sha256(spv.read_bytes()).hexdigest()}
             if spirv_cross:

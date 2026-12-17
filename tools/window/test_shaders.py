@@ -19,30 +19,57 @@ class Sources(unittest.TestCase):
         self.assertNotIn('HLSL"', crt)
         self.assertNotIn("MK5_OKLAB_HLSL", crt)
 
+    def test_scalefx_and_smaa_come_from_their_headers(self):
+        found = shaders.sources()
+        for n in range(5):
+            self.assertIn(f"float4 ps{n}(V pixel):SV_Target", found["scalefx"])
+        smaa = found["smaa"]
+        self.assertTrue(smaa.lstrip().startswith("cbuffer Settings : register(b0) { float4 metrics; }"))
+        self.assertIn("float2 SMAAColorEdgeDetectionPS(", smaa)         # the upstream HLSL, joined at its #include
+        self.assertIn("SamplerState PointSampler : register(s1);", smaa)
+        self.assertTrue(smaa.rstrip().endswith("return SMAANeighborhoodBlendingPS(v.uv, v.offsets[0], input0, input1);\n}"))
+        self.assertNotIn('SMAA"', smaa)
+
+    def test_raw_literals_are_joined_as_the_compiler_joins_them(self):
+        text = 'x=R"A(one)A"  // between\n R"B(two)B" MACRO R"(three)";'
+        self.assertEqual(shaders.joined(text, "x=", {"MACRO": "-"}), "onetwo-three")
+        with self.assertRaises(SystemExit):
+            shaders.joined(text, "x=", {})                            # an unknown name between the pieces
+
     def test_bezel_and_overlay_come_from_the_window(self):
         found = shaders.sources()
         self.assertIn("Texture2D artwork : register(t0);", found["bezel"])
         self.assertIn("cbuffer Settings : register(b0) {float4 s[6];};", found["overlay"])
 
     def test_spaces(self):
-        crt = shaders.fragment_text(shaders.sources()["crt"])
+        crt = shaders.stage_text(shaders.sources()["crt"], "fragment")
         for n in range(7):
             self.assertIn(f"register(t{n},space2)", crt)
         self.assertIn("register(s0,space2)", crt)
         self.assertIn("register(b0,space3)", crt)
         self.assertNotRegex(crt, r"register\([tsb]\d\)")
         with self.assertRaises(SystemExit):
-            shaders.fragment_text("Texture2D a:register(t0);Texture2D b:register(t0);")
+            shaders.stage_text("Texture2D a:register(t0);Texture2D b:register(t0);", "fragment")
+        vertex = shaders.stage_text(shaders.sources()["smaa"], "vertex")   # SMAA's vertex shaders read the metrics
+        self.assertIn("register(b0,space1)", vertex)
+        self.assertIn("register(t0,space0)", vertex)
 
     def test_variants(self):
         names = [v.name for v in shaders.variants()]
         self.assertEqual(len(names), len(set(names)))
-        frag = [v for v in shaders.variants() if v.source == "crt" and v.stage == "fragment"]
+        frag = [v for v in shaders.variants() if v.source == "crt" and v.stage == "fragment" and v.entry == "ps"]
         self.assertEqual(len(frag), 5 * 4 * 2)                    # CRT modes x samplers x ARCADE (SDR; 2 is HDR's)
         self.assertIn("crt-m4-s3-a1.fragment", names)
-        self.assertEqual({v.name for v in shaders.variants() if v.stage == "vertex"}, {"crt.vertex"})
-        self.assertIn("bezel.fragment", names)
-        self.assertIn("overlay.fragment", names)
+        self.assertEqual({v.name for v in shaders.variants() if v.stage == "vertex"},
+                         {"crt.vertex", "scalefx.vertex", "smaa-edge.vertex", "smaa-weights.vertex", "smaa-blend.vertex"})
+        for name in ("bezel.fragment", "overlay.fragment", "prefilter.fragment", "smaa-edge.fragment",
+                     "smaa-weights.fragment", "smaa-blend.fragment", *(f"scalefx-{n}.fragment" for n in range(5))):
+            self.assertIn(name, names)
+        entries = {v.name: (v.entry, v.textures) for v in shaders.variants()}
+        self.assertEqual(entries["prefilter.fragment"], ("psPrefilter", 7))
+        self.assertEqual(entries["scalefx-4.fragment"], ("ps4", 5))
+        self.assertEqual(entries["smaa-weights.fragment"], ("weightsPS", 3))
+        self.assertEqual(entries["smaa-edge.vertex"], ("edgeVS", 0))
         v = next(v for v in frag if v.name == "crt-m2-s1-a0.fragment")
         self.assertEqual(v.defines, {"MK5_CRT_MODE": 2, "MK5_SAMPLE_MODE": 1, "MK5_ARCADE": 0})
 
