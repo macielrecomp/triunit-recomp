@@ -86,6 +86,24 @@ class Sources(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("glslangValidator") and shutil.which("spirv-cross"), "glslang and SPIRV-Cross not on PATH")
+class Commands(unittest.TestCase):
+    def test_dxc_speaks_the_hlsl_of_fxc(self):
+        # Windows compiles these texts with D3DCompile (FXC); ScaleFX's && and || on bool4 are an error in HLSL 2021
+        for variant in shaders.variants():
+            command = shaders.compile_command("dxc", "dxc", variant, Path("a.hlsl"), Path("a.spv"))
+            self.assertEqual(command[command.index("-HV") + 1], "2018", variant.name)
+        self.assertNotIn("-HV", shaders.compile_command("glslang", "glslang", shaders.variants()[0], Path("a"), Path("b")))
+
+    def test_failure_report_puts_the_errors_first(self):
+        noise = "x.hlsl:1:1: warning: '&&' within '||'\n   a && b || c\n" * 400
+        output = noise + "x.hlsl:154:20: error: operands must be scalar\n   bool4 jx = jDx > 0 && y;\n" + noise
+        report = shaders.failure_report(output)
+        self.assertTrue(report.startswith("x.hlsl:154:20: error"), report[:80])
+        self.assertIn("bool4 jx", report)
+        self.assertNotIn("warning", report)
+        self.assertEqual(shaders.failure_report("short"), "short")
+
+
 class Build(unittest.TestCase):
     def test_every_variant_builds_to_msl(self):
         with tempfile.TemporaryDirectory() as out:

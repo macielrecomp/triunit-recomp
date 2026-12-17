@@ -143,16 +143,28 @@ def metal_bindings(msl: str, stage: str, entry: str, textures: int) -> str:
     return entry
 
 
-def compile_spirv(compiler: str, tool: str, variant: Variant, source: Path, out: Path) -> None:
+def compile_command(compiler: str, tool: str, variant: Variant, source: Path, out: Path) -> list[str]:
     defines = [f"-D{k}={v}" for k, v in variant.defines.items()]
     profile, short = STAGES[variant.stage]
     if compiler == "dxc":
-        command = [tool, "-spirv", "-T", profile, "-E", variant.entry, "-O3", *defines, "-Fo", str(out), str(source)]
-    else:   # glslang: the HLSL registers as the bindings, spaces as the sets
-        command = [tool, "-D", "-V", "-Os", "-S", short, "-e", variant.entry, "--hlsl-iomap", *defines, "-o", str(out), str(source)]
-    done = subprocess.run(command, capture_output=True, text=True)
+        # HLSL 2018: the language of FXC (D3DCompile, shader model 5), which compiles the same text on Windows. DXC's
+        # default, 2021, rejects the component-wise && and || on vectors that ScaleFX's edge passes use.
+        return [tool, "-spirv", "-HV", "2018", "-T", profile, "-E", variant.entry, "-O3", *defines, "-Fo", str(out), str(source)]
+    # glslang: the HLSL registers as the bindings, spaces as the sets
+    return [tool, "-D", "-V", "-Os", "-S", short, "-e", variant.entry, "--hlsl-iomap", *defines, "-o", str(out), str(source)]
+
+
+def failure_report(output: str, limit: int = 3000) -> str:
+    """The compiler's errors with the source line each quotes (its warnings can run past any tail), else the tail."""
+    lines = output.splitlines()
+    errors = [line for n, line in enumerate(lines) if "error" in line.lower() or (n and "error" in lines[n - 1].lower())]
+    return "\n".join(errors)[:limit] if errors else output[-limit:]
+
+
+def compile_spirv(compiler: str, tool: str, variant: Variant, source: Path, out: Path) -> None:
+    done = subprocess.run(compile_command(compiler, tool, variant, source, out), capture_output=True, text=True)
     if done.returncode:
-        raise SystemExit(f"{variant.name}: {compiler} failed\n{(done.stdout + done.stderr)[-3000:]}")
+        raise SystemExit(f"{variant.name}: {compiler} failed\n{failure_report(done.stdout + done.stderr)}")
 
 
 def build(compiler: str, tool: str, spirv_cross: str | None, out: Path) -> dict:
