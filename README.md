@@ -146,12 +146,13 @@ The Remastered edition was checked on a Mac (Apple M4); widescreen and the
 Linux game window with the Remastered pictures have not been checked on a
 desktop yet.
 
-> [!WARNING]
-> **macOS was not tested on a Mac** before this release. The asset is built and
-> started by the CI on GitHub's macOS runners, without ROM files. The Linux
-> build was checked in WSL (Ubuntu): the same digests as Windows, the setup from
-> the release asset and the self-check of the three games. Logs and **Copy
-> report** from real Linux desktops and Macs are welcome in an issue.
+> [!NOTE]
+> **macOS was tested on a Mac** (Apple M4, macOS 27) from v0.38.0: the setup, the
+> self-check and play of the three games, the filters, the Remastered pictures,
+> Hi-Res Art and HDR. The Linux build was checked in WSL (Ubuntu): the same
+> digests as Windows, the setup from the release asset and the self-check of the
+> three games; its game window's new work since v0.38.0 only by the CI. Logs and
+> **Copy report** from Linux desktops and other Macs are welcome in an issue.
 
 **macOS Gatekeeper.** The app is not signed with an Apple Developer ID, so
 macOS blocks it the first time. Either remove the quarantine from the unpacked
@@ -711,7 +712,7 @@ Copy both before you start the game again: the next session replaces the log.
 | Planned | Status |
 |---------|--------|
 | **Linux and macOS: the rest of the Windows game window** | In progress ([issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1)). The filters, the TV frame, the Remastered pictures, Hi-Res Art, high refresh and HDR on macOS are on SDL_GPU; VRR and HDR on Linux are not yet. |
-| **macOS on a Mac** | Not tested yet: the asset is built and started only by the CI. Logs and **Copy report** from Macs are welcome in [issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1). |
+| **Linux on a desktop** | The game window's work since v0.38.0 was checked by the CI only. Logs and **Copy report** from Linux desktops are welcome in [issue #1](https://github.com/macielrecomp/triunit-recomp/issues/1). |
 
 Already shipped, most recent first: Linux and macOS versions (v0.35.0), with
 a self-check of each compiled game at the end of its setup, the stone around the dragon medallion in
