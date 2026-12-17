@@ -78,7 +78,7 @@ constexpr bool edrGameWindow=true;
 #else
 constexpr bool edrGameWindow=false;
 #endif
-uint64_t idleWaitMs(bool minimized,uint64_t delay,uint64_t left){
+[[maybe_unused]] uint64_t idleWaitMs(bool minimized,uint64_t delay,uint64_t left){   // used by the SDL loop and the tests only
     if(minimized)return delay;
     const uint64_t ms=left/10000+(left%10000!=0);
     return std::min(delay,ms);
