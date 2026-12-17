@@ -85,7 +85,6 @@ class Sources(unittest.TestCase):
             shaders.metal_bindings(msl.replace(" ps(", " main0("), "fragment", "ps", textures=7)
 
 
-@unittest.skipUnless(shutil.which("glslangValidator") and shutil.which("spirv-cross"), "glslang and SPIRV-Cross not on PATH")
 class Commands(unittest.TestCase):
     def test_dxc_speaks_the_hlsl_of_fxc(self):
         # Windows compiles these texts with D3DCompile (FXC); ScaleFX's && and || on bool4 are an error in HLSL 2021
@@ -104,6 +103,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(shaders.failure_report("short"), "short")
 
 
+@unittest.skipUnless(shutil.which("glslangValidator") and shutil.which("spirv-cross"), "glslang and SPIRV-Cross not on PATH")
 class Build(unittest.TestCase):
     def test_every_variant_builds_to_msl(self):
         with tempfile.TemporaryDirectory() as out:
