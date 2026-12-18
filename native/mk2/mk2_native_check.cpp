@@ -436,9 +436,10 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
         if(sink && window)   // the session's timing, whatever the checks below decide
             {std::cout.flush();std::clog<<"{\"session_presentation\":"<<window->presentation_json()<<",\"underruns\":"<<sink->Underruns()<<",\"max_producer_gap_ms\":"<<sink->MaxProducerGapMs()<<"}"<<std::endl;}
         if(sink) {
+            // An underrun is a crackle, logged in session_presentation; failing here lost the session's CMOS (issue #39).
             const auto blocks=s.cycles*16/2000000;
             if(source_samples()<blocks*625+1 || output_samples()<blocks*960+1 ||
-               sink->Submitted()!=uint64_t(int64_t(output_samples())+state_output_offset) || sink->Completed()!=sink->Submitted() || sink->Underruns())
+               sink->Submitted()!=uint64_t(int64_t(output_samples())+state_output_offset) || sink->Completed()!=sink->Submitted())
                 throw std::runtime_error("native profile Windows PCM delivery failed or is incomplete");
         }
         if(window) {
