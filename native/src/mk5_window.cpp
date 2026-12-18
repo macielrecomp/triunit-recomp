@@ -1103,7 +1103,6 @@ struct Mk5Window::Impl {
             for(unsigned y=0;y<frame.height*k;++y)for(unsigned x=0;x<w;++x)frame.scaled[size_t(y)*w+x]=frame.pixels[size_t(y/k)*frame.width+x/k]&0xffffff;
         }
         else frame.scaled.clear();
-        if(frame.scenery)mk5look::Stars4x(frame.actors?frame.fighters.backdrop:frame.backdrop,frame.width,frame.height,frame.scaled);   // MK1 Throne A
         if(std::find(chosen.begin(),chosen.end(),1)!=chosen.end())
             mk5presentation::ComposeFighters8x(frame.fighters,frame.width,frame.height,large,chosen,frame.tiles);
         else frame.tiles.clear();
