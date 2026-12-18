@@ -44,7 +44,7 @@ INSTALL=dict(win32=dict(compiler='Install MSYS2 and, in its terminal, run pacman
 INSTALL=INSTALL.get(sys.platform,INSTALL['linux'])
 # Raised when a release changes what the setup builds: older records then ask for a new build (launcher_setup.hpp
 # kSetupVersion, recomplauncher.json prepare.version).
-SETUP_VERSION='44'
+SETUP_VERSION='45'
 MIN_PYTHON=(3,12)       # Path.is_junction (link guards of the setup, the package writers and temporary_tree)
 STEPS=('verify','stage','decoder','generate','accept','compile','seed','install')
 PROGRESS=dict(file=None,started=0.0,state={},lock=threading.Lock())   # lock: the two compile workers report units
