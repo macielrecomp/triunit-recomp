@@ -1762,8 +1762,8 @@ int launcherMain(){
         app.window=window;SDL_SetWindowMinimumSize(window,768,512);SDL_SetWindowHitTest(window,App::hitTest,&app);
         struct WindowGuard{App& app;SDL_Window* h;~WindowGuard(){app.graphics.reset();SDL_DestroyWindow(h);}} windowGuard{app,window};
 #endif
-        // A GPU reset (TDR) takes the device: build the renderer again, giving the driver a few seconds to come back. Issue #41:
-        // a GTX 1050 reset while Hi-Res Art ran its network on the GPU, and every reset ended the launcher.
+        // A GPU reset (TDR) takes the device: build the renderer again, giving the driver a few seconds to come back. Issue #41
+        // (GTX 1050): every device loss ended the launcher; Hi-Res Art drawing on the GPU is the likely trigger, not proven.
         const auto renew=[&]{app.graphics.reset();for(int t=0;;++t){try{app.graphics=std::make_unique<Renderer>(window);break;}catch(const DeviceLost&){if(t==9)throw;std::this_thread::sleep_for(std::chrono::milliseconds(500));}}app.stretched();};
         const uint64_t built=frameTicks();renew();const uint64_t rendered=frameTicks();// Art is drawn in code; the launcher reads no image file.
 #ifndef _WIN32
