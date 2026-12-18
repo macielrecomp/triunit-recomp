@@ -178,6 +178,7 @@ private:
  DWORD processId_=0,exitCode_=0,gamePid_=0;
  ULONGLONG nextDiscovery_=0;
  bool stopping_=false,nativeExperiment_=false,nativeLiveExperiment_=false,nativePlayable_=false;
+ std::filesystem::path mk2Log_;   // the MK2 session log (product/logs): copied into logs/mk2-native/ when the game ends with an error
  int gameIndex_=0;
  bool adjustmentsAvailable_=false,adjustmentsFromSeed_=false;   // FromSeed: no profile yet, read from the first start's seed
  std::filesystem::path adjustmentsPath_;

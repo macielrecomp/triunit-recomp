@@ -1,3 +1,4 @@
+#include "mk5_path.hpp"
 #include "mk5_boot_flow.hpp"
 #include "mk5_task_body.hpp"
 #include "mk5_scanout.hpp"
@@ -117,15 +118,15 @@ FlowOptions parse(int argc,wchar_t** argv){
     if(!o.visual && seen.count(L"--window-frames"))throw std::runtime_error("window frames require visual stage");
     if(!o.cmos_output.empty()){
         if(!o.visual && !o.factory)throw std::runtime_error("CMOS session output requires visual stage");
-        o.cmos_output=std::filesystem::absolute(o.cmos_output);
+        o.cmos_output=mk5path::Absolute(o.cmos_output);
         if(o.cmos_output.filename().empty() || std::filesystem::exists(o.cmos_output) || !std::filesystem::is_directory(o.cmos_output.parent_path()))throw std::runtime_error("CMOS output must be a new file in an existing directory");
     }
     if(o.factory && (!o.cmos.empty() || o.cmos_output.empty() || seen.count(L"--irq-in01")))throw std::runtime_error("factory-cmos: blank CMOS only, a new CMOS output file, no DI snapshots");
     if(!o.live_status.empty()){
         if(!o.visual)throw std::runtime_error("live status requires visual stage");
-        o.live_status=std::filesystem::absolute(o.live_status).lexically_normal();
+        o.live_status=mk5path::Absolute(o.live_status);
         if(o.live_status.filename().empty() || std::filesystem::exists(o.live_status) || !std::filesystem::is_directory(o.live_status.parent_path()))throw std::runtime_error("live status must be a new file in an existing directory");
-        if((!o.cmos_output.empty() && o.live_status==o.cmos_output.lexically_normal()) || (!o.scanout_ppm.empty() && o.live_status==std::filesystem::absolute(o.scanout_ppm).lexically_normal()))throw std::runtime_error("live status must not share a session output path");
+        if((!o.cmos_output.empty() && o.live_status==o.cmos_output) || (!o.scanout_ppm.empty() && o.live_status==mk5path::Absolute(o.scanout_ppm)))throw std::runtime_error("live status must not share a session output path");
     }
     if(o.visual && (!o.body.active_di || !o.body.quiet_di || !o.execute_di || !o.body.dsw || !o.body.main_dsw || !o.body.sound_status))throw std::runtime_error("visual requires explicit body and active input snapshots");
     if(o.decompressor){o.body.stop_after_decompression=true;if(!seen.count(L"--main-slices"))o.main_slices=32;if(!seen.count(L"--main-di-limit"))o.main_di_limit=64;}

@@ -15,7 +15,12 @@
 using Microsoft::WRL::ComPtr;
 namespace mklauncher {
 namespace {
-void check(HRESULT hr,const char* action){if(FAILED(hr))throw std::runtime_error(std::string(action)+" HRESULT="+std::to_string(uint32_t(hr)));}
+void check(HRESULT hr,const char* action){
+    if(SUCCEEDED(hr))return;
+    const std::string what=std::string(action)+" HRESULT="+std::to_string(uint32_t(hr));
+    if(hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_HUNG||hr==DXGI_ERROR_DEVICE_RESET||hr==DXGI_ERROR_DRIVER_INTERNAL_ERROR)throw DeviceLost(what);
+    throw std::runtime_error(what);
+}
 D3D12_RESOURCE_DESC buffer(UINT64 size){D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;d.Width=size;d.Height=1;d.DepthOrArraySize=1;d.MipLevels=1;d.SampleDesc.Count=1;d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;return d;}
 constexpr const char* shader=R"(
 cbuffer Draw:register(b0){float4 rect;float4 texrect;float4 tint;float4 params;};

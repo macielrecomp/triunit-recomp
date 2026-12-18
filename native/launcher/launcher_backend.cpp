@@ -1,3 +1,4 @@
+#include "mk5_path.hpp"
 #include "launcher_backend.hpp"
 #include "mk2_profile.hpp"
 #include "mk5_program.hpp"
@@ -44,7 +45,7 @@ bool publicNativePresent(const fs::path& root){
  return attributes!=INVALID_FILE_ATTRIBUTES||(GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND);
 }
 void unlinked(fs::path path){
- for(auto cursor=fs::absolute(path).lexically_normal();!cursor.empty();){
+ for(auto cursor=mk5path::Absolute(path);!cursor.empty();){
   const DWORD a=GetFileAttributesW(cursor.c_str());
   if(a!=INVALID_FILE_ATTRIBUTES&&(a&FILE_ATTRIBUTE_REPARSE_POINT))throw std::runtime_error("linked path");
   if(a==INVALID_FILE_ATTRIBUTES&&GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND)throw std::runtime_error("inaccessible path");
@@ -155,7 +156,7 @@ std::mutex hashedLock;std::map<fs::path,HashedFile> hashed;
 std::string fileHash(const fs::path& path,uintmax_t maximum,uintmax_t exact=0){
  if(!ordinary(path))throw std::runtime_error("native package file is not ordinary");
  const auto size=fs::file_size(path);if(size>maximum||(exact&&size!=exact))throw std::runtime_error("native package file size differs");
- const auto written=fs::last_write_time(path);const auto key=fs::absolute(path).lexically_normal();
+ const auto written=fs::last_write_time(path);const auto key=mk5path::Absolute(path);
  {std::lock_guard<std::mutex> hold(hashedLock);const auto it=hashed.find(key);
   if(it!=hashed.end()&&it->second.size==size&&it->second.written==written)return it->second.sha;}
  std::vector<uint8_t> data(size);std::ifstream input(path,std::ios::binary);
@@ -170,10 +171,10 @@ fs::path customAudio(const fs::path& root,const wchar_t* game){return root/L"cus
 fs::path nativePath(const fs::path& root,const std::string& text,bool profile=false){
  auto path=fs::u8path(text);if(path.empty()||(!path.is_absolute()&&path.has_root_path())||(profile&&path.is_absolute()))throw std::runtime_error("native package path must be explicit; profile must be relative");
  for(const auto& part:path)if(part==L".."||part==L".")throw std::runtime_error("native package traversal rejected");
- path=(path.is_absolute()?path:root/path).lexically_normal();unlinked(path);return path;
+ path=mk5path::Absolute(path.is_absolute()?path:root/path);unlinked(path);return path;
 }
 NativeSpec nativeSpec(const fs::path& root,const fs::path& manifest,bool verifyPayload=true){
- const auto absolute=fs::absolute(manifest).lexically_normal();const auto raw=smallFile(absolute,8192);
+ const auto absolute=mk5path::Absolute(manifest);const auto raw=smallFile(absolute,8192);
  if(raw.find('\0')!=std::string::npos)throw std::runtime_error("native manifest is binary");
  std::map<std::string,std::string> fields;std::istringstream lines(raw);std::string line;
  while(std::getline(lines,line)){
@@ -507,7 +508,7 @@ HANDLE spawnSetup(const fs::path& root,std::wstring command,const fs::path& out,
 }
 }
 namespace mklauncher {
-Backend::Backend(const fs::path& root):root_(fs::absolute(root).lexically_normal()),status_(L"Choose the folder with your ROM files to prepare the games."){
+Backend::Backend(const fs::path& root):root_(mk5path::Absolute(root)),status_(L"Choose the folder with your ROM files to prepare the games."){
  try{loadSetupFolders();}catch(...){/* unreadable setup.cfg: folders are chosen again */}
  for(int i=0;i<3;++i)refreshSetupEstimate(i);
  std::error_code error;fightersHeld_=fs::exists(fightersFolder(root_)/L"paused",error);
@@ -654,7 +655,7 @@ bool Backend::setRomFolder(int index,const fs::path& folder){
  auto& game=setupGames_[size_t(index)];
  if(game.queued||game.active){status_=L"Wait for this game's setup to finish.";return false;}
  try{
-  const auto chosen=fs::absolute(folder).lexically_normal();unlinked(chosen);if(!fs::is_directory(chosen))throw std::runtime_error("ROM folder");
+  const auto chosen=mk5path::Absolute(folder);unlinked(chosen);if(!fs::is_directory(chosen))throw std::runtime_error("ROM folder");
   if(chosen!=game.folder){game.folder=chosen;game.verified=false;game.files.clear();game.checks.clear();game.program.clear();}
   if(!saveSetupFolders())throw std::runtime_error("setup folders not saved");
   return true;
@@ -1057,7 +1058,7 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
  try{
   const auto spec=nativeSpec(root_,manifest);auto selected=config;
   if(!diagnostics&&!spec.playable)throw std::runtime_error("invalid native package");
-  if(!settings.empty()){if(!readSettings(fs::absolute(settings),"mk2",0))throw std::runtime_error("native Settings invalid");selected=config;config=collectionConfig;}
+  if(!settings.empty()){if(!readSettings(mk5path::Absolute(settings),"mk2",0))throw std::runtime_error("native Settings invalid");selected=config;config=collectionConfig;}
   validate(selected);
   if(!spec.modernVideo&&needsModernVideo(selected.video()))throw std::runtime_error("the native package predates the new filters and scale modes");
   const auto music=customAudio(root_,L"mk2");
@@ -1066,7 +1067,7 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
   auto environment=nativeEnvironment(selected,selected.video(),music,spec.modernVideo,diagnostics||!spec.liveWithoutPixelCheck,customBezel(root_,1),loadControls(),
                                      selected.remastered&&selected.video().widescreen?L"MK2_WIDESCREEN":nullptr,fighters_);auto expectedPath=spec.executable;expectedPath.make_preferred();
   mk2::PrepareCmosProfile(spec.profile,spec.seed);
-  const auto log=spec.root/L"logs/native-experiment-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
+  const auto log=spec.root/L"logs/native-experiment-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);mk2Log_=log;
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;
   output.h=CreateFileW(log.c_str(),GENERIC_WRITE,FILE_SHARE_READ,&security,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
   input.h=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&security,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -1104,10 +1105,10 @@ bool Backend::launch(unsigned frames){
  try{
 #ifdef _WIN32
   validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.ps1";unlinked(script);
-  auto expectedPath=(root_/stage/L"product/mk5-native-audio.exe").lexically_normal();
+  auto expectedPath=mk5path::Absolute(root_/stage/L"product/mk5-native-audio.exe");
 #else
   validate(config);unlinked(root_);const auto script=root_/stage/L"product/session.py";unlinked(script);
-  auto expectedPath=(root_/stage/L"product/mk5-native-audio").lexically_normal();
+  auto expectedPath=mk5path::Absolute(root_/stage/L"product/mk5-native-audio");
 #endif
   if(!expectedPath.is_absolute()||!ordinary(expectedPath))throw std::runtime_error("game executable");
   expectedPath.make_preferred();
@@ -1195,6 +1196,8 @@ void Backend::poll(){
  if(!process_)return;
  const DWORD wait=WaitForSingleObject(process_,0);
  if(wait==WAIT_OBJECT_0){DWORD code=ERROR_GEN_FAILURE;if(!GetExitCodeProcess(process_,&code))code=ERROR_GEN_FAILURE;CloseHandle(process_);process_=nullptr;processId_=0;gameWindow_=nullptr;gameExecutable_.clear();stopping_=false;exitCode_=code;
+  // The logs folder is what people attach to a report (issue #39 came without the MK2 log, which lives under build/).
+  if(code&&nativePlayable_&&!mk2Log_.empty()){std::error_code e;const auto copy=root_/L"logs/mk2-native/last-error.log";fs::create_directories(copy.parent_path(),e);if(!e&&!tinyjson::Linked(copy.parent_path()))fs::copy_file(mk2Log_,copy,fs::copy_options::overwrite_existing,e);}
   status_=mk3Native_?(code==0?L"MK3 closed.":L"MK3 closed with an error; the Logs button opens its log."):nativePlayable_?(code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log."):nativeExperiment_?(code==0?(nativeLiveExperiment_?L"Native live test closed.":L"Native test closed."):L"Native test closed with an error; see logs/native-experiment-latest.log."):code==0?L"Game closed.":L"The game closed with an error; the Logs button opens its log.";
   fightersEnd_={};drawFighters();   // the session may have left new poses
   if(fightersProcess_)status_+=L" Building "+std::wstring(artName)+L" for "+std::to_wstring(fightersPoses_)+L" new poses in the background.";

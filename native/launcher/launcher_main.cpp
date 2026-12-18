@@ -36,6 +36,7 @@
 #include <cmath>
 #include <chrono>
 #include <future>
+#include <thread>
 #include <fstream>
 #include <vector>
 #include <sstream>
@@ -1761,7 +1762,10 @@ int launcherMain(){
         app.window=window;SDL_SetWindowMinimumSize(window,768,512);SDL_SetWindowHitTest(window,App::hitTest,&app);
         struct WindowGuard{App& app;SDL_Window* h;~WindowGuard(){app.graphics.reset();SDL_DestroyWindow(h);}} windowGuard{app,window};
 #endif
-        const uint64_t built=frameTicks();app.graphics=std::make_unique<Renderer>(window);const uint64_t rendered=frameTicks();// Art is drawn in code; the launcher reads no image file.
+        // A GPU reset (TDR) takes the device: build the renderer again, giving the driver a few seconds to come back. Issue #41:
+        // a GTX 1050 reset while Hi-Res Art ran its network on the GPU, and every reset ended the launcher.
+        const auto renew=[&]{app.graphics.reset();for(int t=0;;++t){try{app.graphics=std::make_unique<Renderer>(window);break;}catch(const DeviceLost&){if(t==9)throw;std::this_thread::sleep_for(std::chrono::milliseconds(500));}}app.stretched();};
+        const uint64_t built=frameTicks();renew();const uint64_t rendered=frameTicks();// Art is drawn in code; the launcher reads no image file.
 #ifndef _WIN32
         if(!app.graphics->fallback().empty())eventLog(root,"renderer-fallback plain drawing: "+app.graphics->fallback());
 #endif
@@ -1779,7 +1783,7 @@ int launcherMain(){
         }catch(const std::exception& e){eventLog(root,"menu-music unavailable: "+std::string(e.what()));}
         FrameTimer frameTimer;
         mk5timing::Cadence cadence;
-        bool quit=false,ready=false;uint64_t last=frameTicks();
+        bool quit=false,ready=false;uint64_t last=frameTicks();int gpuResets=0;
         while(!quit){
 #ifdef _WIN32
             MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT){quit=true;break;}TranslateMessage(&msg);DispatchMessageW(&msg);}if(quit)break;
@@ -1793,7 +1797,16 @@ int launcherMain(){
             const auto now=frameTicks();
             if(minimized)cadence.next=0;
             else if(frameDue(cadence,now,app.active?app.launcher.fps:app.setupBusy?10:2)){   // behind other windows: 10 fps while a build shows progress, else 2
-                app.draw(std::min(.1f,float(now-last)/ticksPerSecond));
+                try{app.draw(std::min(.1f,float(now-last)/ticksPerSecond));}
+                catch(const DeviceLost& lost){
+                    // Drawing Hi-Res Art in the background is held (PAUSE, kept across sessions) so it does not reset the GPU
+                    // again at once; a reset with nothing of ours on the GPU is rebuilt a few times before giving up.
+                    const bool art=app.backend.drawingFighters();
+                    eventLog(root,"gpu-reset "+std::string(lost.what())+(art?" hi-res-art-held":""));
+                    if(art){app.backend.holdFighters(true);app.notice=L"The graphics card reset while "+std::wstring(artName)+L" was drawing: drawing paused. RESUME on the Play page tries again.";}
+                    else if(++gpuResets>3)throw;
+                    renew();
+                }
                 if(!ready){ready=true;eventLog(root,"launcher-ready ms="+std::to_string((frameTicks()-launched)/10000)+" app+window="+std::to_string((built-launched)/10000)+" renderer="+std::to_string((rendered-built)/10000));}
                 last=now;
             }

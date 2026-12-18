@@ -1,3 +1,4 @@
+#include "mk5_path.hpp"
 #include "launcher_backend.hpp"
 #include <shellapi.h>
 #include <iostream>
@@ -20,7 +21,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
   std::vector<std::wstring> args;for(int n=1;n<count;++n)args.emplace_back(raw[n]);LocalFree(raw);
   if((args.size()!=2&&args.size()!=4)||args[0]!=L"--native-experiment"||(args.size()==4&&args[2]!=L"--settings"))
    throw std::runtime_error("usage: mk2-native-starter --native-experiment MANIFEST [--settings INI]; experimental runtime, not qualified V1");
-  const auto manifest=std::filesystem::absolute(args[1]);mklauncher::Backend backend(manifest.parent_path());CloseOwnedSession close{backend};
+  const auto manifest=mk5path::Absolute(args[1]);mklauncher::Backend backend(manifest.parent_path());CloseOwnedSession close{backend};
   if(!backend.launchNativeExperiment(manifest,args.size()==4?std::filesystem::path(args[3]):std::filesystem::path{})){
    std::wcerr<<backend.status()<<L'\n';return 1;
   }

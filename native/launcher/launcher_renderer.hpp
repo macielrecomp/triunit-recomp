@@ -9,6 +9,7 @@
 #endif
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -18,6 +19,8 @@ constexpr float baseWidth=1536.f, layoutHeight=1024.f, wideWidth=layoutHeight*16
 struct Rect { float x=0,y=0,w=0,h=0; bool contains(float px,float py)const{return px>=x&&py>=y&&px<x+w&&py<y+h;} };
 struct Color {float r=1,g=1,b=1,a=1;};
 constexpr uint32_t offMonitor=0xff0a0b0d;   // BGRA of Renderer::texture(path) when the file is missing or undecodable
+// The GPU reset under the renderer (DXGI device removed, hung or reset: a TDR): the Renderer is gone, a new one may draw.
+struct DeviceLost:std::runtime_error{using std::runtime_error::runtime_error;};
 class Renderer {
     struct Impl;std::unique_ptr<Impl> p;
 public:

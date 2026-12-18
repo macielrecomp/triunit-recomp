@@ -1,3 +1,4 @@
+#include "mk5_path.hpp"
 #include "mk2_profile.hpp"
 #include "mk5_program.hpp"
 #ifdef _WIN32
@@ -50,7 +51,7 @@ struct Directory {
     std::vector<Handle> pins;
     Directory(const fs::path& requested,bool create) {
         if(requested.empty())Fail("MK2 profile directory must be explicit");
-        const auto absolute=fs::absolute(requested);
+        const auto absolute=mk5path::Absolute(requested);
         path=absolute.root_path();
         auto pin=[&] {
             if(!Exists(path)) {
@@ -76,7 +77,7 @@ std::vector<uint8_t> ReadHandle(HANDLE h,size_t size=kSize) {
     return bytes;
 }
 std::vector<uint8_t> Read(const fs::path& requested,bool factory=false,size_t size=kSize) {
-    const auto absolute=fs::absolute(requested);
+    const auto absolute=mk5path::Absolute(requested);
     Directory parent(absolute.parent_path(),false);
     const auto path=parent.path/absolute.filename();
     Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
@@ -154,7 +155,7 @@ std::string CompareAndSwapCmosFile(const fs::path& file,const std::vector<uint8_
     if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk2Profile&&mode!=CmosLock::Mk3Profile)Fail("Unknown CMOS writer lock");
     const size_t size=mode==CmosLock::Mk3Profile?0xc000:kSize;
     if(image.size()!=size)Fail("CMOS edit image size differs from its board");
-    const auto sha=Sha256(image);Directory pinned(fs::absolute(file).parent_path(),false);
+    const auto sha=Sha256(image);Directory pinned(mk5path::Absolute(file).parent_path(),false);
     const auto target=pinned.path/file.filename();
     auto swap=[&] {
         const auto previous=LoadCmosFile(target,size);
@@ -176,7 +177,7 @@ std::string CreateCmosFile(const fs::path& file,const std::vector<uint8_t>& imag
     if(file.filename()!=L"cmos.bin")Fail("CMOS profile creation may only write cmos.bin");
     if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk3Profile)Fail("CMOS profile creation is for the MK1 session and the MK3 profile");
     if(image.size()!=(mode==CmosLock::Mk3Profile?size_t(0xc000):kSize))Fail("CMOS profile image size differs from its board");
-    Directory pinned(fs::absolute(file).parent_path(),true);
+    Directory pinned(mk5path::Absolute(file).parent_path(),true);
     const auto target=pinned.path/file.filename();
     auto create=[&] {if(Exists(target))Fail("CMOS profile already exists");Atomic(target,image);return Sha256(image);};
     if(mode==CmosLock::Mk1Session) {
@@ -257,7 +258,7 @@ bool Exists(const fs::path& path) {
 // Linux systems), as mk3_host.cpp does; the ancestors' links are trusted. '..' is resolved by name, as on Windows.
 fs::path Directory(const fs::path& requested,bool create) {
     if(requested.empty())Fail("MK2 profile directory must be explicit");
-    auto path=fs::absolute(requested).lexically_normal();
+    auto path=mk5path::Absolute(requested);
     if(!path.has_filename() && path!=path.root_path())path=path.parent_path();   // lstat of "dir/" follows a link
     if(!Exists(path)) {
         std::error_code error;
@@ -279,7 +280,7 @@ std::vector<uint8_t> ReadFd(int fd,size_t size=kSize) {
     return bytes;
 }
 std::vector<uint8_t> Read(const fs::path& requested,bool factory=false,size_t size=kSize) {
-    const auto absolute=fs::absolute(requested);
+    const auto absolute=mk5path::Absolute(requested);
     const auto path=Directory(absolute.parent_path(),false)/absolute.filename();
     Fd file(open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));
     auto bytes=ReadFd(file.fd,size);
@@ -338,7 +339,7 @@ std::string CompareAndSwapCmosFile(const fs::path& file,const std::vector<uint8_
     if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk2Profile&&mode!=CmosLock::Mk3Profile)Fail("Unknown CMOS writer lock");
     const size_t size=mode==CmosLock::Mk3Profile?0xc000:kSize;
     if(image.size()!=size)Fail("CMOS edit image size differs from its board");
-    const auto sha=Sha256(image);const auto directory=Directory(fs::absolute(file).parent_path(),false);
+    const auto sha=Sha256(image);const auto directory=Directory(mk5path::Absolute(file).parent_path(),false);
     const auto target=directory/file.filename();
     Lock lock(directory/(mode==CmosLock::Mk1Session?"session.lock":".cmos.lock"));
     const auto previous=LoadCmosFile(target,size);
@@ -353,7 +354,7 @@ std::string CreateCmosFile(const fs::path& file,const std::vector<uint8_t>& imag
     if(file.filename()!="cmos.bin")Fail("CMOS profile creation may only write cmos.bin");
     if(mode!=CmosLock::Mk1Session&&mode!=CmosLock::Mk3Profile)Fail("CMOS profile creation is for the MK1 session and the MK3 profile");
     if(image.size()!=(mode==CmosLock::Mk3Profile?size_t(0xc000):kSize))Fail("CMOS profile image size differs from its board");
-    const auto directory=Directory(fs::absolute(file).parent_path(),true);
+    const auto directory=Directory(mk5path::Absolute(file).parent_path(),true);
     const auto target=directory/file.filename();
     Lock lock(directory/(mode==CmosLock::Mk1Session?"session.lock":".cmos.lock"));
     if(Exists(target))Fail("CMOS profile already exists");

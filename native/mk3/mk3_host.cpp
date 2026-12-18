@@ -1,3 +1,4 @@
+#include "mk5_path.hpp"
 #include "mk3_host.hpp"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -185,7 +186,7 @@ void Unlinked(const fs::path& path) {
     // ancestors' links are trusted, as tiny_json.hpp does off Windows.
     if (fs::is_symlink(fs::symlink_status(path))) throw std::runtime_error("MK3 CMOS profile: linked path " + path.u8string());
 #else
-    for (fs::path c = fs::absolute(path);; c = c.parent_path()) {
+    for (fs::path c = mk5path::Absolute(path);; c = c.parent_path()) {
         const DWORD a = GetFileAttributesW(c.c_str());
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) throw std::runtime_error("MK3 CMOS profile: linked path " + c.u8string());
         if (c == c.parent_path()) return;
@@ -196,7 +197,7 @@ void Unlinked(const fs::path& path) {
 #ifndef _WIN32
 // The lock is an flock on DIRECTORY/.cmos.lock: released when the process ends, also when it dies (as DELETE_ON_CLOSE).
 // The file stays (removing it would let two sessions each lock a different one); lock_ holds the descriptor + 1.
-CmosProfile::CmosProfile(const std::wstring& directory) : dir_(fs::absolute(directory).wstring()), lock_(nullptr) {
+CmosProfile::CmosProfile(const std::wstring& directory) : dir_(mk5path::Absolute(directory).wstring()), lock_(nullptr) {
     Unlinked(dir_);
     fs::create_directories(dir_);
     Unlinked(dir_);
@@ -221,7 +222,7 @@ std::vector<uint8_t> CmosProfile::Load(const std::vector<uint8_t>& seed, bool& f
     return image;
 }
 #else
-CmosProfile::CmosProfile(const std::wstring& directory) : dir_(fs::absolute(directory).wstring()), lock_(INVALID_HANDLE_VALUE) {
+CmosProfile::CmosProfile(const std::wstring& directory) : dir_(mk5path::Absolute(directory).wstring()), lock_(INVALID_HANDLE_VALUE) {
     Unlinked(dir_);
     fs::create_directories(dir_);
     Unlinked(dir_);

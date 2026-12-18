@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "../include/mk5_path.hpp"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -22,7 +23,7 @@
 namespace tinyjson {
 inline bool Linked(std::filesystem::path p) {
 #ifdef _WIN32
-    std::error_code error;p=std::filesystem::absolute(p,error).lexically_normal();if(error)return true;
+    try{p=mk5path::Absolute(p);}catch(const std::filesystem::filesystem_error&){return true;}
     for(;!p.empty();){
         const auto a=GetFileAttributesW(p.c_str());
         if(a!=INVALID_FILE_ATTRIBUTES&&(a&FILE_ATTRIBUTE_REPARSE_POINT))return true;

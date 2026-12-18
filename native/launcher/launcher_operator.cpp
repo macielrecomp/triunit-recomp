@@ -1,3 +1,4 @@
+#include "mk5_path.hpp"
 #include "launcher_backend.hpp"
 #include "mk2_profile.hpp"
 #include "mk2_program.hpp"
@@ -13,7 +14,7 @@ mkoperator::Game operatorGame(int index){return index==0?mkoperator::Game::Mk1:i
 mk2::CmosLock writerLock(int index){return index==0?mk2::CmosLock::Mk1Session:index==1?mk2::CmosLock::Mk2Profile:mk2::CmosLock::Mk3Profile;}
 bool same(const mklauncher::GameAdjustments& a,const mklauncher::GameAdjustments& b){return a.difficulty==b.difficulty&&a.coinage==b.coinage&&a.freePlay==b.freePlay&&a.customCoinage==b.customCoinage;}
 std::vector<uint8_t> lane(const fs::path& path){
- for(auto p=fs::absolute(path);!p.empty();){const auto attr=GetFileAttributesW(p.c_str());if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_REPARSE_POINT))throw std::runtime_error("linked operator ROM path");const auto parent=p.parent_path();if(parent==p)break;p=parent;}
+ for(auto p=mk5path::Absolute(path);!p.empty();){const auto attr=GetFileAttributesW(p.c_str());if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_REPARSE_POINT))throw std::runtime_error("linked operator ROM path");const auto parent=p.parent_path();if(parent==p)break;p=parent;}
  if(fs::file_size(path)!=0x80000)throw std::runtime_error("operator ROM size differs");
  std::ifstream file(path,std::ios::binary);std::vector<uint8_t> data(0x80000);
  if(!file.read(reinterpret_cast<char*>(data.data()),data.size())||file.peek()!=EOF)throw std::runtime_error("operator ROM read failed");

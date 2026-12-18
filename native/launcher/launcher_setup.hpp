@@ -35,8 +35,8 @@ inline SetupRecord readSetup(const std::filesystem::path& root,const wchar_t* ga
      sha->second.kind!=tinyjson::Value::String||!hex64(sha->second.text))continue;
   auto path=fs::u8path(exe->second.text);if(path.is_absolute()||path.empty())continue;
   bool traversal=false;for(const auto& part:path)traversal|=part==L".."||part==L".";if(traversal)continue;
-  path=(root/path).lexically_normal();
-  if(path.parent_path()!=entry.path().lexically_normal()||!fs::is_regular_file(path,error)||tinyjson::Linked(path))continue;
+  path=mk5path::Absolute(root/path);
+  if(path.parent_path()!=mk5path::Absolute(entry.path())||!fs::is_regular_file(path,error)||tinyjson::Linked(path))continue;
   const auto time=fs::last_write_time(file,error);if(error)continue;
   const auto number=[](const tinyjson::Value& object,const char* key){
    const auto f=object.fields.find(key);return f!=object.fields.end()&&f->second.kind==tinyjson::Value::Number?f->second.number:0.0;};
