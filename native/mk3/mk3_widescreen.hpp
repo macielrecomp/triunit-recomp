@@ -83,6 +83,8 @@ constexpr unsigned kShiftModes = (1u << 2) | (1u << 6) | (1u << 7), kAfterModes 
 inline bool Shifting(unsigned mode) { return mode < 32 && (kShiftModes >> mode & 1); }
 inline bool FightMode(unsigned mode) { return mode < 32 && ((kShiftModes | kAfterModes) >> mode & 1); }
 inline bool ScreenLimits(int low, int high) { return (low == -1280 && high == 1280) || (low == -80 && high == 4095); }
+// An arena is shown: a fight's or the attract's mode, not the tower or the continue screen (an uppercut's passage has their limits, under a fight's mode).
+inline bool OnStage(unsigned mode, int low, int high) { return Shifting(mode) || ((FightMode(mode) || mode == kAttractMode) && !ScreenLimits(low, high)); }
 inline bool Demo(unsigned mode, int low, int high, bool arena, bool fight, bool still) {   // still: the camera stands where the fight left it
     return (mode == kAttractMode ? arena || (fight && still) : mode < 32 && (kAfterModes >> mode & 1) && (arena || fight)) &&
            low < high && high - low <= mk5wide::kWorldMax && !ScreenLimits(low, high);

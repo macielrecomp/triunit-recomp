@@ -3,6 +3,7 @@
 // sky following its brightest pen, the fighters' underlay, the wide frame's margins (soft ones mixed after the look).
 // Invented colours on the remaster tests' rig, no ROM byte.
 #include "../mk3/mk3_remaster_tests.hpp"
+#include "../mk3/mk3_widescreen.hpp"
 #include <cstdlib>
 #include <map>
 
@@ -201,10 +202,34 @@ void DarkFades() {
     Check(with_world, "dark: the mist stands on the world");
     Check(Stage::Lit({0x204060, 0x687a8c, 0, true}, 128) == 0x445d76 && Stage::Lit({0x20f060, 0x404080, 0, false}, 128) == 0x40ffa0, "dark: a haze replaces half the colour at half light, a light adds half of it, held at 255");
 }
+// The Belltower: its sky drawn on the pen no scenery covers, on the moon's plane, with the slot's fade; the beams of its three planes.
+void DarkSky() {
+    constexpr uint32_t kStone = 0xffc3fe70, kBell = 1u << mk3::dark::kBelltower; const std::vector<uint16_t> grey(64, 0x5294);
+    const auto shown = [&](uint32_t mask, int camera, unsigned level, uint32_t first, bool blank = false) {   // first: what slot 0's plane holds
+        Rig r; Book k; Sky(r, false, blank); k.Palette(r, 1, kStone, grey); k.Palette(r, 0, first, grey); for (unsigned i = 0; i < 64; ++i) r.palette[i] = uint16_t(level << 10 | level << 5 | level);
+        Scanout s; s.layers = &r.layers; k.Attach(s); s.dark_.mask = mask; s.look_camera = [&] { return std::array<int, 2>{camera, 0}; }; r.Render(s); r.Render(s); return s.presentation; };
+    const uint32_t flat = Scanout::Rgb(0x5294); using mk3::dark::kClear;
+    const auto off = shown(~kBell, 400, 20, kClear), sky = shown(kBell, 400, 20, kClear), half = shown(kBell, 400, 10, kClear), walked = shown(kBell, 501, 20, kClear);
+    bool halved = true, with_moon = true;
+    for (int x = 0; x < 380; ++x) {
+        for (unsigned c : {0u, 8u, 16u}) halved &= std::abs(int(sky[At(x, 60)] >> c & 255) - 2 * int(half[At(x, 60)] >> c & 255)) <= 2;
+        with_moon &= walked[At(x, 60)] == sky[At(x + 10, 60)];   // 101 columns of the camera, 10 of the moon's plane
+    }
+    Check(Row(off, 60, flat) && !Row(sky, 60, flat) && Row(sky, int(kH) - 4, flat), "dark: a sky where nothing covers it, above the sill only, by its arena's bit");
+    Check(halved && Row(shown(kBell, 400, 0, kClear), 60, 0), "dark: the sky follows the slot's fade, to black");
+    Check(with_moon, "dark: the sky stands on the moon's plane");
+    Check(Row(shown(kBell, 400, 20, kClear, true), 60, flat), "dark: an empty screen takes no sky");
+    using mk3::wide::OnStage;
+    Check(OnStage(2, 0, 800) && OnStage(2, -80, 4095) && OnStage(17, 0, 800) && OnStage(1, 0, 800) && !OnStage(3, -80, 4095) && !OnStage(5, -1280, 1280) && !OnStage(0, 0, 800), "dark: an arena is on the screen in a fight, its end and its passage, not on the continue screen");
+    const auto beams = shown(kBell, 400, 20, kStone); const auto light = [&](int x, int y) { return mk5look::Luma(beams[At(x, y)]); };
+    const int pillar = 434 - 61 - int(std::lround(.6987 * 333)) - 67, window = 400 - 114 - int(std::lround(.099 * 333)) - 67;
+    Check(light(window, 110) > 1.5f * light(pillar, 110), "dark: the moonlight comes through an opening and not through a pillar");
+    Check(light(window + 27, 170) > 1.5f * light(pillar + 30, 170), "dark: it leans on its way down");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

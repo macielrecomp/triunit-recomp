@@ -106,6 +106,7 @@ struct Scanout {
     // (not state: the first frame after a load lights a few columns off).
     dark::Stage dark_;
     std::function<std::array<int, 2>()> look_camera;
+    std::function<bool()> look_stage;   // an arena is on the screen (mk3::wide::OnStage; unset: yes): else no picture behind it
     std::array<int, 2> camera_{};
     std::vector<uint32_t> under_pens_, behind_pens_;   // the fighters' underlay and backdrop pens, while the wide light stands apart
     uint32_t Look(uint16_t pen, uint32_t rgb, unsigned row, unsigned x, const dark::Stage::View& view) const {
@@ -428,7 +429,7 @@ struct Scanout {
             }
         } else emissive.clear();
         if (layers) ReadLook(palette, flat); else look_ = {};
-        if (layers && look_rom && look_camera) { dark_.Read(look_slot, look_rom, palette, colour, palettes, camera_[0], camera_[1]); camera_ = look_camera(); }
+        if (layers && look_rom && look_camera) { dark_.Read(look_slot, look_rom, palette, colour, palettes, camera_[0], camera_[1], flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3 || (look_stage && !look_stage())); camera_ = look_camera(); }
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
             if (presentation_pens.empty()) presentation_pens.assign(frame.size(), kBlackPen);
