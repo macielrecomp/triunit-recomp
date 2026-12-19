@@ -329,14 +329,17 @@ Arcade Original edition does not have it.
 
 ### Stage looks, HUD and text at 8x, glowing light (Windows)
 
-- **Stage looks (Remastered).** Some arenas get a sky or a light of their own,
-  chosen pixel by pixel from the pen the game draws with: in Mortal Kombat a
-  sunset over the Courtyard, rain over the Palace Gates, a starry night in the
-  Throne Room's windows, a silver moon over the Pit and red eyes and blood in
-  Goro's lair; in Mortal Kombat II the second pit under the portal's moon, the
-  wasteland at dusk, a storm sky over the coliseum, night in the tower's window
-  and the Armory's forge alight; in Mortal Kombat 3 the street at crimson dusk,
-  a sunset in dark wine and a blood moon over the graveyard.
+- **Stage looks (Remastered).** Some arenas get a sky, a light or colours of
+  their own, chosen pixel by pixel from the pen the game draws with: in Mortal
+  Kombat a sunset over the Courtyard, rain over the Palace Gates, the Throne
+  Room in the colours of old blood, a blood moon over the Pit and over the
+  Warrior Shrine, and red eyes and blood in Goro's lair; in Mortal Kombat II
+  the second pit under the portal's moon, the wasteland at dusk, a blood moon
+  over the coliseum, the tower lit only by the moonlight from its window, the
+  Armory in iron and blood with crimson lava, the portal in deep indigo, the
+  forest as a blood-red wood and the tomb in half-light; in Mortal Kombat 3 the
+  street at crimson dusk, a sunset in dark wine and a blood moon over the
+  graveyard.
 - **HUD and text at 8x (Remastered).** The fight's HUD and the text of the
   game's screens are drawn at 8x from the game's own letters and bars, in a
   refined style.
