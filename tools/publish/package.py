@@ -1,5 +1,5 @@
-"""The release asset of this system, built from a commit: the `git archive` tree, the launcher built here and, off Windows,
-what the setup and the launcher read that Git does not hold.
+"""The release asset of this system, built from a commit: the `git archive` tree, the launcher compiled from that same
+tree (not from the working tree) and, off Windows, what the setup and the launcher read that Git does not hold.
 
     python tools/publish/package.py <version> <out_dir> [--ref HEAD]   # prints the asset path and its SHA-256
 
@@ -42,6 +42,15 @@ def tree(ref):
     return out
 
 
+def build_launcher(ref,source):
+    """The launcher of `ref`, compiled by that commit's own build.py in `source` (a new folder)."""
+    with tarfile.open(fileobj=io.BytesIO(git('archive','--format=tar',ref,'native','tools'))) as t:t.extractall(source,filter='data')
+    # SDL3 and stb, which Git does not hold, come from this checkout: the binary keeps stb's path, and `source` is a random name.
+    code=f'from tools.launcher import build as b;b.q.SDL_FLAGS,b.q.SDL_LIBRARIES={q.SDL_FLAGS!r},{q.SDL_LIBRARIES!r};b.build(arch={ARCH!r})'
+    subprocess.run([sys.executable,'-B','-c',code],cwd=source,check=True)
+    return source/lb.NAME
+
+
 def files(ref,launcher):
     missing=[str(p.relative_to(ROOT)) for p in REQUIRED if not p.is_file()]
     if missing:raise SystemExit('missing for the package: '+', '.join(missing))
@@ -67,7 +76,7 @@ def package(version,out_dir,ref='HEAD'):
     out_dir=Path(out_dir);out_dir.mkdir(parents=True,exist_ok=True)
     asset=out_dir/f'TriUnit-Recomp-{version}-{SUFFIX}'
     with q.scratch_tree() as (scratch,cleanup):
-        launcher=scratch/lb.NAME;lb.build(launcher,arch=ARCH)
+        launcher=build_launcher(ref,scratch/'source')
         if q.SYSTEM=='windows':git('archive','--format=zip',f'--add-file={launcher}','-o',str(asset.resolve()),ref)
         else:
             mtime=int(git('log','-1','--format=%ct',ref))
