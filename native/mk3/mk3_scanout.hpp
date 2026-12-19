@@ -287,6 +287,7 @@ struct Scanout {
         wide_emissive.assign(lit ? n : 0, 0);
         for (size_t i = 0, y = 0; y < size_t(kFrameHeight); ++y)
             for (size_t x = 0, arcade = y * kFrameWidth; x < size_t(kWideWidth); ++x, ++i) {
+                if (!x && dark_.apart) lights = dark_.At(dark_.wide, unsigned(y));
                 const int source = wide_source[i];
                 if (source >= 0) {
                     const size_t a = arcade + size_t(source);
@@ -299,7 +300,7 @@ struct Scanout {
                     }
                     if (dark_.apart) {   // the light stands elsewhere in the wide frame: the same pens at its own columns
                         const auto lit_there = [&](uint32_t pen, uint32_t& to, uint32_t kept) {
-                            if (!(pen & FloorBlood::kMark) && !(pen & kBlackPen) && dark_.Of(uint16_t(pen))) to = dark_.At(uint16_t(pen), dark_.wide, unsigned(x), unsigned(y)) | kept; };
+                            if (!(pen & FloorBlood::kMark) && !(pen & kBlackPen) && dark_.Of(uint16_t(pen))) to = dark_.At(uint16_t(pen), lights, unsigned(x)) | kept; };
                         const uint32_t pen = presentation_pens[a], behind = scenery ? backdrop_pens[size_t(y + kTop) * kWidth + size_t(source + kLeft)] : 0;
                         if (!(pen & FloorBlood::kMark)) wide_presentation[i] = wide_frame[i];   // the same pen, made at this column above
                         if (scenery && (behind & ~uint32_t(DmaLayers::kScenery)) == pen && !(pen & FloorBlood::kMark)) wide_backdrop[i] = (wide_frame[i] & 0xffffff) | (backdrop[a] & kSceneryRgb);

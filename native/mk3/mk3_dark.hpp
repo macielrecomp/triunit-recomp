@@ -18,8 +18,8 @@
 
 namespace mk3::dark {
 using mk5look23::Bits;
-enum Arena : uint8_t { kBank = 2, kRooftop = 3 };
-enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kLamps };   // the tables of light by place (Field)
+enum Arena : uint8_t { kBank = 2, kRooftop = 3, kBalcony = 4 };
+enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kTorches, kLamps };   // the tables of light by place (Field)
 struct Grade { float sat, gain, r, g, b; };   // the sheets' grade(): the colour's saturation, then its gain by channel
 struct Stop { float l, r, g, b; };            // the sheets' tone(): a colour by the pen's brightness at full light
 using Tone = std::array<Stop, 5>;
@@ -33,9 +33,9 @@ struct Rule {
 struct Key { uint8_t arena; uint32_t palette; };
 // An uppercut's passages, from and to. The vertical camera rises (negative) from the fight's 0; once the arena above is in, it
 // counts from that one's 0, kPassage rows up (19/12: the same in the three), and a jump there never reaches -Field::kAbove.
-inline constexpr uint8_t kPassages[][2] = {{0, 1}, {kBank, kRooftop}, {6, 4}};
+inline constexpr uint8_t kPassages[][2] = {{0, 1}, {kBank, kRooftop}, {6, kBalcony}};
 inline constexpr int kPassage = 343;
-inline constexpr Key kKeys[] = {{kBank, 0xffc36920}, {kRooftop, 0xffc2de30}};
+inline constexpr Key kKeys[] = {{kBank, 0xffc36920}, {kRooftop, 0xffc2de30}, {kBalcony, 0xffc4f230}};
 // The Bank, A: graphite marble, the sconces' gold.
 inline constexpr uint64_t kFlame = Bits({44, 45, 48, 49, 50});
 inline constexpr Grade kGraphite{.3f, .5f, .94f, .98f, 1.08f}, kBankFloor{.3f, .82f, .95f, .98f, 1.06f}, kBankCity{.8f, .68f, 1, 1, 1},
@@ -46,6 +46,8 @@ inline constexpr uint64_t kRed9 = Bits({9, 14, 15, 16, 18, 19, 29, 30, 32, 33, 3
 inline constexpr Grade kCity{.3f, .55f, .86f, .98f, 1.18f}, kEmber{.85f, .62f, 1, .9f, .95f}, kSlate{.3f, .84f, .92f, 1, 1.1f};
 inline constexpr Tone kMist{{{0, 5, 8, 12}, {70, 36, 46, 58}, {130, 84, 100, 116}, {200, 134, 150, 162}, {255, 190, 200, 208}}};
 inline constexpr uint32_t kCold = 0x687a8c;
+// The Balcony, A: cold mossy stone, the torches its only light.
+inline constexpr Grade kMoss{.35f, .58f, .82f, 1.02f, 1.04f}, kTorch{1, .96f, 1.5f, .86f, .3f}, kHall{.5f, .75f, .85f, 1.02f, 1};
 inline constexpr Rule kRules[] = {   // a palette's rules adjacent, the first that holds an index wins
     {kBank, 0xffc36100, kFlame, {1, 1, 1.25f, 1.1f, .8f}, kNone}, {kBank, 0xffc36100, 0, kGraphite, kSconce},
     {kBank, 0xffc36920, 0, kGraphite, kSconce}, {kBank, 0xffc35cf0, 0, kGraphite, kSconce},
@@ -63,6 +65,11 @@ inline constexpr Rule kRules[] = {   // a palette's rules adjacent, the first th
     {kRooftop, 0xffccaae0, 0, {.9f, .75f, 1, 1, 1}, kNone}, {kRooftop, 0xffcc9300, 0, {.25f, .62f, .92f, 1, 1.12f}, kNone},
     {kRooftop, 0xff9214a0, 0, kSlate, kNone}, {kRooftop, 0xffc2de30, 0, kSlate, kNone}, {kRooftop, 0xffc2d610, 0, kSlate, kNone}, {kRooftop, 0xffc2d200, 0, kSlate, kNone},
     {kRooftop, 0xffc2da20, 0, {.3f, .6f, .9f, 1, 1.14f}, {.3f, .23f, .9f, 1, 1.14f}, kSlab},   // its slab under the fighters lighter than the sheet's: their shadows keep 0.8 of today's contrast
+    {kBalcony, 0xffc4f230, 0, kMoss, kTorch, kTorches}, {kBalcony, 0xffc4ee20, 0, kMoss, kTorch, kTorches}, {kBalcony, 0xffc4dfb0, 0, kMoss, kTorch, kTorches},
+    {kBalcony, 0xffc4e3b0, 0, kMoss, kTorch, kTorches}, {kBalcony, 0xffc4ebb0, 0, kMoss, kTorch, kTorches}, {kBalcony, 0xffc4f640, 0, kMoss, kTorch, kTorches},
+    {kBalcony, 0xffc4fa50, 0, kMoss, kTorch, kTorches}, {kBalcony, 0xff9233c0, 0, {.35f, .92f, .86f, 1, 1.04f}, kTorch, kTorches},
+    {kBalcony, 0xffcc9100, 0, {1, 1, 1.2f, 1, .85f}, kNone}, {kBalcony, 0xffc501c0, 0, {1, 1, 1.2f, 1, .85f}, kNone}, {kBalcony, 0xffc4dba0, 0, {1.1f, 1.25f, 1, 1, 1}, kNone},
+    {kBalcony, 0xffc4e7b0, 0, {1.2f, .95f, .8f, 1.1f, .8f}, kNone}, {kBalcony, 0xffc4d8d0, 0, kHall, kNone}, {kBalcony, 0xffc4fe60, 0, kHall, kNone},
 };
 inline uint32_t Graded(const Grade& g, uint32_t rgb) {
     const float r = float(rgb >> 16 & 255), gr = float(rgb >> 8 & 255), b = float(rgb & 255), l = .299f * r + .587f * gr + .114f * b;
@@ -123,7 +130,10 @@ inline Field MakeLamp(unsigned lamp) {
     if (lamp == kHaze) { const auto noise = std::make_unique<Noise>(8517322375825454835ull, 5722368736861632356ull, 15085204465990324908ull, 12172579930492415065ull);
         return {kRooftop, 1, 67, [&](float x, float y) { const float h = (y - 168) / 34, e = std::exp(-h * h); return e < .004f ? 0 : .5f * e * (.5f + .5f * (*noise)(x / 60, y / 14)); }}; }
     if (lamp == kFoot) return {kRooftop, 0, 67, [](float, float y) { const float t = std::clamp((y - 74) / 39, 0.f, 1.f); return t * t * (3 - 2 * t); }};
-    return {kRooftop, 0, 67, [](float, float y) { return (y - 186) / 14; }};
+    if (lamp == kSlab) return {kRooftop, 0, 67, [](float, float y) { return (y - 186) / 14; }};
+    return {kBalcony, .6228f, 0, [](float x, float y) {   // the two torches on the wall, and their pools (19/12: 958 frames of a walk, within 0.9 columns)
+        float g = 0; for (const float p : {189.6f, 778.3f}) g += Glow(x, y, p, 92, 92, 84) + .7f * Glow(x, y, p, 204, 130, 34);
+        return g / 1.2f; }};
 }
 // Every lamp, made on threads of their own from the first frame with a darker stage on, long before a fight shows one.
 inline const std::array<std::shared_future<Field>, kLamps>& Lamps() {
@@ -132,8 +142,16 @@ inline const std::array<std::shared_future<Field>, kLamps>& Lamps() {
 }
 // The frame's dark stages (a cache, not state): each ruled slot's pens in their new colour, and the colour full light adds.
 struct Stage {
-    struct Pen { uint32_t base = 0, light = 0; };   // light: its lamp + 1 above the colour (0: none), kMix over both
-    static constexpr uint32_t kMix = 0x80000000u;   // the light replaces the base (a haze) instead of adding to it
+    struct Pen {
+        uint32_t base = 0; uint8_t lamp = 0, how = 0;   // lamp: its lamp + 1 (0: no light)
+        uint64_t light = 0;                             // red and blue in place, green 32 bits up: one product lights the three
+        Pen() = default;
+        Pen(uint32_t base_, uint32_t light_, unsigned lamp_, bool mix) : base(base_), lamp(light_ || mix ? uint8_t(lamp_ + 1) : uint8_t(0)), light(uint64_t(light_ & 0xff00) << 32 | (light_ & 0xff00ff)) {
+            const auto over = [&](unsigned s) { return (base_ >> s & 255) + (light_ >> s & 255) > 255; };
+            how = mix ? kMix : over(0) || over(8) || over(16) ? kHeld : kAdd;
+        }
+    };
+    enum : uint8_t { kAdd, kHeld, kMix };   // the light added; added and each channel held at 255; the colour it turns the pen to (a haze)
     uint32_t mask = 0;
     bool on = false;                         // a slot of the frame is ruled
     std::array<uint8_t, 128> ruled{};
@@ -160,11 +178,11 @@ struct Stage {
             const uint8_t rule = first == std::end(kRules) ? 0 : uint8_t(first - kRules + 1);
             if ((ruled[s] != rule || held[s] != now[s] || std::memcmp(&live[s * 256], &palette[s * 256], 512))) {
                 std::copy_n(palette.begin() + s * 256, 256, live.begin() + s * 256);
-                if (!rule) for (unsigned i = 0; i < 256; ++i) pens[s * 256 + i] = {colours[s * 256 + i], 0};   // as the arcade's: the scanout then reads every pen here
+                if (!rule) for (unsigned i = 0; i < 256; ++i) pens[s * 256 + i] = {colours[s * 256 + i], 0, 0, false};   // as the arcade's: the scanout then reads every pen here
                 else { const float fade = Fade(rom, now[s], &palette[s * 256]); for (unsigned i = 0; i < 256; ++i) {
                     const Rule* r = first; while (r->indices && !(i < 64 && r->indices >> i & 1)) ++r;   // a palette's last rule takes every index
-                    const uint32_t rgb = colours[s * 256 + i], light = r->to ? Toned(*r->to, rgb, fade) | kMix : r->haze ? Faded(r->haze, fade) | kMix : r->light.gain > 0 ? Graded(r->light, rgb) : 0;
-                    pens[s * 256 + i] = {r->tone ? Toned(*r->tone, rgb, fade) : Graded(r->base, rgb), light ? light | uint32_t(r->lamp + 1) << 24 : 0};
+                    const uint32_t rgb = colours[s * 256 + i], light = r->to ? Toned(*r->to, rgb, fade) : r->haze ? Faded(r->haze, fade) : r->light.gain > 0 ? Graded(r->light, rgb) : 0;
+                    pens[s * 256 + i] = {r->tone ? Toned(*r->tone, rgb, fade) : Graded(r->base, rgb), light, r->lamp, r->to || r->haze};
                 } }
             }
             ruled[s] = rule;
@@ -187,23 +205,24 @@ struct Stage {
     static uint32_t Faded(uint32_t c, float f) { return mk5look::Pack(float(c >> 16 & 255) * f, float(c >> 8 & 255) * f, float(c & 255) * f); }
     bool Of(uint16_t pen) const { return ruled[pen >> 8 & 127]; }
     const uint8_t* Along(const View& v, unsigned k, unsigned row) const { return light[k] + size_t(std::clamp(int(row) + top[k], 0, Field::kHeight - 1)) * size_t(width[k]) + v.column[k]; }
-    using Row = std::array<const uint8_t*, kLamps + 1>;   // each lamp's light along a frame row, by a pen's light >> 24
+    using Row = std::array<const uint8_t*, kLamps + 1>;   // each lamp's light along a frame row, by a pen's lamp
     Row At(const View& v, unsigned row) const {
         Row r{};
         for (unsigned k = 0; k < kLamps; ++k) if (light[k]) r[k + 1] = Along(v, k, row);
         return r;
     }
     uint32_t At(uint16_t pen, const View& v, unsigned x, unsigned row) const {
-        const Pen& p = pens[pen & 0x7fff]; if (!p.light) return p.base;
-        return Lit(p, Along(v, (p.light >> 24 & 127) - 1, row)[std::min(x, unsigned(Field::kFrame - 1))]);
+        const Pen& p = pens[pen & 0x7fff]; if (!p.lamp) return p.base;
+        return Lit(p, Along(v, p.lamp - 1u, row)[std::min(x, unsigned(Field::kFrame - 1))]);
     }
-    uint32_t At(uint16_t pen, const Row& row, unsigned x) const { const Pen& p = pens[pen & 0x7fff]; return p.light ? Lit(p, row[p.light >> 24 & 127][x]) : p.base; }
+    uint32_t At(uint16_t pen, const Row& row, unsigned x) const { const Pen& p = pens[pen & 0x7fff]; return p.lamp ? Lit(p, row[p.lamp][x]) : p.base; }
     static uint32_t Lit(const Pen& p, uint32_t l) {
         if (!l) return p.base;
-        if (p.light & kMix) { const uint32_t k = 256 - l; return (((p.base & 0xff00ff) * k + (p.light & 0xff00ff) * l + 0x800080) >> 8 & 0xff00ff) | (((p.base & 0xff00) * k + (p.light & 0xff00) * l + 0x8000) >> 8 & 0xff00); }
-        const uint32_t rb = ((p.light & 0xff00ff) * l + 0x800080) >> 8 & 0xff00ff, g = ((p.light & 0xff00) * l + 0x8000) >> 8 & 0xff00;
-        const uint32_t srb = (p.base & 0xff00ff) + rb, sg = (p.base & 0xff00) + g, crb = srb & 0x1000100, cg = sg & 0x10000;   // each channel held at 255 (mk5look23::Add)
-        return ((srb | (crb - (crb >> 8))) & 0xff00ff) | ((sg | (cg - (cg >> 8))) & 0xff00);
+        const auto rgb = [](uint64_t x) { return uint32_t(x >> 8 & 0xff00ff) | uint32_t(x >> 40 & 0xff00); };
+        constexpr uint64_t kHalf = 0x800000800080;
+        if (p.how == kAdd) return p.base + rgb(p.light * l + kHalf);
+        if (p.how == kMix) return rgb((uint64_t(p.base & 0xff00) << 32 | (p.base & 0xff00ff)) * (256 - l) + p.light * l + kHalf);
+        return mk5look23::Add(p.base, rgb(p.light * l + kHalf));
     }
 };
 }

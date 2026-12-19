@@ -199,7 +199,7 @@ void DarkFades() {
     Check(hazed && halved, "dark: a ramp and a haze at half the slot's light are half as bright");
     Check(Row(black, kRow, 0) && Row(black, 40, 0), "dark: they fade to black");
     Check(with_world, "dark: the mist stands on the world");
-    Check(Stage::Lit({0x204060, 0x687a8c | Stage::kMix}, 128) == 0x445d76, "dark: a haze replaces half the colour at half light");
+    Check(Stage::Lit({0x204060, 0x687a8c, 0, true}, 128) == 0x445d76 && Stage::Lit({0x20f060, 0x404080, 0, false}, 128) == 0x40ffa0, "dark: a haze replaces half the colour at half light, a light adds half of it, held at 255");
 }
 }
 
