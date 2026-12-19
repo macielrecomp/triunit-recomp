@@ -19,10 +19,10 @@
 
 namespace mk3::dark {
 using mk5look23::Bits;
-enum Arena : uint8_t { kBank = 2, kRooftop = 3, kBalcony = 4, kBelltower = 7 };
-enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kTorches, kBellWall, kBellPosts, kBellPillars,   // the tables of light by place (Field)
-                      kNight, kLamps,                                                                // pictures: what is drawn behind the scenery
-                      kBeams = kLamps, kLights };                                                    // made each frame from the tables (Stage::Compose)
+enum Arena : uint8_t { kBank = 2, kRooftop = 3, kBalcony = 4, kBelltower = 7, kTemple = 8 };
+enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kTorches, kBellWall, kBellPosts, kBellPillars, kTempleFires, kCandles,   // the tables of light by place (Field)
+                      kNight, kShaft, kRim, kStained, kLamps,   // pictures: what is drawn behind the scenery, or a light with a colour of its own (a rule's wash)
+                      kMade = kLamps, kLights };                // made each frame from the tables (Stage::Compose)
 struct Grade { float sat, gain, r, g, b; };   // the sheets' grade(): the colour's saturation, then its gain by channel
 struct Stop { float l, r, g, b; };            // the sheets' tone(): a colour by the pen's brightness at full light
 using Tone = std::array<Stop, 5>;
@@ -33,13 +33,15 @@ struct Rule {
     uint32_t haze = 0;                                    // instead of light: the colour the lamp's full light turns the pen to
     const Tone* to = nullptr;                             // the same, a tone
     uint32_t air = 0;                                     // a colour of its own the lamp's full light adds, over `light`
+    Lamp wash = kSconces;                                 // a picture added over the lamp's light (kSconces: none), by the pen's brightness if it has a `grain`
+    bool grain = false;
 };
 struct Key { uint8_t arena; uint32_t palette; };
 // An uppercut's passages, from and to. The vertical camera rises (negative) from the fight's 0; once the arena above is in, it
 // counts from that one's 0, kPassage rows up (19/12: the same in the three), and a jump there never reaches -Field::kAbove.
 inline constexpr uint8_t kPassages[][2] = {{0, 1}, {kBank, kRooftop}, {6, kBalcony}};
 inline constexpr int kPassage = 343;
-inline constexpr Key kKeys[] = {{kBank, 0xffc36920}, {kRooftop, 0xffc2de30}, {kBalcony, 0xffc4f230}, {kBelltower, 0xffc3fe70}};
+inline constexpr Key kKeys[] = {{kBank, 0xffc36920}, {kRooftop, 0xffc2de30}, {kBalcony, 0xffc4f230}, {kBelltower, 0xffc3fe70}, {kTemple, 0xffc42c60}};
 // The Bank, A: graphite marble, the sconces' gold.
 inline constexpr uint64_t kFlame = Bits({44, 45, 48, 49, 50});
 inline constexpr Grade kGraphite{.3f, .5f, .94f, .98f, 1.08f}, kBankFloor{.3f, .82f, .95f, .98f, 1.06f}, kBankCity{.8f, .68f, 1, 1, 1},
@@ -57,6 +59,9 @@ inline constexpr uint32_t kClear = 0xffcd43d0;   // every arena's: its pen 63 is
 inline constexpr uint64_t kOpen = Bits({63}), kMoonDark = Bits({28, 29, 30, 31, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43});
 inline constexpr Grade kSame{1, 1, 1, 1, 1}, kNightStone{.25f, .38f, .72f, .88f, 1.38f}, kMoonlit{.25f, .7f, .95f, 1.12f, 1.5f};
 inline constexpr uint32_t kDust = 0x262e3c;
+// The Temple, B: moonlight through the stained glass, which colours the floor.
+inline constexpr uint32_t kGlass = 0xffc44ce0;
+inline constexpr Grade kCrypt{.2f, .4f, .74f, .9f, 1.36f}, kFire{1, 1, 1.2f, .62f, .25f};
 inline constexpr Rule kRules[] = {   // a palette's rules adjacent, the first that holds an index wins
     {kBank, 0xffc36100, kFlame, {1, 1, 1.25f, 1.1f, .8f}, kNone}, {kBank, 0xffc36100, 0, kGraphite, kSconce},
     {kBank, 0xffc36920, 0, kGraphite, kSconce}, {kBank, 0xffc35cf0, 0, kGraphite, kSconce},
@@ -81,11 +86,17 @@ inline constexpr Rule kRules[] = {   // a palette's rules adjacent, the first th
     {kBalcony, 0xffc4e7b0, 0, {1.2f, .95f, .8f, 1.1f, .8f}, kNone}, {kBalcony, 0xffc4d8d0, 0, kHall, kNone}, {kBalcony, 0xffc4fe60, 0, kHall, kNone},
     {kBelltower, kClear, kOpen, kSame, kNone, kNight}, {kBelltower, kClear, 0, kSame, kNone},
     {kBelltower, 0xffc3fba0, kMoonDark, kSame, kNone, kNight}, {kBelltower, 0xffc3fba0, 0, {1, 1.36f, 1, 1, 1}, kNone},
-    {kBelltower, 0xffc40aa0, 0, kNightStone, kMoonlit, kBeams, nullptr, 0, nullptr, kDust}, {kBelltower, 0xffc3fe70, 0, kNightStone, kMoonlit, kBeams, nullptr, 0, nullptr, kDust},
-    {kBelltower, 0xffc40280, 0, kNightStone, kMoonlit, kBeams, nullptr, 0, nullptr, kDust}, {kBelltower, 0xffc40690, 0, kNightStone, kMoonlit, kBeams, nullptr, 0, nullptr, kDust},
-    {kBelltower, 0xffc40eb0, 0, kNightStone, kMoonlit, kBeams, nullptr, 0, nullptr, kDust}, {kBelltower, 0xffc412c0, 0, kNightStone, kMoonlit, kBeams, nullptr, 0, nullptr, kDust},
-    {kBelltower, 0xffc417b0, 0, {.22f, .56f, .74f, .9f, 1.34f}, {.25f, 1.11f, .95f, 1.12f, 1.5f}, kBeams, nullptr, 0, nullptr, 0x0e1116},
+    {kBelltower, 0xffc40aa0, 0, kNightStone, kMoonlit, kMade, nullptr, 0, nullptr, kDust}, {kBelltower, 0xffc3fe70, 0, kNightStone, kMoonlit, kMade, nullptr, 0, nullptr, kDust},
+    {kBelltower, 0xffc40280, 0, kNightStone, kMoonlit, kMade, nullptr, 0, nullptr, kDust}, {kBelltower, 0xffc40690, 0, kNightStone, kMoonlit, kMade, nullptr, 0, nullptr, kDust},
+    {kBelltower, 0xffc40eb0, 0, kNightStone, kMoonlit, kMade, nullptr, 0, nullptr, kDust}, {kBelltower, 0xffc412c0, 0, kNightStone, kMoonlit, kMade, nullptr, 0, nullptr, kDust},
+    {kBelltower, 0xffc417b0, 0, {.22f, .56f, .74f, .9f, 1.34f}, {.25f, 1.11f, .95f, 1.12f, 1.5f}, kMade, nullptr, 0, nullptr, 0x0e1116},
     {kBelltower, 0xffc41bc0, 0, kNightStone, kNone}, {kBelltower, 0xffc41fd0, 0, kNightStone, kNone}, {kBelltower, 0xffc423e0, 0, kNightStone, kNone}, {kBelltower, 0xffc427f0, 0, kNightStone, kNone},   // the spikes' pit under it
+    {kTemple, 0xffc42c60, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kShaft}, {kTemple, 0xffc43480, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kShaft},
+    {kTemple, 0xffc444c0, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kShaft}, {kTemple, 0xffc43070, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kShaft},
+    {kTemple, 0xffc43ca0, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kShaft}, {kTemple, 0xffc440b0, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kShaft},
+    {kTemple, 0xffc450f0, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kRim, true}, {kTemple, 0xffc448d0, 0, kCrypt, kFire, kMade, nullptr, 0, nullptr, 0, kRim, true},
+    {kTemple, 0xff922ba0, 0, {.15f, .56f, .78f, .9f, 1.28f}, kFire, kMade, nullptr, 0, nullptr, 0, kStained, true},
+    {kTemple, kGlass, 0, {1.25f, 1.5f, 1, 1, 1.15f}, kNone}, {kTemple, 0xffcca340, 0, {1, .9f, 1, 1, 1}, kNone}, {kTemple, 0xffc45500, 0, {.8f, .6f, .95f, .9f, 1.25f}, kNone},
 };
 inline bool Plain(const Grade& g) { return g.sat == 1 && g.gain == 1 && g.r == 1 && g.g == 1 && g.b == 1; }
 inline uint32_t Graded(const Grade& g, uint32_t rgb) {
@@ -154,7 +165,24 @@ inline float Through(std::initializer_list<std::array<float, 2>> walls, float x,
     return open;
 }
 constexpr int kSill = 97;   // the Belltower's openings end above this scene row
+// The Temple's windows on their plane: the centre and half width of each, the big one's head higher.
+struct Window { float x, half, head, arch; };
+inline constexpr Window kWindows[] = {{94.5f, 12.5f, 74, 21}, {206.5f, 12.5f, 74, 21}, {323.5f, 34, 68, 30}, {441.5f, 12.5f, 74, 21}, {553.5f, 12.5f, 74, 21}};
 inline Field MakeLamp(unsigned lamp) {
+    if (lamp == kTempleFires) return {kTemple, .5487f, 217, [](float x, float y) { float g = 0; for (const float p : {350.f, 500.f, 863.f, 1012.f}) g += .7f * Glow(x, y, p, 72, 34, 40); return g; }};
+    if (lamp == kCandles) return {kTemple, 1.2999f, 118, [](float x, float y) { float g = 0; for (int k = 0; k < 9; ++k) g += .4f * Glow(x, y, 226 + 150 * float(k), 178, 34, 26); return g; }};
+    if (lamp == kShaft || lamp == kStained || lamp == kRim) return {kTemple, .1739f, 0, [lamp](float x, float y) -> uint32_t {   // the moonlight's dust under each window; on the stone beside it, its edge's glow
+        float dust = 0, edge = 0;
+        for (const Window& w : kWindows) {
+            const float wide = w.half * (1 + .9f * std::clamp((y - 50) / 180, 0.f, 1.f)), over = std::max(0.f, (w.head - y) / w.arch), at = w.half * std::sqrt(std::max(0.f, 1 - over * over)) - std::abs(x - w.x);
+            dust += std::clamp((wide - std::abs(x - w.x - std::max(0.f, y - 70) * .17f)) / 7, 0.f, 1.f);
+            if (over < 1 && y < 141) edge += std::min(1.f, 1.2f * std::exp(-at * at / 12.5f));
+        }
+        dust = std::min(1.f, dust * std::clamp((y - 60) / 30, 0.f, 1.f) * std::exp(-std::max(0.f, y - 110) / 120));
+        // By the pen's brightness: the brick's is a third of the floor's. The floor where the fighters' shadows fall is lighter than the sheet's: they keep 0.8 of today's contrast.
+        const float b = lamp == kRim ? 2.9f * dust : dust, rim = lamp == kRim ? edge : 0, under = lamp == kStained ? .3f * std::clamp((y - 200) / 10, 0.f, 1.f) * std::clamp((252 - y) / 14, 0.f, 1.f) : 0;
+        return mk5look::Pack(std::min(255.f, 24 * b + 121 * rim + 96 * under), std::min(255.f, 24 * b + 88 * rim + 111 * under), std::min(255.f, 38 * b + 81 * rim + 157 * under)); }};
+
     if (lamp == kBellWall) return {kBelltower, .099f, 114, [](float x, float y) {   // the round wall's stone pillars, their corners cut
         return y < 48 ? 0 : Through({{114, 129}, {210, 242}, {326, 356}, {466, 496}, {583, 615}, {696, 714}}, x, y, kSill, .42f, y < kSill ? std::max(0.f, 55 - y) * .5f + std::max(0.f, y - 89) * .6f : 0); }};
     if (lamp == kBellPosts) return {kBelltower, .3988f, 9, [](float x, float y) { return Through({{304, 337}, {480, 513}}, x, y, kSill, .42f); }};
@@ -184,7 +212,7 @@ inline const std::array<std::shared_future<Field>, kLamps>& Lamps() {
 // The frame's dark stages (a cache, not state): each ruled slot's pens in their new colour, and the colour full light adds.
 struct Stage {
     struct Pen {
-        uint32_t base = 0; uint8_t lamp = 0, how = 0;   // lamp: its lamp + 1 (0: no light)
+        uint32_t base = 0; uint8_t lamp = 0, how = 0, wash = 0, grain = 0;   // lamp: its lamp + 1 (0: no light); wash: the same of its picture, whose colour it takes grain / 128 of
         uint64_t light = 0;                             // red and blue in place, green 32 bits up: one product lights the three
         Pen() = default;
         Pen(uint32_t base_, uint32_t light_, unsigned lamp_, bool mix) : base(base_), lamp(light_ || mix ? uint8_t(lamp_ + 1) : uint8_t(0)), light(uint64_t(light_ & 0xff00) << 32 | (light_ & 0xff00ff)) {
@@ -192,8 +220,9 @@ struct Stage {
             if (Painted(lamp_)) { how = kPaint; light = light_; return; }
             how = mix ? kMix : over(0) || over(8) || over(16) ? kHeld : kAdd;
         }
+        void Wash(unsigned picture, float k) { lamp = uint8_t(kMade + 1); how = kWashed; wash = uint8_t(picture + 1); grain = uint8_t(std::min(255.f, k * 128 + .5f)); }
     };
-    enum : uint8_t { kAdd, kHeld, kMix, kPaint };   // the light added; added and each channel held at 255; the colour it turns the pen to (a haze); the picture's (light: the slot's fade of 256)
+    enum : uint8_t { kAdd, kHeld, kMix, kPaint, kWashed };   // the light added; added and each channel held at 255; the colour it turns the pen to (a haze); the picture's (light: the slot's fade of 256); kHeld, and the picture's added
     uint32_t mask = 0;
     bool on = false;                         // a slot of the frame is ruled
     std::array<uint8_t, 128> ruled{};
@@ -203,7 +232,7 @@ struct Stage {
     struct View { std::array<int, kLights> column{}; } narrow, wide;   // where the frame's column 0 stands on each lamp's light
     std::array<int, kLights> top{};           // and its row 0
     std::array<const uint8_t*, kLights> light{}; std::array<const uint32_t*, kLights> picture{}; std::array<int, kLights> width{};
-    std::vector<uint8_t> made; std::array<int, 4> made_at{-1};   // the lights Compose made (a row: the wide frame's, then the arcade's where it stands apart), and of which cameras
+    std::vector<uint8_t> made; std::array<int, 5> made_at{-1};   // the lights Compose made (a row: the wide frame's, then the arcade's where it stands apart), and of which cameras
     bool apart = false;                      // the wide frame's light does not stand where the arcade's does (its camera stops short)
 
     template<class Slot, class Rom> void Read(Slot&& slot, Rom&& rom, const std::vector<uint16_t>& palette, const uint32_t* colours, uint64_t palettes, int camera_x, int camera_y, bool blank = false) {   // blank: no arena on the screen, or nothing but the HUD: no picture, no beams; palettes: a count of the palettes seen, so an equal one is the same palette
@@ -226,6 +255,7 @@ struct Stage {
                     const Rule* r = first; while (r->indices && !(i < 64 && r->indices >> i & 1)) ++r;   // a palette's last rule takes every index
                     const uint32_t rgb = colours[s * 256 + i], lit = r->to ? Toned(*r->to, rgb, fade) : r->haze ? Faded(r->haze, fade) : r->light.gain > 0 ? Graded(r->light, rgb) : 0, light = Painted(r->lamp) ? uint32_t(fade * 256 + .5f) : r->air ? mk5look23::Add(lit, Faded(r->air, fade)) : lit;
                     pens[s * 256 + i] = {r->tone ? Toned(*r->tone, rgb, fade) : Plain(r->base) ? rgb : Graded(r->base, rgb), light, r->lamp, r->to || r->haze};
+                    if (r->wash) pens[s * 256 + i].Wash(r->wash, r->grain ? mk5look::Luma(rgb) / 123 : fade);
                 } }
             }
             ruled[s] = rule;
@@ -240,17 +270,64 @@ struct Stage {
             wide.column[k] = std::clamp(f.Column(shown), 0, f.width - Field::kSpan); narrow.column[k] = std::clamp(f.Column(camera_x) + 67, 0, f.width - Field::kSpan);
             apart |= f.pace != 0 && wide.column[k] + 67 != narrow.column[k];
         }
-        if (arenas >> kBelltower & 1) Compose({camera_x, top[kBellWall], int(blank), int(apart)});
+        for (const int of : {kBelltower, kTemple}) if (arenas >> of & 1) Compose({camera_x, top[of == kTemple ? kCandles : kBellWall], int(blank), int(apart), of});
+        glass = -1;
+        if (arenas >> kTemple & 1 && !blank) {
+            for (unsigned s = 0; s < now.size(); ++s) if (now[s] == kGlass) glass = int(s);
+            if (cast.empty()) cast = lamps[kStained].get().picture;
+            picture[kStained] = cast.data();
+        }
     }
-    // The moonlight of the Belltower: what its three planes let through, and the openings' edges alight on the stone and the wood beside them.
-    void Compose(const std::array<int, 4>& at) {
+    // The Temple's glass as the game draws it: its pens, kept once seen (the four small windows are one figure), and their
+    // light on the floor in the palette's colours. `pens`: the arcade's page from its first pixel shown, rows `stride` apart.
+    int glass = -1; unsigned turn = 0;       // the slot that holds its palette (-1: none); after the first frame an eighth of its rows a frame
+    bool more = false;                       // pens seen that `cast` does not show yet
+    std::array<uint8_t, 108 * 110> seen{};   // a pen's index + 1, by scene row from 36: a small window in 34 columns, the big one in 76
+    std::vector<uint32_t> cast;              // kStained's picture with that light over it
+    template<class Rom> void Glass(const uint16_t* pens_, size_t stride, int rows, int columns, Rom&& rom) {
+        if (glass < 0) { turn = 0; return; }
+        for (const Window& w : kWindows) {
+            const bool big = w.half > 20; const int half = int(w.half), left = int(w.x - .5f) - half, from = std::max(0, narrow.column[kStained] - left), to = std::min(2 * half + 2, narrow.column[kStained] + columns - left);
+            for (int y = std::max(40, top[kStained] - Field::kAbove); y < 139 && y - top[kStained] + Field::kAbove < rows; ++y) {
+                if (turn && unsigned(y) % 8 != turn % 8) continue;
+                const uint16_t* const row = pens_ + size_t(y - top[kStained] + Field::kAbove) * stride; uint8_t* const kept = &seen[size_t(y - 36) * 110 + (big ? 38 : 4)];
+                for (int x = from; x < to; ++x) if (const uint16_t pen = row[x + left - narrow.column[kStained]]; pen >> 8 == glass && !kept[x]) { kept[x] = uint8_t((pen & 255) + 1); more = true; }
+            }
+        }
+        if (turn++ % 8 || !more) return;
+        more = false;
+        std::array<std::array<float, 3>, 256> of{};
+        for (unsigned i = 0, n = std::min(unsigned(rom(kGlass)), 255u); i < n; ++i) { const uint16_t c = rom(kGlass + 16 + 16 * i); of[i + 1] = {mk5look23::Blue(c >> 10), mk5look23::Blue(c >> 5), mk5look23::Blue(c)}; }
+        constexpr float kSoft[] = {.3325f, .2349f, .0829f, .0146f};   // a gaussian of 1.2
+        std::vector<std::array<float, 3>> across(seen.size()), soft(seen.size());
+        for (const int step : {1, 110}) for (size_t i = 330; i + 330 < seen.size(); ++i) for (int k = -3; k <= 3; ++k) for (size_t c = 0; c < 3; ++c)
+            (step == 1 ? across : soft)[i][c] += kSoft[std::abs(k)] * (step == 1 ? of[seen[i + size_t(k)]] : across[i + size_t(k * 110)])[c];
+        const Field& floor = Lamps()[kStained].get(); cast = floor.picture;
+        for (const Window& w : kWindows) for (int y = 201; y < 254; ++y) {   // the glass upside down, wider and further right as it comes near
+            const float k = float(y - 200) / 54, z = 1.5f + .9f * k, sy = 132 - 92 * k - 36, middle = w.x + 26 * k + 14, reach = (w.half + 3) * z; const bool big = w.half > 20;
+            for (int x = int(middle - reach); x < int(middle + reach); ++x) {
+                const float sx = (float(x) - middle) / z + (big ? 72.5f : 16.5f); const size_t i = size_t(sy) * 110 + size_t(sx); const float u = sx - std::floor(sx), v = sy - std::floor(sy);
+                const auto c = [&](size_t q) { return .95f * ((soft[i][q] * (1 - u) + soft[i + 1][q] * u) * (1 - v) + (soft[i + 110][q] * (1 - u) + soft[i + 111][q] * u) * v); };
+                uint32_t& to = cast[size_t(y + Field::kAbove) * size_t(floor.width) + size_t(x)]; to = mk5look23::Add(to, mk5look::Pack(c(0), c(1), c(2)));
+            }
+        }
+    }
+    // The moonlight of the Belltower: what its three planes let through, and the openings' edges alight on the stone and the wood beside them. And the Temple's fires, on two planes.
+    void Compose(const std::array<int, 5>& at) {
         constexpr int kStride = 2 * Field::kSpan;
-        light[kBeams] = nullptr; width[kBeams] = kStride; top[kBeams] = 0; wide.column[kBeams] = 0; narrow.column[kBeams] = apart ? Field::kSpan : 67;
+        light[kMade] = nullptr; width[kMade] = kStride; top[kMade] = 0; wide.column[kMade] = 0; narrow.column[kMade] = apart ? Field::kSpan : 67;
         if (made.empty()) made.resize(size_t(kStride) * 254);
-        light[kBeams] = made.data();
+        light[kMade] = made.data();
         if (at == made_at) return;
         made_at = at;
         if (at[2]) { std::fill(made.begin(), made.end(), uint8_t(0)); return; }   // not the tower: the pit under it
+        if (at[4] == kTemple) {
+            for (const View* v : {&wide, &narrow}) if (v == &wide || apart) for (int y = 0; y < 254; ++y) {
+                uint8_t* __restrict to = &made[size_t(y) * kStride + (v == &wide ? 0 : Field::kSpan)]; const uint8_t *const a = Along(*v, kTempleFires, unsigned(y)), *const b = Along(*v, kCandles, unsigned(y));
+                for (int x = 0; x < Field::kSpan; ++x) { const int l = a[x] + b[x]; to[x] = uint8_t(l > 255 ? 255 : l); }
+            }
+            return;
+        }
         for (const View* v : {&wide, &narrow}) if (v == &wide || apart) for (int y = 0; y < 254; ++y) {
             uint8_t* __restrict to = &made[size_t(y) * kStride + (v == &wide ? 0 : Field::kSpan)]; std::array<uint8_t, Field::kSpan> open{};
             const uint8_t *const a = Along(*v, kBellWall, unsigned(y)), *const b = Along(*v, kBellPosts, unsigned(y)), *const c = Along(*v, kBellPillars, unsigned(y));
@@ -280,15 +357,24 @@ struct Stage {
     }
     uint32_t At(uint16_t pen, const View& v, unsigned x, unsigned row) const {
         const Pen& p = pens[pen & 0x7fff]; if (!p.lamp) return p.base;
-        return By(p, Along(v, p.lamp - 1u, row), std::min(x, unsigned(Field::kFrame - 1)));
+        x = std::min(x, unsigned(Field::kFrame - 1)); const uint8_t* const l = Along(v, p.lamp - 1u, row);
+        return p.how == kWashed ? Washed(p, l[x], reinterpret_cast<const uint32_t*>(Along(v, p.wash - 1u, row))[x]) : By(p, l, x);
     }
-    uint32_t At(uint16_t pen, const Row& row, unsigned x) const { const Pen& p = pens[pen & 0x7fff]; return p.lamp ? By(p, row[p.lamp], x) : p.base; }
-    static uint32_t By(const Pen& p, const uint8_t* row, unsigned x) {
+    // By row, for the loops over a frame: always inline (a call a pixel costs more than the light).
+    [[gnu::always_inline]] uint32_t At(uint16_t pen, const Row& row, unsigned x) const { const Pen& p = pens[pen & 0x7fff]; return p.how == kWashed ? Washed(p, row[kMade + 1][x], reinterpret_cast<const uint32_t*>(row[p.wash])[x]) : p.lamp ? By(p, row[p.lamp], x) : p.base; }
+    [[gnu::always_inline]] static uint32_t By(const Pen& p, const uint8_t* row, unsigned x) {
         if (p.how != kPaint) return Lit(p, row[x]);
         const uint32_t c = reinterpret_cast<const uint32_t*>(row)[x];
         return !c ? p.base : p.light == 256 ? c & 0xffffff : Faded(c, float(p.light) / 256);
     }
-    static uint32_t Lit(const Pen& p, uint32_t l) {
+    [[gnu::always_inline]] static uint32_t Washed(const Pen& p, uint32_t l, uint32_t w) {   // the three channels at once, no branch: nearly every pixel of the Temple
+        constexpr uint64_t kByte = 0xff0000ff00ff, kMore = 0x1ff0001ff01ff, kOne = 0x10000010001;
+        const auto wide = [](uint32_t c) { return uint64_t(c & 0xff00) << 32 | (c & 0xff00ff); };
+        uint64_t sum = wide(p.base) + ((p.light * l + 0x800000800080) >> 8 & kByte) + ((wide(w) * p.grain) >> 7 & kMore);
+        sum |= ((sum >> 8 | sum >> 9) & kOne) * 255;
+        return uint32_t(sum & 0xff00ff) | uint32_t(sum >> 32 & 0xff00);
+    }
+    [[gnu::always_inline]] static uint32_t Lit(const Pen& p, uint32_t l) {
         if (!l) return p.base;
         const auto rgb = [](uint64_t x) { return uint32_t(x >> 8 & 0xff00ff) | uint32_t(x >> 40 & 0xff00); };
         constexpr uint64_t kHalf = 0x800000800080;

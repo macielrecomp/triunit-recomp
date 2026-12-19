@@ -226,10 +226,29 @@ void DarkSky() {
     Check(light(window, 110) > 1.5f * light(pillar, 110), "dark: the moonlight comes through an opening and not through a pillar");
     Check(light(window + 27, 170) > 1.5f * light(pillar + 30, 170), "dark: it leans on its way down");
 }
+// The Temple: the glass seen so far lights the floor in the palette's colours, and goes on when a fighter stands before it.
+void DarkGlass() {
+    using namespace mk3::dark; constexpr uint32_t kFloor = 0xff922ba0; constexpr int kRow = 227;
+    std::vector<uint16_t> palette(0x8000, 0x5294), page(400 * 254, 0x0101); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x5294));
+    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kFloor : s == 1 ? 0xffc42c60 : s == 2 ? kGlass : 0; };
+    const auto rom = [&](uint32_t at) -> uint16_t { return at == kGlass || at == kFloor || at == 0xffc42c60 ? 64 : at > kGlass && at < kGlass + 0x1000 ? 0x7c00 : 0x5294; };
+    Stage s; s.mask = 1u << kTemple; const auto frame = [&](int camera) { s.Read(slot, rom, palette, colours.data(), 1, camera, 0); s.Glass(page.data(), 400, 254, 400, rom); };
+    const auto red = [&](int plane) { const uint32_t c = s.At(uint16_t(0), s.narrow, unsigned(plane - s.narrow.column[kStained]), kRow); return int(c >> 16 & 255) - int(c >> 8 & 255); };
+    const int spot = int(206.5f + 14 + 26 * .5f), dark = spot + 60;   // where the second window's light falls at that row, and beside it
+    frame(400); const int before = red(spot);
+    for (int y = 60; y < 139; ++y) for (int x = 194; x < 219; ++x) page[size_t(y * 400 + x - s.narrow.column[kStained])] = 0x0203;
+    for (int n = 0; n < 8; ++n) frame(400);
+    const int lit = red(spot); Check(lit > before + 80 && red(dark) < before + 20, "dark: the glass colours the floor under it");
+    std::fill(page.begin(), page.end(), uint16_t(0x0101)); for (int n = 0; n < 16; ++n) frame(430);
+    Check(std::abs(red(spot) - lit) <= 8, "dark: it stays when the window is hidden, on the window's plane");
+    Check(red(int(441.5f + 14 + 13)) > before + 80, "dark: the four small windows are one figure");
+    const Stage::Pen plain(0x204060, 0x404080, 0, false); Stage::Pen washed = plain; washed.Wash(kShaft, .5f);
+    Check(Stage::Washed(washed, 128, 0) == Stage::Lit(plain, 128) && Stage::Washed(washed, 128, 0x102030) == mk5look23::Add(Stage::Lit(plain, 128), 0x081018) && Stage::Washed(washed, 255, 0xffffffff) == 0xdfffff, "dark: a light of its own colour over the lamp's, held at 255");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

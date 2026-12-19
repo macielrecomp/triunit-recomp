@@ -239,12 +239,17 @@ struct Scanout {
         };
         // The stage look here, before the soft sides mix the layer's colours (a booked ROM colour takes none).
         // Under a darker stage a pixel that shows the arcade's pen where both lights agree is already made (a stain's is not its pen's).
-        const bool fast = dark_.on && !look_, made = fast && !dark_.apart && wide_present && presentation.size() == frame.size(); dark::Stage::Row lights{};
+        const bool fast = dark_.on && !look_, made = fast && !dark_.apart && wide_present && presentation.size() == frame.size(); dark::Stage::Row lights{}; size_t lit_row = ~size_t(0);
         for (size_t i = 0, y = 0; y < size_t(kFrameHeight); ++y) for (size_t x = 0; x < size_t(kWideWidth); ++x, ++i) {
+            if (made && wide_source[i] >= 0 && wide_source[i] + 16 <= kFrameWidth && x + 16 <= size_t(kWideWidth)) {   // 16 of them in a row, at once
+                const size_t a = y * kFrameWidth + size_t(wide_source[i]); uint32_t now[16], other = 0;
+                for (size_t k = 0; k < 16; ++k) other |= (uint32_t(wide_source[i + k] - wide_source[i]) ^ uint32_t(k)) | (wide_pens[i + k] ^ presentation_pens[a + k]);
+                if (!other) { for (size_t k = 0; k < 16; ++k) now[k] = 0xff000000u | presentation[a + k]; std::memcpy(&wide_frame[i], now, sizeof now); i += 15; x += 15; continue; }
+            }
             const uint32_t code = wide_pens[i] & ~kWideSoftFlag;
             soft |= code != wide_pens[i];
             if (fast) {
-                if (!x) lights = dark_.At(dark_.wide, unsigned(y));
+                if (lit_row != y) { lit_row = y; lights = dark_.At(dark_.wide, unsigned(y)); }
                 if (made && wide_source[i] >= 0) if (const size_t a = y * kFrameWidth + size_t(wide_source[i]); presentation_pens[a] == code) { wide_frame[i] = 0xff000000u | presentation[a]; continue; }
                 if (code < 0x8000) { wide_frame[i] = 0xff000000u | dark_.At(uint16_t(code), lights, unsigned(x)); continue; }
             }
@@ -292,23 +297,30 @@ struct Scanout {
                 const int source = wide_source[i];
                 if (source >= 0) {
                     const size_t a = arcade + size_t(source);
-                    wide_presentation[i] = 0xff000000u | presentation[a];
-                    if (lit) wide_emissive[i] = emissive[a];
-                    if (scenery) wide_backdrop[i] = backdrop[a];
-                    if (actors) {
-                        f.underlay[i] = fighters.underlay[a]; f.opaque_order[i] = fighters.opaque_order[a]; f.covered[i] = fighters.covered[a];
-                        if (actor_backdrop) f.backdrop[i] = fighters.backdrop[a];
-                    }
-                    if (dark_.apart) {   // the light stands elsewhere in the wide frame: the same pens at its own columns
-                        const auto lit_there = [&](uint32_t pen, uint32_t& to, uint32_t kept) {
-                            if (!(pen & FloorBlood::kMark) && !(pen & kBlackPen) && dark_.Of(uint16_t(pen))) to = dark_.At(uint16_t(pen), lights, unsigned(x)) | kept; };
-                        const uint32_t pen = presentation_pens[a], behind = scenery ? backdrop_pens[size_t(y + kTop) * kWidth + size_t(source + kLeft)] : 0;
-                        if (!(pen & FloorBlood::kMark)) wide_presentation[i] = wide_frame[i];   // the same pen, made at this column above
-                        if (scenery && (behind & ~uint32_t(DmaLayers::kScenery)) == pen && !(pen & FloorBlood::kMark)) wide_backdrop[i] = (wide_frame[i] & 0xffffff) | (backdrop[a] & kSceneryRgb);
-                        else if (scenery) lit_there(behind, wide_backdrop[i], backdrop[a] & kSceneryRgb);
-                        if (actors) lit_there(under_pens_[a], f.underlay[i], 0);
-                        if (actor_backdrop) lit_there(behind_pens_[a], f.backdrop[i], fighters.backdrop[a] & kSceneryRgb);
-                    }
+                    const auto take = [&](auto n) {   // the arcade's pixels, n in a row
+                        for (size_t k = 0; k < n; ++k) wide_presentation[i + k] = 0xff000000u | presentation[a + k];
+                        if (lit) std::copy_n(&emissive[a], n, &wide_emissive[i]);
+                        if (scenery) std::copy_n(&backdrop[a], n, &wide_backdrop[i]);
+                        if (actors) {
+                            std::copy_n(&fighters.underlay[a], n, &f.underlay[i]); std::copy_n(&fighters.opaque_order[a], n, &f.opaque_order[i]); std::copy_n(&fighters.covered[a], n, &f.covered[i]);
+                            if (actor_backdrop) std::copy_n(&fighters.backdrop[a], n, &f.backdrop[i]);
+                        }
+                        // The light stands elsewhere in the wide frame: the same pens at its own columns. Most planes show the pen made there above.
+                        if (dark_.apart) for (size_t k = 0; k < n; ++k) {
+                            constexpr uint32_t kPen = FloorBlood::kMark | 0xffff;
+                            const uint32_t pen = presentation_pens[a + k] & kPen; const bool stain = pen & FloorBlood::kMark;
+                            const auto lit_there = [&](uint32_t other, uint32_t& to, uint32_t kept) {
+                                if (other &= kPen; other == pen && !stain) to = (wide_frame[i + k] & 0xffffff) | kept;
+                                else if (!(other & FloorBlood::kMark) && !(other & kBlackPen) && dark_.Of(uint16_t(other))) to = dark_.At(uint16_t(other), lights, unsigned(x + k)) | kept; };
+                            if (!stain) wide_presentation[i + k] = wide_frame[i + k];
+                            if (scenery) lit_there(backdrop_pens[size_t(y + kTop) * kWidth + size_t(source + kLeft) + k], wide_backdrop[i + k], backdrop[a + k] & kSceneryRgb);
+                            if (actors) lit_there(under_pens_[a + k], f.underlay[i + k], 0);
+                            if (actor_backdrop) lit_there(behind_pens_[a + k], f.backdrop[i + k], fighters.backdrop[a + k] & kSceneryRgb);
+                        }
+                    };
+                    uint32_t broken = x + 16 > size_t(kWideWidth);
+                    if (!broken) for (size_t k = 0; k < 16; ++k) broken |= uint32_t(wide_source[i + k] - source) ^ uint32_t(k);
+                    if (broken) take(std::integral_constant<size_t, 1>{}); else { take(std::integral_constant<size_t, 16>{}); i += 15; x += 15; }
                     continue;
                 }
                 const uint32_t raw = wide_frame[i];
@@ -429,7 +441,7 @@ struct Scanout {
             }
         } else emissive.clear();
         if (layers) ReadLook(palette, flat); else look_ = {};
-        if (layers && look_rom && look_camera) { dark_.Read(look_slot, look_rom, palette, colour, palettes, camera_[0], camera_[1], flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3 || (look_stage && !look_stage())); camera_ = look_camera(); }
+        if (layers && look_rom && look_camera) { dark_.Read(look_slot, look_rom, palette, colour, palettes, camera_[0], camera_[1], flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3 || (look_stage && !look_stage())); dark_.Glass(pens.data() + kTop * kWidth + kLeft, kWidth, kFrameHeight, kFrameWidth, look_rom); camera_ = look_camera(); }
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
             if (presentation_pens.empty()) presentation_pens.assign(frame.size(), kBlackPen);
@@ -448,26 +460,36 @@ struct Scanout {
             backdrop.resize(frame.size());
             const uint32_t* const shown_pens = presentation_pens.data(); uint32_t* const shown = presentation.data();
             const bool fast = dark_.on && !look_;
+            // A row of what is behind the pixels shown (`pens_`, `flag` a mark of theirs kept as kSceneryRgb): most show their own, the
+            // same pen at the same place, so 16 at a time are taken as such and only a block with another pen looks at each. (The
+            // observer's other marks name no colour: compared, they sent 88,898 of a frame's 101,600 pixels to `made`, 19/12.)
+            const auto under = [&](uint32_t* to, const uint32_t* pens_, uint32_t flag, size_t y, const dark::Stage::Row& lights) {
+                static_assert(kFrameWidth % 16 == 0); constexpr uint32_t kPen = FloorBlood::kMark | 0xffff;
+                const uint32_t *const own = shown_pens + y * kFrameWidth, *const row = shown + y * kFrameWidth;
+                for (size_t from = 0; from < size_t(kFrameWidth); from += 16) {
+                    uint32_t was[16], now[16], other = 0;
+                    for (size_t i = 0; i < 16; ++i) { was[i] = pens_[from + i]; other |= (was[i] ^ own[from + i]) & kPen; }
+                    for (size_t i = 0; i < 16; ++i) now[i] = row[from + i] | ((was[i] & flag) ? kSceneryRgb : 0);
+                    std::memcpy(to + from, now, sizeof now);
+                    if (other) for (size_t i = 0, x = from; i < 16; ++i, ++x) if (const uint32_t pen = was[i] & kPen; pen != (own[x] & kPen))
+                        to[x] = (fast && pen < kBlackPen ? dark_.At(uint16_t(pen), lights, unsigned(x)) : made(pen, y, x)) | (was[i] & flag ? kSceneryRgb : 0);
+                }
+            };
             for (size_t y = 0; y < size_t(kFrameHeight); ++y) {   // a row of both, while its pens are at hand
                 const uint32_t *const row_pens_ = shown_pens + y * kFrameWidth, *const behind = &backdrop_pens[(y + kTop) * kWidth + kLeft];
                 uint32_t *const row = shown + y * kFrameWidth, *const back = &backdrop[y * kFrameWidth];
                 dark::Stage::Row lights{}; if (fast) lights = dark_.At(dark_.narrow, unsigned(y));
                 if (fast) for (size_t x = 0; x < size_t(kFrameWidth); ++x) row[x] = row_pens_[x] < kBlackPen ? dark_.At(uint16_t(row_pens_[x]), lights, unsigned(x)) : made(row_pens_[x], y, x);
                 else for (size_t x = 0; x < size_t(kFrameWidth); ++x) row[x] = rgb(row_pens_[x], y, x);
-                for (size_t x = 0; x < size_t(kFrameWidth); ++x) {   // most pixels show their own backdrop: the same pen at the same place
-                    const uint32_t pen = behind[x] & ~uint32_t(DmaLayers::kScenery);
-                    back[x] = (pen == (row_pens_[x] & ~uint32_t(DmaLayers::kScenery)) ? row[x] : fast && pen < kBlackPen ? dark_.At(uint16_t(pen), lights, unsigned(x)) : made(pen, y, x)) |
-                              (behind[x] & DmaLayers::kScenery ? kSceneryRgb : 0);
-                }
+                under(back, behind, DmaLayers::kScenery, y, lights);
             }
             fighter_work.Complete(frames + 1, fighters);
             if (fighters.serial) {
                 if (wide && dark_.apart) { under_pens_ = fighters.underlay; behind_pens_ = fighters.backdrop; }
-                uint32_t *const under = fighters.underlay.data(), *const behind = fighters.backdrop.data();
-                for (size_t i = 0, n = fighters.underlay.size(); i < n; ++i) under[i] = under[i] == shown_pens[i] ? shown[i] : made(under[i], i / kFrameWidth, i % kFrameWidth);
-                for (size_t i = 0, n = fighters.backdrop.size(); i < n; ++i) {
-                    const uint32_t pen = behind[i] & ~kSceneryRgb;
-                    behind[i] = (pen == shown_pens[i] ? shown[i] : made(pen, i / kFrameWidth, i % kFrameWidth)) | (behind[i] & kSceneryRgb);
+                for (size_t y = 0; y < size_t(kFrameHeight); ++y) {
+                    const size_t at = y * kFrameWidth; dark::Stage::Row lights{}; if (fast) lights = dark_.At(dark_.narrow, unsigned(y));
+                    if (!fighters.underlay.empty()) under(&fighters.underlay[at], &fighters.underlay[at], 0, y, lights);
+                    if (!fighters.backdrop.empty()) under(&fighters.backdrop[at], &fighters.backdrop[at], kSceneryRgb, y, lights);
                 }
                 for (auto& l : fighters.layers)
                     for (size_t i = 0; i < l.pixels.size(); ++i) if (auto& v = l.pixels[i]; v >> 24) v = 0xff000000u | rgb(v, size_t(std::max(0, l.y + int(i / l.width))), size_t(std::max(0, l.x + int(i % l.width))));
