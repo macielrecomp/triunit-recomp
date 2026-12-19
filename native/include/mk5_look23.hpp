@@ -16,8 +16,8 @@ using mk5look::Stop;
 using mk5look::Sum;
 using mk5look::Tint;
 enum class Look : uint8_t { none, pit2, wasteland, coliseum, ember, street, sunset, graveyard, tower, armory,
-                            shrine, pit1, lair1, portal, skulls, temple, church, chamber, vortex, any };   // from shrine: the emissives' arenas (kEmitKeys*); any: every arena (mk5_projectiles.hpp)   // ember: the arena of skulls, back to the arcade 07/12; kept so saved arena numbers stay
-enum Class : uint8_t { kPlain, kSky, kRamp, kTint, kMoon, kHalo, kLift, kHeat, kHaze, kEmit };
+                            shrine, pit1, lair1, portal, skulls, temple, church, chamber, vortex, any, forest };   // forest: round 3, after any (saved arena numbers stay)   // from shrine: the emissives' arenas (kEmitKeys*); any: every arena (mk5_projectiles.hpp)   // ember: the arena of skulls, back to the arcade 07/12; kept so saved arena numbers stay
+enum Class : uint8_t { kPlain, kSky, kRamp, kTint, kMoon, kHalo, kLift, kHeat, kHaze, kEmit, kStone, kFloor, kGold };   // from kStone: round 3's graded materials
 struct Key { uint32_t palette; Look look; };
 struct Rule { Look look; uint32_t palette; Class cls; uint64_t indices; };   // indices: a mask over 0..63 (0: every index)
 constexpr uint64_t Bits(std::initializer_list<int> list) { uint64_t m = 0; for (const int i : list) m |= uint64_t(1) << i; return m; }
@@ -26,7 +26,8 @@ inline constexpr uint64_t kSkyPen = uint64_t(1) << 63;   // slot 0, index 63: MK
 
 // MK2 (each key: a palette present in every visit of its arena over the recorded campaign and in no other chunk).
 inline constexpr Key kKeys2[] = {{0xffac1230, Look::pit2}, {0xffaba3c0, Look::wasteland}, {0xffac5160, Look::coliseum},
-                                 {0xffafe9b0, Look::tower}, {0xffabf580, Look::armory}};
+                                 {0xffafe9b0, Look::tower}, {0xffabf580, Look::armory}, {0xffac1920, Look::portal}, {0xffabb2d0, Look::forest},
+                                 {0xffab7df0, Look::ember}};
 inline constexpr uint32_t kClear2 = 0xffafe5a0;   // slot 0's palette
 inline constexpr Rule kRules2[] = {
     {Look::pit2, 0xffac1230, kMoon, Span(2, 4) | Span(6, 21)}, {Look::pit2, 0xffac1230, kHalo, Bits({1}) | Span(22, 26)},
@@ -37,18 +38,38 @@ inline constexpr Rule kRules2[] = {
     {Look::wasteland, 0xffabaa50, kRamp, Bits({17, 25, 28, 32, 34, 36, 38, 39, 40, 45, 47, 48, 51, 52})},
     // The coliseum K1 (looks4.py, chosen 07/12): the horizon's haze (13..18 of the sky's palette) joins the storm.
     {Look::coliseum, kClear2, kSky, kSkyPen}, {Look::coliseum, 0xffac5160, kSky, Bits({2, 3})}, {Look::coliseum, 0xffac5160, kHaze, Span(13, 18)},
+    // Kahn's Arena C (round 3, "Lua de sangue"): the sky and its haze under a night by row and a moon's light by place
+    // (the scanout's); the clouds on a blood ramp, the buildings in black-violet stone, the crowd and the floor graded down.
+    {Look::coliseum, 0xffac2df0, kRamp, 0}, {Look::coliseum, 0xffac4970, kStone, 0}, {Look::coliseum, 0xffac3dc0, kStone, 0}, {Look::coliseum, 0xffac45e0, kStone, 0},
+    {Look::coliseum, 0xffac39b0, kStone, 0}, {Look::coliseum, 0xffac31c0, kStone, 0}, {Look::coliseum, 0xffafa9f0, kTint, 0}, {Look::coliseum, 0xffa0a070, kFloor, 0},
     {Look::tower, 0xffafe9b0, kRamp, Span(2, 12) | Span(14, 61)}, {Look::tower, kClear2, kRamp, kSkyPen}, {Look::tower, 0xffab95c0, kRamp, Bits({12, 27, 49})},
-    // The armory: a palette's lava and room rules adjacent (Frame::Of reads a palette's rules in a row).
-    {Look::armory, 0xffabdfa0, kTint, Bits({35}) | Span(37, 43) | Span(45, 59)},
-    {Look::armory, 0xffabdfa0, kHeat, Span(1, 23) | Span(25, 30) | Bits({44}) | Span(60, 62)},
-    {Look::armory, 0xffabd790, kTint, Span(1, 5) | Bits({8, 15, 18})},
-    {Look::armory, 0xffabd790, kHeat, Span(10, 14) | Bits({16, 17}) | Span(19, 63)},
-    {Look::armory, kClear2, kHeat, Bits({15})},
-    {Look::armory, 0xffa0a480, kHeat, Span(1, 3) | Span(5, 18) | Span(20, 27) | Bits({29, 30, 34, 37, 40, 44, 47, 51, 53, 54, 56, 63})},
-    {Look::armory, 0xffabeda0, kHeat, Bits({25}) | Span(31, 33) | Bits({47})},
-    {Look::armory, 0xffabdba0, kHeat, Span(1, 17) | Span(19, 24) | Bits({27, 28}) | Span(31, 44) | Bits({46})},
-    // the dragon medallion's block (the key palette): its wall stone takes the room's heat; the disc (19, 48..63) stays (13/12)
-    {Look::armory, 0xffabf580, kHeat, Span(1, 18) | Span(20, 47)},
+    // The Tower A ("Luar", round 3): the window keeps its night; the room (walls, gilt carvings, floor and carpet) stands
+    // under the window's light alone, by place (the scanout's, over the arch's anchor).
+    {Look::tower, 0xffab95c0, kStone, 0}, {Look::tower, 0xffab8e70, kStone, 0}, {Look::tower, 0xffab9260, kGold, 0}, {Look::tower, 0xffa0a890, kFloor, 0},
+    // The armory B (round 3, looks.py of 18/12): the lava on a crimson ramp; every other pen of the arena's scenery palettes
+    // (the dragon medallion's disc too) is the room, graded to dark steel under a blood-red band by row. A palette's lava
+    // rule stands before its room rule (Frame::Of takes the first that holds). The lava falling from the roof's corners is a
+    // palette of its own (19/12: without a rule it stayed the arcade's yellow in the red room).
+    {Look::armory, 0xffabdfa0, kTint, Bits({35}) | Span(37, 43) | Span(45, 59)}, {Look::armory, 0xffabdfa0, kHeat, 0},
+    {Look::armory, 0xffabd790, kTint, Span(1, 5) | Bits({8, 15, 18})}, {Look::armory, 0xffabd790, kHeat, 0},
+    {Look::armory, kClear2, kHeat, Bits({15})}, {Look::armory, 0xffa0a480, kHeat, 0}, {Look::armory, 0xffabeda0, kHeat, 0}, {Look::armory, 0xffabdba0, kHeat, 0},
+    {Look::armory, 0xffabf580, kHeat, 0}, {Look::armory, 0xffabe5a0, kHeat, 0}, {Look::armory, 0xffabe9a0, kHeat, 0}, {Look::armory, 0xffabf190, kHeat, 0},
+    {Look::armory, 0xffaf9f30, kTint, Span(4, 26)}, {Look::armory, 0xffaf9f30, kHeat, 0},
+    // Round 3 (looks.py of 18/12, the darker stages). The Portal B: the swirl and the horizon's fire (the ember's palettes,
+    // ruled only under this key) in indigo, the moon in silver, stone, stairs and floor graded down.
+    {Look::portal, 0xffac1920, kRamp, 0}, {Look::portal, 0xffac1d30, kRamp, 0}, {Look::portal, 0xffab7110, kRamp, 0}, {Look::portal, 0xffab7520, kRamp, 0},
+    {Look::portal, 0xffac2960, kMoon, 0}, {Look::portal, 0xffac2550, kStone, 0}, {Look::portal, 0xffafae00, kStone, 0}, {Look::portal, 0xffa09c60, kFloor, 0},
+    // The Living Forest B: the black between the trunks (the page clear) glows dark red by row, and the far layer of teal
+    // lights with it (19/12: as embers it stood apart, a band across the glow); trees, brush and ground (every scenery palette of the arena's visits: the far trunks and the figure in the
+    // vines, loaded late in a round, too) graded to ash.
+    {Look::forest, kClear2, kSky, kSkyPen}, {Look::forest, 0xffabb2d0, kSky, 0},
+    {Look::forest, 0xffabd2d0, kStone, 0}, {Look::forest, 0xffabaec0, kStone, 0}, {Look::forest, 0xffabc840, kStone, 0}, {Look::forest, 0xffabc440, kStone, 0},
+    {Look::forest, 0xffabc0e0, kStone, 0}, {Look::forest, 0xffabbce0, kStone, 0}, {Look::forest, 0xffabd040, kStone, 0}, {Look::forest, 0xffabb8f0, kStone, 0},
+    {Look::forest, 0xffabb650, kStone, 0}, {Look::forest, 0xffabcc40, kStone, 0}, {Look::forest, 0xffa0aca0, kStone, 0}, {Look::forest, 0xffaf9bd0, kStone, 0},
+    // The Tomb A ("Meia-luz", 19/12: "Contraluz" played too dark): the stone (arch, skulls, railing, the spiked ceiling, the floor) under the horizon's
+    // light and never lost in the dark, by scene row; the embers, the silhouette before them and the black above stay the arcade's (no rule).
+    {Look::ember, 0xffab89b0, kStone, 0}, {Look::ember, 0xffab8200, kStone, 0}, {Look::ember, 0xffab85c0, kStone, 0}, {Look::ember, 0xffab7a10, kStone, 0},
+    {Look::ember, 0xffab7df0, kStone, 0}, {Look::ember, 0xffa0b4b0, kStone, 0},
 };
 // MK3 (each key: a palette of one arena index alone, over the arena indices 0..18).
 inline constexpr Key kKeys3[] = {{0xffc3a030, Look::street}, {0xffc3bda0, Look::sunset}, {0xffcc9710, Look::graveyard}};
@@ -98,22 +119,114 @@ inline constexpr Rule kEmitRules3[] = {
 // The panels' colours (looks.py of the approved sheets). A ramp: luminance (the mean of r, g, b) -> colour.
 struct Level { float l, r, g, b; };
 // The second MK2 round (looks2.py, chosen 07/12): wasteland R1's dusk and the tower window's night, each blended with the
-// half-saturated original (keep); the armory's lava graded up and a heat band added to its room by row.
+// half-saturated original (keep).
 inline constexpr Level kDusk[] = {{0, 4, 6, 14}, {25, 20, 24, 42}, {45, 52, 48, 66}, {70, 150, 88, 70}, {100, 214, 140, 96}, {255, 250, 214, 160}};
 inline constexpr Level kNight[] = {{0, 0, 4, 16}, {80, 0, 16, 49}, {150, 40, 60, 100}, {210, 110, 130, 170}, {255, 190, 205, 230}};
 inline constexpr float kDuskKeep = .35f, kNightKeep = .15f;
 inline constexpr Tint kHalfGrey{{1, 1, 1}, {0, 0, 0}, .5f};
-inline constexpr Tint kLava{{1.2f, 1.2f, 1.2f}, {0, 0, 0}, 1.15f};
-inline constexpr Stop kHeatBand[] = {{0, 0, 0, 0}, {.3f, 0, 0, 0}, {.42f, 60, 22, 4}, {.5f, 90, 36, 8}, {.62f, 20, 8, 2}, {1, 0, 0, 0}};
 inline constexpr Level kWine[] = {{0, 4, 0, 0}, {40, 40, 6, 8}, {110, 130, 22, 18}, {255, 150, 26, 20}};   // sunset A; 09/12: dark red to the top, no orange or yellow (sheet A)
-inline constexpr Stop kStorm[] = {{0, 30, 4, 10}, {.2f, 70, 14, 22}, {.35f, 120, 34, 34}, {1, 120, 34, 34}};                     // coliseum A
+inline constexpr Stop kBloodNight[] = {{0, 0, 0, 4}, {.2f, 8, 4, 26}, {.4f, 30, 10, 44}, {1, 30, 10, 44}};   // coliseum C (round 3): the sky's night by row
+inline constexpr Level kBloodCloud[] = {{0, 8, 2, 10}, {100, 46, 14, 40}, {180, 140, 40, 50}, {255, 230, 120, 90}};
+inline constexpr Level kBlackStone[] = {{0, 2, 0, 6}, {90, 24, 14, 34}, {170, 70, 48, 84}, {255, 190, 160, 200}};
+inline constexpr Tint kCrowd{{.9f * .4f, .85f * .4f, 1.12f * .4f}, {0, 0, 0}, .3f}, kArenaFloor{{.9f * .55f, .92f * .55f, 1.1f * .55f}, {0, 0, 0}, .25f};
+inline constexpr float kBloodTint[3] = {1, .40f, .32f};   // its moon's picture
 inline constexpr Stop kCrimson[] = {{0, 4, 0, 4}, {.16f, 26, 4, 12}, {.3f, 80, 16, 24}, {.42f, 124, 32, 28}, {1, 124, 32, 28}};      // street A
 inline constexpr Stop kGraveWine[] = {{0, 10, 0, 14}, {.5f, 36, 4, 18}, {1, 36, 4, 18}};                                          // graveyard A
 inline constexpr Tint kBloodMoon{{1.12f, .48f, .40f}, {18, 0, 0}, 1};
+// Round 3 (looks.py of 18/12). A grade(sat, gain, mul) of the sheets is Tint{mul * gain, {0, 0, 0}, sat}.
+inline constexpr Level kIndigo[] = {{0, 0, 0, 3}, {30, 6, 5, 34}, {60, 16, 13, 74}, {95, 36, 32, 128}, {125, 60, 58, 168}, {160, 104, 108, 210}};   // the Portal B
+inline constexpr Level kSilver[] = {{0, 10, 10, 18}, {80, 104, 106, 128}, {150, 200, 202, 222}, {210, 252, 250, 244}};
+inline constexpr Tint kPortalStone{{.8f * .42f, .86f * .42f, 1.3f * .42f}, {0, 0, 0}, .2f}, kPortalFloor{{.8f * .5f, .88f * .5f, 1.3f * .5f}, {0, 0, 0}, .2f};
+inline constexpr Level kBloodLava[] = {{0, 16, 0, 0}, {60, 84, 4, 8}, {120, 150, 10, 14}, {185, 214, 34, 24}, {255, 255, 150, 110}};   // the Armory B
+inline constexpr Tint kSteel{{.84f * .48f, .94f * .48f, 1.16f * .48f}, {0, 0, 0}, .2f};
+inline constexpr Stop kHeatBand[] = {{0, 0, 0, 0}, {.3f, 0, 0, 0}, {.42f, 39.6f, 3.3f, 5.94f}, {.5f, 60, 5, 9}, {.62f, 13.2f, 1.1f, 1.98f}, {1, 0, 0, 0}};   // the sheet's HEAT x (60, 5, 9)
+inline constexpr Stop kBloodWood[] = {{0, 2, 0, 0}, {.3f, 12, 0, 2}, {.52f, 40, 4, 6}, {.7f, 82, 10, 10}, {1, 82, 10, 10}};   // the Living Forest B
+inline constexpr Tint kAsh{{1.14f * .55f, .9f * .55f, .84f * .55f}, {0, 0, 0}, .28f};
 
+// The Tomb A: grade(sat .85) x gain(t) x blend(white, (1.16, .86, .66), warm(t)), t the scene row over the last (r: the value).
+inline constexpr Stop kBackGain[] = {{0, .50f, 0, 0}, {.60f, .56f, 0, 0}, {.775f, .66f, 0, 0}, {.80f, 1.12f, 0, 0}, {.86f, 1, 0, 0}, {1, .70f, 0, 0}};
+inline constexpr Stop kBackWarm[] = {{0, .25f, 0, 0}, {.60f, .5f, 0, 0}, {.80f, 1, 0, 0}, {1, .7f, 0, 0}};
+struct Light { uint16_t k[3]; };   // a row's light on the stone, x 1024 a channel
+inline Light Backlight(unsigned row, unsigned height) {
+    const float t = height > 1 ? std::min(1.f, float(row) / float(height - 1)) : 0.f, gain = mk5look::Ramp(kBackGain, t, 1).r, warm = mk5look::Ramp(kBackWarm, t, 1).r;
+    const auto m = [&](float tint) { return uint16_t(gain * (1 + (tint - 1) * warm) * 1024 + .5f); };
+    return {{m(1.16f), m(.86f), m(.66f)}};
+}
+// The stone at .85 saturation, 10 bits a channel (x 4: Lit rounds once, at the end), and under a row's light.
+inline uint32_t Stone(uint32_t rgb) {
+    const float c[3] = {float(rgb >> 16 & 255), float(rgb >> 8 & 255), float(rgb & 255)}, g = (c[0] + c[1] + c[2]) / 3;
+    const auto q = [&](int k) { return uint32_t((g + (c[k] - g) * .85f) * 4 + .5f); };
+    return q(0) << 20 | q(1) << 10 | q(2);
+}
+inline uint32_t Lit(uint32_t stone, const Light& l) {
+    const auto m = [&](unsigned s, int k) { return std::min(((stone >> s & 1023) * l.k[k] + 2048) >> 12, 255u); };
+    return m(20, 0) << 16 | m(10, 1) << 8 | m(0, 2);
+}
+// The Tower A: a pen's colour before the window's light, x 4 (r and g 10 bits, b 12: the cold blue passes 255). Wall:
+// grade(sat .5) x cold (.80, .95, 1.26); gilt: grade(sat .85); floor: the wall's cold at sat .6, blended to
+// grade(sat 1.05, mul (.92, .9, 1.1)) by the pen's red (the carpet). Only multiplies the live colour: follows the fades.
+inline uint32_t Moonlit(Class cls, uint32_t rgb) {
+    const float c[3] = {float(rgb >> 16 & 255), float(rgb >> 8 & 255), float(rgb & 255)}, g = (c[0] + c[1] + c[2]) / 3;
+    const float cold[3] = {.80f, .95f, 1.26f}, carpet[3] = {.92f, .9f, 1.1f};
+    const float t = std::clamp(((c[0] - std::max(c[1], c[2])) / (c[0] + 1) - .2f) / .3f, 0.f, 1.f), red = t * t * (3 - 2 * t);
+    const auto grade = [&](int k, float sat, float mul) { return std::clamp((g + (c[k] - g) * sat) * mul, 0.f, 255.f); };
+    const auto q = [&](int k) {
+        return uint32_t((cls == kGold ? grade(k, .85f, 1) : cls == kStone ? grade(k, .5f, 1) * cold[k] : grade(k, .6f, 1) * cold[k] * (1 - red) + grade(k, 1.05f, carpet[k]) * red) * 4 + .5f);
+    };
+    return q(0) << 22 | q(1) << 12 | q(2);
+}
+inline uint32_t Shine(uint32_t lit, unsigned light) {   // light: x 1024
+    const auto m = [&](unsigned s, unsigned mask) { return std::min(((lit >> s & mask) * light + 2048) >> 12, 255u); };
+    return m(22, 1023) << 16 | m(12, 1023) << 8 | m(0, 4095);
+}
+// The window's light by place (x 1024), made once. rim: by rows and columns from the window's centre, the wall's
+// (.10 + .95 b^1.6) and the gilt's (.22 + b), b = e^(-max(q - 1, 0) / .30), q the distance in the window's own radii
+// (100 x 56). shaft: the floor's (.11 + 1.25 s), by floor row (kAbove rows above the sheet's first, 182) and columns from the
+// shaft's centre on that row, s = e^(-(dx / (46 + 1.5 row))^2) x (1 at the first row, .72 at the 71st).
+struct Moonlight {
+    static constexpr int kWidth = 384, kHeight = 256, kAbove = 8, kRows = 88, kReach = 512, kFirst = 82;   // kFirst: the floor's first row under the window's centre
+    static constexpr unsigned kDark[3] = {102, 113, 225};   // no light at all (wall, floor, gilt: kStone, kFloor, kGold)
+    std::vector<uint16_t> rim, shaft;
+    Moonlight() : rim(size_t(kWidth) * kHeight * 2), shaft(size_t(kRows) * kReach) {
+        for (int y = 0; y < kHeight; ++y) for (int x = 0; x < kWidth; ++x) {
+            const float b = std::exp(-std::max(std::hypot(x / 100.f, y / 56.f) - 1, 0.f) / .30f);
+            rim[(size_t(y) * kWidth + x) * 2] = uint16_t((.10f + .95f * std::pow(b, 1.6f)) * 1024 + .5f); rim[(size_t(y) * kWidth + x) * 2 + 1] = uint16_t((.22f + b) * 1024 + .5f);
+        }
+        for (int r = 0; r < kRows; ++r) for (int x = 0; x < kReach; ++x) {
+            const float row = float(r - kAbove), w = std::max(46 + row * 1.5f, 1.f), fall = 1 - .28f * std::clamp(row / 71, 0.f, 1.f);
+            shaft[size_t(r) * kReach + x] = uint16_t((.11f + 1.25f * std::exp(-(x / w) * (x / w)) * fall) * 1024 + .5f);
+        }
+    }
+    const uint16_t* Rim(int rows) const { return rim.data() + size_t(std::min(std::abs(rows), kHeight - 1)) * kWidth * 2; }   // rows: under the centre
+    const uint16_t* Shaft(int rows) const { return shaft.data() + size_t(std::clamp(rows - kFirst + kAbove, 0, kRows - 1)) * kReach; }
+    // The columns a floor row's shaft stands past the window's centre with the camera `pan` columns from the sheet's: the
+    // floor is drawn in perspective, its first row scrolling with the wall and each row under it 1/128 of the pan faster
+    // (measured 18/12 on the pens of three cameras, pans -74, 34 and 177: within a column or two of every row's own scroll).
+    static int Lead(int rows, int pan) { return int(std::lround(pan * float(std::clamp(rows - kFirst, 0, 74)) / 128)); }
+};
+inline const Moonlight& TowerLight() { static const Moonlight m; return m; }
+inline constexpr int kTowerCentre = 191;   // the window's centre column on the sheet's frame (pan 0)
+// Kahn's Arena C: its moon's light on the sky by rows and columns from the moon's centre (x 1024), made once:
+// e^(-max(d - 42.5, 0) / 50), no cut (the sheet's: half a level only some 260 px away). And a sky colour under it: plus
+// (96, 14, 16) x that light x the pen's own (x 1024).
+struct BloodGlow {
+    static constexpr int kWidth = 640, kHeight = 320;
+    std::vector<uint16_t> light;
+    BloodGlow() : light(size_t(kWidth) * kHeight) {
+        for (int y = 0; y < kHeight; ++y) for (int x = 0; x < kWidth; ++x)
+            light[size_t(y) * kWidth + x] = uint16_t(std::exp(-std::max(std::hypot(float(x), float(y)) - 42.5f, 0.f) / 50) * 1024 + .5f);
+    }
+    const uint16_t* Row(int rows) const { return light.data() + size_t(std::min(std::abs(rows), kHeight - 1)) * kWidth; }   // rows: under the centre
+};
+inline const BloodGlow& KahnGlow() { static const BloodGlow g; return g; }
+inline uint32_t Glowed(uint32_t rgb, unsigned glow, unsigned light) {
+    const auto m = [&](unsigned s, unsigned k) { return std::min((rgb >> s & 255) + ((k * glow * light + (1u << 19)) >> 20), 255u) << s; };
+    return m(16, 96) | m(8, 14) | m(0, 16);
+}
 inline float Blue(uint16_t c) { const unsigned v = c & 31; return float(v << 3 | v >> 2); }
-inline float Luma(uint32_t rgb) { return (float(rgb >> 16 & 255) + float(rgb >> 8 & 255) + float(rgb & 255)) / 3; }
-inline float Luma555(uint16_t c) { return (Blue(c >> 10) + Blue(c >> 5) + Blue(c)) / 3; }
+// The haze's light is its luma against the flat sky's, with the sheets' weights (kit.py's lum; 18/12: the mean left Kahn's haze 7% under panel C).
+inline float Luma(uint32_t rgb) { return mk5look::Luma(rgb); }
+inline float Luma555(uint16_t c) { return .299f * Blue(c >> 10) + .587f * Blue(c >> 5) + .114f * Blue(c); }
 // ramp() of the sheets on a live colour: the colour the full-light pen would take, times the slot's fade, so a fade to
 // black stays black.
 template <size_t N> uint32_t Ramp(const Level (&s)[N], uint32_t rgb, float fade) {
@@ -130,11 +243,13 @@ template <size_t N> uint32_t HueRamp(const Level (&s)[N], uint32_t rgb, float fa
     const auto m = [&](unsigned k) { return float(a >> k & 255) * (1 - keep) + float(b >> k & 255) * keep; };
     return Pack(m(16), m(8), m(0));
 }
-// The armory's room: its live colour plus the heat band at its row, the band following the slot's fade.
-inline uint32_t Heat(uint32_t rgb, float fade, unsigned row, unsigned height) {
-    const uint32_t h = mk5look::Gradient(kHeatBand, row, height, fade);
-    const auto m = [&](unsigned k) { return float(rgb >> k & 255) + float(h >> k & 255); };
-    return Pack(m(16), m(8), m(0));
+// The armory's room: its live colour graded to steel plus the red band at its row, the band following the slot's fade.
+inline uint32_t Add(uint32_t a, uint32_t b) {   // two packed colours summed, each channel held at 255
+    const auto m = [&](unsigned k) { return std::min((a >> k & 255) + (b >> k & 255), 255u) << k; };
+    return m(16) | m(8) | m(0);
+}
+inline uint32_t Heat(uint32_t live, float fade, unsigned row, unsigned height) {
+    return Add(mk5look::Apply(kSteel, live, fade), mk5look::Gradient(kHeatBand, row, height, fade));
 }
 // The graveyard's sky: the gradient times the pen's blue against the flat sky's (its halo's shape kept), at full light.
 template <size_t N> uint32_t Lift(const Stop (&s)[N], uint32_t rgb, float fade, float sky_blue, unsigned row, unsigned height) {
@@ -153,6 +268,8 @@ struct Frame {
     float sky = 1, sky_blue = 0, key = 1;   // key: the fade of the slot holding the arena's key palette
     float haze = 0;   // the live luminance of the key palette's index 3 (the coliseum's flat sky): its haze's reference
     unsigned height = 0;
+    int lift = 0;   // the rows the scenery stands under its rest place on the screen (the fight's vertical camera; the Tomb's anchor)
+    unsigned Scene(unsigned row) const { return height ? unsigned(std::clamp(int(row) - lift, 0, int(height) - 1)) : 0; }   // a frame row's row of the scenery at rest
     explicit operator bool() const { return look != Look::none; }
     // The flat sky pen's light against its brightest since the arena came (RGB555), as MK1's; a black sky has no light of
     // its own to follow, so it takes the key palette's fade.
@@ -165,6 +282,9 @@ struct Frame {
         return kPlain;
     }
     float Fade(uint16_t pen) const { return (pen & 0x7fff) == 0x003f ? sky : fade[pen >> 8 & 0x7f]; }
+    // The coliseum's sky pens' own light (f: the pen's fade): the haze's is its pen's against the flat sky's (its dither
+    // kept, to twice; both live, so the fade is f's).
+    float SkyLight(Class c, float f, uint32_t rgb) const { return c != kHaze ? f : haze > 0 ? f * std::min(Luma(rgb) / haze, 2.f) : 0; }
     // The colour of a pen shown at a frame row (rgb: its live colour, 0x00RRGGBB): the pen-only looks (the moons are by
     // place: the scanout's).
     uint32_t Pen(uint16_t pen, uint32_t rgb, unsigned row) const {
@@ -173,11 +293,15 @@ struct Frame {
         switch (look) {
         case Look::pit2: return rgb;   // only the moon's art changes, by place (the scanout's moon)
         case Look::wasteland: return HueRamp(kDusk, rgb, f, kDuskKeep);
-        case Look::tower: return HueRamp(kNight, rgb, f, kNightKeep);
-        case Look::armory: return c == kHeat ? Heat(rgb, f, row, height) : mk5look::Apply(kLava, rgb, f);
-        // The haze: the storm times its pen's light against the flat sky's (its dither kept); both live, so the fade is f's.
-        case Look::coliseum: return mk5look::Gradient(kStorm, row, height, c != kHaze ? f : haze > 0 ? f * Luma(rgb) / haze : 0);
+        case Look::tower: return c < kStone ? HueRamp(kNight, rgb, f, kNightKeep) : Shine(Moonlit(c, rgb), Moonlight::kDark[c - kStone]);   // the room: no light (the scanout's, by place)
+        case Look::armory: return c == kHeat ? Heat(rgb, f, row, height) : Ramp(kBloodLava, rgb, f);
+        // The sky and its haze: the night at the pen's own light (the moon and its light: the scanout's, by place).
+        case Look::coliseum: return c == kSky || c == kHaze ? mk5look::Gradient(kBloodNight, row, height, SkyLight(c, f, rgb)) : c == kRamp ? Ramp(kBloodCloud, rgb, f) :
+                                    c == kStone ? HueRamp(kBlackStone, rgb, f, .15f) : mk5look::Apply(c == kTint ? kCrowd : kArenaFloor, rgb, f);
         case Look::street: return mk5look::Gradient(kCrimson, row, height, f);
+        case Look::portal: return c == kRamp ? Ramp(kIndigo, rgb, f) : c == kMoon ? Ramp(kSilver, rgb, f) : mk5look::Apply(c == kStone ? kPortalStone : kPortalFloor, rgb, f);
+        case Look::ember: return Lit(Stone(rgb), Backlight(Scene(row), height));   // only multiplies the live colour: follows the fades
+        case Look::forest: return c == kSky ? mk5look::Gradient(kBloodWood, row, height, f) : mk5look::Apply(kAsh, rgb, f);
         case Look::sunset: return Ramp(kWine, rgb, f);
         case Look::graveyard: return c == kMoon ? mk5look::Apply(kBloodMoon, rgb, f) : Lift(kGraveWine, rgb, f, sky_blue, row, height);
         default: return rgb;
@@ -189,20 +313,47 @@ struct Frame {
 struct Memo {
     struct Entry { uint32_t gen = 0, rgb = 0, out = 0; uint16_t row = 0; uint8_t cls = kPlain; bool coloured = false; };
     std::vector<Entry> e; uint32_t gen = 0;
-    void Begin() { if (e.empty()) e.resize(0x8000); if (!++gen) { std::fill(e.begin(), e.end(), Entry{}); gen = 1; } }
-    static bool Rowed(Look l, Class c) { return l == Look::coliseum || l == Look::street || (l == Look::armory && c == kHeat) || (l == Look::graveyard && c == kLift); }
+    std::vector<uint32_t> base;   // by pen, beside e (read only when a colour is made): the two-step looks' first step
+    std::vector<Light> light;   // the Tomb's light by scene row: made once for a height
+    std::vector<uint32_t> band;   // the armory's band by row at full light (Heat's second term): made once for a height
+    uint32_t Band(const Frame& f, float fade, unsigned row) {
+        if (fade != 1 || row >= f.height) return mk5look::Gradient(kHeatBand, row, f.height, fade);
+        if (band.size() != f.height) { band.resize(f.height); for (unsigned y = 0; y < f.height; ++y) band[y] = mk5look::Gradient(kHeatBand, y, f.height, 1); }
+        return band[row];
+    }
+    void Begin() { if (e.empty()) { e.resize(0x8000); base.resize(0x8000); } if (!++gen) { std::fill(e.begin(), e.end(), Entry{}); gen = 1; } }
+    static bool Rowed(Look l, Class c) { return (l == Look::coliseum && (c == kSky || c == kHaze)) || l == Look::street || (l == Look::armory && c == kHeat) || (l == Look::graveyard && c == kLift) || (l == Look::forest && c == kSky) || l == Look::ember; }
     Entry& At(const Frame& f, uint16_t pen) {
         Entry& x = e[pen & 0x7fff];
         if (x.gen != gen) { x.gen = gen; x.cls = f.Of(pen & 0x7fff); x.coloured = false; }
         return x;
     }
     Class Of(const Frame& f, uint16_t pen) { return pen & 0x8000 || e.empty() ? f.Of(pen) : Class(At(f, pen).cls); }
-    uint32_t Pen(const Frame& f, uint16_t pen, uint32_t rgb, unsigned row) {
+    // A pen's colour made and remembered. Out of line: Pen's own body stays small enough to live inside the scanout's loop
+    // (18/12: with this inline every arena with a look cost about 0.45 ms more a frame).
+    __attribute__((noinline)) void Fill(const Frame& f, Entry& x, uint16_t pen, uint32_t rgb, unsigned row, uint16_t r) {
+        const bool fresh = !x.coloured || x.rgb != rgb; uint32_t& b = base[pen & 0x7fff];
+        if (f.look == Look::armory && x.cls == kHeat) {   // Heat in two steps: the steel once by pen, the band added at each row
+            if (fresh) b = mk5look::Apply(kSteel, rgb, 1);
+            x.out = Add(b, Band(f, f.Fade(pen), row));
+        } else if (f.look == Look::ember && f.height) {   // the Tomb's: the stone once by pen, its row's light from the table
+            if (fresh) b = Stone(rgb);
+            if (light.size() != f.height) { light.resize(f.height); for (unsigned y = 0; y < f.height; ++y) light[y] = Backlight(y, f.height); }
+            x.out = Lit(b, light[f.Scene(row)]);
+        } else if (f.look == Look::tower && x.cls >= kStone) {   // the Tower's room: the pen's colour before the light (the scanout reads it)
+            if (fresh) b = Moonlit(Class(x.cls), rgb);
+            x.out = Shine(b, Moonlight::kDark[x.cls - kStone]);
+        } else if (f.look == Look::coliseum && (x.cls == kSky || x.cls == kHaze)) {   // Kahn's sky: the pen's own light (the scanout's moon reads it) beside its night
+            b = uint32_t(f.SkyLight(Class(x.cls), f.Fade(pen), rgb) * 1024 + .5f); x.out = f.Pen(pen, rgb, row);
+        } else x.out = f.Pen(pen, rgb, row);
+        x.rgb = rgb; x.row = r; x.coloured = true;
+    }
+    __attribute__((always_inline)) inline uint32_t Pen(const Frame& f, uint16_t pen, uint32_t rgb, unsigned row) {
         if (pen & 0x8000 || e.empty()) return f.Pen(pen, rgb, row);
         Entry& x = At(f, pen);
         if (x.cls == kPlain) return rgb;
         const uint16_t r = Rowed(f.look, Class(x.cls)) ? uint16_t(row) : 0;
-        if (!x.coloured || x.rgb != rgb || x.row != r) { x.out = f.Pen(pen, rgb, row); x.rgb = rgb; x.row = r; x.coloured = true; }
+        if (!x.coloured || x.rgb != rgb || x.row != r) Fill(f, x, pen, rgb, row, r);
         return x.out;
     }
 };
@@ -225,6 +376,18 @@ inline constexpr MoonArt kMoonArts[] = {
     // (looks3.py, chosen 07/12): the old moon's whole blue halo (to R + 10) shows the sky, lit by the new moon to 58 (where
     // its light falls under half a level).
     {Look::pit2, 0x59fdda8, 64, 51, false, 9, 6, 31, 28, 32.5f, 58, {0x5a2969a, 0xffac2960, 88, 82, 0x6582, 42.5f, 41.5f, 42.5f, 0, -1, 85, 45}},
+    // The Tomb A (round 3): no picture, only where the scenery stands. A far wall's art, drawn once a frame; oy: its
+    // top's frame row with the fight's camera at rest (the sheet's frame). Its rise is Frame::lift.
+    {Look::ember, 0x578394f, 144, 46, false, 0, 60, 0, 0, 0, 0, {}},
+    // The Tower A (round 3): no picture, the window's light by place. The window's inner arch, drawn in two halves (the
+    // left one mirrored), either an anchor (one may be off the screen); clear_x, clear_y: the window's centre in each
+    // half's own pixels (the sheet's frame).
+    {Look::tower, 0x5816fa2, 56, 42, false, 0, 0, 1, 42, 0, 0, {}},
+    {Look::tower, 0x5816fa2, 56, 42, true, 0, 0, -2, 42, 0, 0, {}},
+    // Kahn's Arena C (round 3): the portal's moon whole (its disc, no reduction; tinted by kBloodTint) behind a far building's
+    // art, which stands still on the screen; clear_x, clear_y: the moon's centre from that art's corner. No glow here: its
+    // light is KahnGlow (the scanout's), so Reaches and Columns hold the picture alone.
+    {Look::coliseum, 0x5a9c280, 56, 22, false, -27, -3, 15, 40, 0, 0, {0x5a2969a, 0xffac2960, 88, 82, 0x6582, 42.5f, 41.5f, 42.5f, 0, -1, 85, 85}},
 };
 // A picture at full light, premultiplied by its alpha (r, g, b, a in 0..255), side x side; hue: its mean colour at full
 // brightness (the brightest channel 255), the colour of its light.

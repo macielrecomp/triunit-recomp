@@ -345,8 +345,13 @@
     "overrides": [
       {
         "path": "native/include/mk5_look23.hpp",
-        "max": 41,
-        "reason": "Stage-look and emissive key tables: palette pointers that pick a pen's palette and pen numbers, no code, colours or ROM bytes. Approved by the user on 08/12/2026; 41 for the skulls and Portal sky blocks (option A), approved by the user on 09/12/2026."
+        "max": 78,
+        "reason": "Stage-look and emissive key tables: palette pointers that pick a pen's palette and pen numbers, no code, colours or ROM bytes. Approved by the user on 08/12/2026; 41 for the skulls and Portal sky blocks (option A), approved by the user on 09/12/2026; 78 for round 3's six stages (every scenery palette of each arena), approved by the user on 19/12/2026."
+      },
+      {
+        "path": "native/tests/mk5_look23_tests.cpp",
+        "max": 32,
+        "reason": "The stage looks' tests name the same palette pointers as the tables they check. Approved by the user on 19/12/2026."
       }
     ]
   },

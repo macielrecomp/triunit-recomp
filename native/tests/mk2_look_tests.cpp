@@ -131,7 +131,7 @@ void sky_follows_the_key() {
     b.video.vram[512 + 510] = 0x003f; b.video.vram[512 + 511] = 0x0502;
     mk2::Scanout s(true);
     b.Frame(s);
-    const uint32_t ash = Opaque(mk5look::Gradient(kStorm, 0, 1, 1));
+    const uint32_t ash = Opaque(mk5look::Gradient(kBloodNight, 0, 1, 1));
     check(s.presentation()[0] == ash && (ash & 0xffffff) != 0, "the black sky becomes the storm gradient at full light");
     check(s.presentation()[1] == ash, "the key palette's lilac sky pen takes the same gradient");
     b.video.palette_ram[0x500] = b.video.palette_ram[0x501] = b.video.palette_ram[0x502] = 0;
@@ -146,7 +146,7 @@ void fight_modes_only() {
     b.Palette(0, kClear2, {0});
     b.Palette(5, 0xffac5160, {0x7fff});
     b.video.vram[512 + 510] = 0x003f;
-    const uint32_t ash = Opaque(mk5look::Gradient(kStorm, 0, 1, 1));
+    const uint32_t ash = Opaque(mk5look::Gradient(kBloodNight, 0, 1, 1));
     for (const uint16_t mode : {0, 1, 11}) {
         b.Mode(mode); mk2::Scanout s(true); b.Frame(s);
         check(s.presentation() == s.pixels() && s.presentation()[0] != ash, "outside the fight's modes: the arcade's colours");
@@ -173,7 +173,7 @@ void wide_margin_takes_the_look() {
     b.video.wide.Draw(mk5wide::Kind::shadow, 0, int(W)); for (size_t c = 0; c < W; ++c) b.video.wide.Stamp(W + c);
     mk2::Scanout s(true); s.EnableWidePresentation();
     b.Frame(s);
-    const uint32_t ash = Opaque(mk5look::Gradient(kStorm, 0, 1, 1));
+    const uint32_t ash = Opaque(mk5look::Gradient(kBloodNight, 0, 1, 1));
     check(s.wide_presentation().size() == W && s.wide_presentation()[0] == ash && (s.wide_backdrop_pixels()[0] & 0xffffff) == (ash & 0xffffff),
           "a margin sky pixel shows the look, as scenery in the backdrop");
     check(s.wide_pixels()[0] == 0xff000000u, "the raw wide raster keeps the arcade's colour");
@@ -201,10 +201,70 @@ void fighter_over_the_moon() {
     check(f.serial && f.covered.at(0) && moon != (mk2::ExpandRgb555(0x5294) & 0xffffff) && f.underlay.at(0) == moon && f.backdrop.at(0) == (mk5stage::scenery | moon),
           "the moon under a fighter keeps its look");
 }
+
+// Round 3 (18/12): a pen-only arena in the scanout. The Portal B: a swirl pen on the indigo ramp in the Remastered
+// presentation, the arcade raster and the Original edition as they were.
+void round3_pens() {
+    Board b;
+    b.Palette(0, kClear2, {0});
+    b.Palette(5, 0xffac1920, {0x7fff, 0x7fff});
+    b.video.vram[512 + 510] = 0x0501;
+    mk2::Scanout s(true); b.Frame(s);
+    check(s.presentation()[0] == Opaque(Ramp(kIndigo, 0xffffff, 1)) && s.pixels()[0] == 0xffffffffu, "the portal's swirl on the indigo ramp, the raster untouched");
+    mk2::Scanout original(false); b.Frame(original);
+    check(original.presentation() == original.pixels(), "the Original keeps the arcade's colours");
+    Board forest;   // the Living Forest B: the black page clear glows by row under the forest's key
+    forest.Palette(0, kClear2, {0});
+    forest.Palette(5, 0xffabb2d0, {0x7fff, 0x7fff});
+    forest.video.vram[512 + 510] = 0x003f;
+    mk2::Scanout wood(true); forest.Frame(wood);
+    const uint32_t glow = Opaque(mk5look::Gradient(kBloodWood, 0, 1, 1));   // one visible line, as sky_follows_the_key
+    check(wood.presentation()[0] == glow && (glow & 0xffffff) != 0 && wood.pixels()[0] == 0xff000000u, "the forest's clear pen takes the glow, the raster untouched");
+    forest.video.vram[512 + 510] = 0x0501; forest.Frame(wood);   // 19/12: the far layer's lights are the glow too, not a band of their own
+    check(wood.presentation()[0] == glow && wood.pixels()[0] == 0xffffffffu, "the forest's far lights take the same glow");
+    Board tomb;   // the Tomb A: the stone under its row's light, with its anchor (no picture) staged on the page
+    tomb.Palette(0, kClear2, {0});
+    tomb.Palette(5, 0xffab7df0, {0x7fff, 0x7fff});
+    tomb.video.vram[512 + 510] = 0x0501;
+    mk2::BootVideo::Moon(tomb.video.moons, 1, Anchor(1, 100, 60), 0x8002, 0);
+    mk2::Scanout crypt(true); tomb.Frame(crypt);
+    check(crypt.presentation()[0] == Opaque(Lit(Stone(0xffffff), Backlight(0, 1))) && crypt.pixels()[0] == 0xffffffffu, "the tomb's stone under its row's light, the raster untouched");
+    Board arena;   // Kahn's Arena C: the sky's night plus the moon's light by its place from the anchor (100 columns from its centre here)
+    arena.Palette(0, kClear2, {0});
+    arena.Palette(5, 0xffac5160, {0x7fff, 0x3def, 0x2d6b});
+    arena.video.palette_ram[0x003f] = 0; arena.video.vram[512 + 510] = 0x003f;
+    const int far_art = FindMoon(0x5a9c280, 56, 22, false);
+    mk2::BootVideo::Moon(arena.video.moons, far_art, Anchor(far_art, 410 - int(kMoonArts[far_art].clear_x), 1 - int(kMoonArts[far_art].clear_y)), 0x8002, 0);
+    const MoonBox& far_box = arena.video.moons[0].at(0);
+    const unsigned sky_glow = KahnGlow().Row(far_box.At(0, 1).second - int(kMoonArts[far_art].clear_y))[std::abs(510 - (far_box.left + int(kMoonArts[far_art].clear_x)))];
+    mk2::Scanout night(true); arena.Frame(night);
+    check(night.presentation()[0] == Opaque(Glowed(mk5look::Gradient(kBloodNight, 0, 1, 1), sky_glow, 1024)) && sky_glow > 100 && sky_glow < 1024 && night.pixels()[0] == 0xff000000u,
+          "Kahn's sky under the moon's light, by its place");
+    arena.video.moons[0].clear(); arena.Frame(night);
+    check(night.presentation()[0] == Opaque(Glowed(mk5look::Gradient(kBloodNight, 0, 1, 1), sky_glow, 1024)), "Kahn's anchor not drawn (the fight's end): the moon holds its last place");
+    Board tower;   // the Tower A: a wall pen under the window's light, by its place from the arch's anchor; without it, no light
+    tower.Palette(0, kClear2, {0});
+    tower.Palette(4, 0xffafe9b0, {0x7fff, 0x7fff});
+    tower.Palette(5, 0xffab8e70, {0x7fff, 0x7fff});
+    tower.video.vram[512 + 510] = 0x0501;
+    const uint32_t wall = Moonlit(kStone, 0xffffff);
+    mk2::Scanout dark(true); tower.Frame(dark);
+    check(dark.presentation()[0] == Opaque(Shine(wall, Moonlight::kDark[0])) && dark.pixels()[0] == 0xffffffffu, "the tower's wall with no anchor on the page: no light");
+    const int arch = FindMoon(0x5816fa2, 56, 42, false);
+    mk2::BootVideo::Moon(tower.video.moons, arch, Anchor(arch, 510 - int(kMoonArts[arch].clear_x), 1 - int(kMoonArts[arch].clear_y)), 0x8002, 0);
+    const MoonBox& box = tower.video.moons[0].at(0);
+    const unsigned light = TowerLight().Rim(box.At(0, 1).second - int(kMoonArts[arch].clear_y))[std::abs(510 - (box.left + int(kMoonArts[arch].clear_x))) * 2];
+    mk2::Scanout lit(true); tower.Frame(lit);
+    check(lit.presentation()[0] == Opaque(Shine(wall, light)) && light > 4 * Moonlight::kDark[0] && lit.pixels()[0] == 0xffffffffu, "the tower's wall under the window's light, by its place");
+    tower.video.moons[0].clear(); tower.Frame(lit);
+    check(lit.presentation()[0] == Opaque(Shine(wall, light)), "the tower's anchor not drawn for a frame: its last place on the page holds");
+    tower.Palette(4, 0xffafe9b8, {0x7fff, 0x7fff}); tower.Frame(lit); tower.Palette(4, 0xffafe9b0, {0x7fff, 0x7fff}); tower.Frame(lit);
+    check(lit.presentation()[0] == Opaque(Shine(wall, Moonlight::kDark[0])), "the tower's look gone and back: the held place is dropped");
+}
 }
 
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); }
+    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

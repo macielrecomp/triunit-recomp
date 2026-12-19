@@ -5,6 +5,7 @@
 #include "../include/mk5_hud_pens.hpp"
 #include <bitset>
 #include <climits>
+#include <optional>
 
 namespace mk2 {
 class Scanout {
@@ -55,14 +56,50 @@ class Scanout {
     // The moons' pictures from the user's ROM (made once, when their arena first shows: a cache, not state) and the frame's
     // sky colour under Pit II's old moon.
     std::array<mk5look23::Reduced,std::size(mk5look23::kMoonArts)> moon_pictures_;uint32_t moon_sky_=0;
+    bool moon_look_=false;   // the frame's look is by place: a moon's picture, the Tower's light (an anchor may only place a look by row: the Tomb's)
+    // The Tower's light (mk5look23::Moonlight): the camera's columns from the sheet's frame, and this line's light by the
+    // arcade page's anchor (placed once a Line call, not once a pixel; rim null: no anchor). The layer's wall takes the
+    // light of its own window (wide_centre, a layer column; INT_MIN: none): the layer fits the wall's plane to the wide
+    // window, up to some 40 columns from the arcade's at the stage's ends (measured 18/12), its floor at the arcade's
+    // column or near it (wide: a layer column's VRAM column, less its own).
+    // The page shown's anchor boxes (BootVideo's). The Tower's and Kahn's stand at their last place on a page while the
+    // arena's look holds: a round's change and the fight's end show the scenery's page with its anchor not drawn
+    // (measured 18/12: 1 frame of the Tower's fight, 115 after Kahn's). Presentation, not state.
+    mk5look23::MoonPages moons_,wide_moons_;std::array<std::optional<mk5look23::MoonBox>,4> held_;
+    int tower_pan_=0;
+    struct TowerLine{const mk5look23::MoonPages* boxes=nullptr;const uint16_t *rim=nullptr,*shaft=nullptr;int centre=0,shaft_centre=0,wide=0,wide_centre=INT_MIN;};
+    mutable TowerLine tower_line_;
+    static int TowerCentre(const mk5look23::MoonBox& box){const auto& m=mk5look23::kMoonArts[box.art];const int c=int(m.clear_x);return box.left+(box.flip_x?m.width-1-c:c);}
+    void PlaceTower(const mk5look23::MoonPages& moons,const mk5look23::MoonPages& layer,unsigned line)const{
+        tower_line_={&moons};
+        for(const auto& box:layer[(line>>8)&1])if(mk5look23::kMoonArts[box.art].look==mk5look23::Look::tower){tower_line_.wide_centre=TowerCentre(box);break;}
+        for(const auto& box:moons[(line>>8)&1]){const auto& m=mk5look23::kMoonArts[box.art];if(m.look!=mk5look23::Look::tower)continue;
+            const int rows=box.At(0,line).second-int(m.clear_y);const auto& light=mk5look23::TowerLight();
+            tower_line_.rim=light.Rim(rows);tower_line_.shaft=light.Shaft(rows);tower_line_.centre=TowerCentre(box);
+            tower_line_.shaft_centre=tower_line_.centre+mk5look23::Moonlight::Lead(rows,tower_pan_);break;}
+    }
+    // Kahn's moon (round 3): this line's light and picture row by the anchor's box, the arcade page's and the layer's (glow
+    // null: no anchor), placed once a Line call as the Tower's: the light reaches the whole sky.
+    struct KahnLine{const mk5look23::MoonPages* boxes=nullptr;struct Side{const uint16_t* glow=nullptr;const float* picture=nullptr;int centre=0,left=0;unsigned side=0;}arcade,layer;};
+    mutable KahnLine kahn_line_;
+    void PlaceKahn(unsigned line)const{
+        kahn_line_={};kahn_line_.boxes=&moons_;
+        for(auto [boxes,side]:{std::pair{&moons_,&kahn_line_.arcade},std::pair{&wide_moons_,&kahn_line_.layer}})for(const auto& box:(*boxes)[(line>>8)&1]){
+            const auto& m=mk5look23::kMoonArts[box.art];if(m.look!=mk5look23::Look::coliseum)continue;
+            const auto& picture=moon_pictures_[box.art];const int y=box.At(0,line).second;
+            side->glow=mk5look23::KahnGlow().Row(y-int(m.clear_y));side->centre=box.left+int(m.clear_x);side->left=box.left+m.ox;side->side=picture.side;
+            if(y>=m.oy&&y<m.oy+int(picture.side))side->picture=&picture.rgba[size_t(y-m.oy)*picture.side*4];
+            break;}
+    }
     // The emissives (mk5look23::kEmitKeys2 and kProjectiles2, HDR ARCADE): the frame's, read with the look under its fight gate (Original
     // too); per pixel, 1 over an emissive pen (Pit II's moon: where the new moon's picture covers); the last whole frame's
     // and the layer's (empty: none). Presentation only, not state.
     mk5look23::Emits emit_;std::vector<uint8_t> emissive_work_,emissive_,wide_emit_work_,wide_emit_,wide_emissive_;bool emissive_seen_=false;
     mk5look23::HudFrame hud_;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
     mk5look23::HudFrame screen_;   // a chosen screen's text pens (Remastered; mk5look23::kScreens2): bits 4..7 of the mask
-    void ReadLook(const BootVideo& video){
-        look_read_=true;look_={};emit_={};hud_={};screen_={};look_memo_.Begin();
+    void ReadLook(const BootVideo& video,unsigned page,unsigned column){
+        const auto was=look_.look;moons_=video.moons;wide_moons_=video.wide_moons;
+        look_read_=true;look_={};emit_={};hud_={};screen_={};look_memo_.Begin();moon_look_=false;tower_pan_=0;tower_line_={};kahn_line_={};
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
         const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
@@ -92,15 +129,70 @@ class Scanout {
         const uint16_t sky=video.palette_ram[0x003f];
         if(uint8_t(look_.look)!=look_arena_||mk5look::Sum(sky)>mk5look::Sum(look_sky_)){look_arena_=uint8_t(look_.look);look_sky_=sky;}
         look_.Sky(sky,look_sky_);
+        if(look_.look!=was)held_={};
+        if(look_.look==mk5look23::Look::tower||look_.look==mk5look23::Look::coliseum){size_t k=page&1;
+            for(auto* boxes:{&moons_[page&1],&wide_moons_[page&1]}){auto& held=held_[k];k+=2;
+                const auto at=std::find_if(boxes->begin(),boxes->end(),[&](const mk5look23::MoonBox& b){return mk5look23::kMoonArts[b.art].look==look_.look;});
+                if(at!=boxes->end())held=*at;else if(held)boxes->push_back(*held);}}
         if(video.look_graphics)for(size_t k=0;k<moon_pictures_.size();++k)
-            if(mk5look23::kMoonArts[k].look==look_.look&&!moon_pictures_[k].side)moon_pictures_[k]=mk5look23::Reduce(mk5look23::kMoonArts[k].picture,*video.look_graphics,word);
+            if(mk5look23::kMoonArts[k].look==look_.look&&mk5look23::kMoonArts[k].picture.side){
+                if(!moon_pictures_[k].side){moon_pictures_[k]=mk5look23::Reduce(mk5look23::kMoonArts[k].picture,*video.look_graphics,word);
+                    if(look_.look==mk5look23::Look::coliseum)for(size_t i=0;i<moon_pictures_[k].rgba.size();++i)if((i&3)<3)moon_pictures_[k].rgba[i]*=mk5look23::kBloodTint[i&3];}
+                moon_look_=true;}
+        // The Tomb's light stands on its scenery: the rows its anchor's draw on the page shown stands under its rest place.
+        if(look_.look==mk5look23::Look::ember)for(const auto& box:moons_[page&1])if(mk5look23::kMoonArts[box.art].look==look_.look)
+            look_.lift=((int(box.top)-int(page&1)*256-mk5look23::kMoonArts[box.art].oy+256)&511)-256;
+        // The Tower's: the window's centre on the screen (off it too) against the sheet's.
+        if(look_.look==mk5look23::Look::coliseum)moon_look_=true;   // by place with or without the picture (under a fighter too)
+        if(look_.look==mk5look23::Look::tower){moon_look_=true;
+            for(const auto& box:moons_[page&1])if(mk5look23::kMoonArts[box.art].look==look_.look){
+                tower_pan_=((TowerCentre(box)-int(column)+56)&511)-56-mk5look23::kTowerCentre;break;}}
         moon_sky_=ExpandRgb555(video.palette_ram[mk5look23::kPit2Sky])&0xffffff;
     }
     // A pen's look at this frame row (rgb: its live colour), 0xffRRGGBB; a moon over it by its anchor's box on the page at a
     // page line and column (the boxes' own columns). moon: set to 1 where a moon's box draws the pixel, 2 where its picture
     // covers it (the emissive mask follows the new moon, not the old pens).
-    uint32_t Look(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,unsigned line,int column,uint8_t* moon=nullptr)const{
+    // Its front, inside the scanout's loops (pen: no 0x8000): a pen whose look is its own alone is one read of the memo;
+    // only a pen a place can change enters the body (18/12: entering it cost more than the look itself).
+    __attribute__((always_inline)) inline uint32_t Look(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,unsigned line,int column,uint8_t* moon=nullptr)const{
+        auto& x=look_memo_.At(look_,pen);const auto cls=x.cls;
+        if(tower_line_.rim&&cls>=mk5look23::kStone)return TowerLit(x,moons,pen,rgb,column);
+        if(kahn_line_.boxes&&(cls==mk5look23::kSky||cls==mk5look23::kHaze))return KahnLit(moons,pen,rgb,column);
+        if(kahn_line_.boxes&&cls==mk5look23::kRamp&&KahnCovers(moons,column))return KahnLit(moons,mk5look23::kPit2Sky,moon_sky_|0xff000000u,column);
+        if(!moon_look_||cls==mk5look23::kPlain||look_.look==mk5look23::Look::tower||
+           (look_.look==mk5look23::Look::coliseum&&cls!=mk5look23::kSky&&cls!=mk5look23::kHaze))return look_memo_.Pen(look_,pen,rgb,rows_)|0xff000000u;
+        return Placed(moons,pen,rgb,line,column,moon);
+    }
+    // The Tower's room under the window's light (x: the pen's entry, of the room's classes): one read of the memo a pixel.
+    __attribute__((always_inline)) inline uint32_t TowerLit(mk5look23::Memo::Entry& x,const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,int column)const{
+        if(!x.coloured||x.rgb!=rgb)look_memo_.Fill(look_,x,pen,rgb,rows_,0);
+        using L=mk5look23::Moonlight;const bool layer=&moons!=tower_line_.boxes;const int wide=layer?tower_line_.wide:0;   // column: the layer's or VRAM's
+        const int wall=layer&&tower_line_.wide_centre!=INT_MIN?tower_line_.wide_centre:tower_line_.centre-wide;
+        const unsigned light=x.cls==mk5look23::kFloor?tower_line_.shaft[std::min(std::abs(column+wide-tower_line_.shaft_centre),L::kReach-1)]
+            :tower_line_.rim[std::min(std::abs(column-wall),L::kWidth-1)*2+(x.cls==mk5look23::kGold)];
+        return mk5look23::Shine(look_memo_.base[pen&0x7fff],light)|0xff000000u;
+    }
+    // Kahn's sky (a sky or haze pen): the night at this row (the memo's) plus the moon's light, the moon over both; all at
+    // the pen's own light. The moon's blend stays out of line: the loop's part is whole numbers.
+    __attribute__((always_inline)) inline uint32_t KahnLit(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,int column)const{
+        uint32_t c=look_memo_.Pen(look_,pen,rgb,rows_);const auto& s=&moons!=kahn_line_.boxes?kahn_line_.layer:kahn_line_.arcade;
+        if(s.glow){const unsigned light=look_memo_.base[pen&0x7fff];
+            c=mk5look23::Glowed(c,s.glow[std::min(std::abs(column-s.centre),mk5look23::BloodGlow::kWidth-1)],light);
+            if(const unsigned x=unsigned(column-s.left);s.picture&&x<s.side&&s.picture[size_t(x)*4+3]>0)c=KahnMoon(c,s.picture+size_t(x)*4,light);}
+        return c|0xff000000u;
+    }
+    // A cloud under the moon's picture shows the moon, as the flat sky's pen there (19/12: the dark cloud on the disc read as a defect).
+    bool KahnCovers(const mk5look23::MoonPages& moons,int column)const{const auto& s=&moons!=kahn_line_.boxes?kahn_line_.layer:kahn_line_.arcade;
+        const unsigned x=unsigned(column-s.left);return s.picture&&x<s.side&&s.picture[size_t(x)*4+3]>0;}
+    __attribute__((noinline)) static uint32_t KahnMoon(uint32_t c,const float* q,unsigned light){const float a=q[3]/255,l=float(light)/1024;
+        return mk5look23::Pack(float(c>>16&255)*(1-a)+q[0]*l,float(c>>8&255)*(1-a)+q[1]*l,float(c&255)*(1-a)+q[2]*l);}
+    __attribute__((noinline)) uint32_t Placed(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,unsigned line,int column,uint8_t* moon=nullptr)const{
+        if(tower_line_.rim&&!(pen&0x8000))if(auto& x=look_memo_.At(look_,pen);x.cls>=mk5look23::kStone)return TowerLit(x,moons,pen,rgb,column);
+        if(kahn_line_.boxes&&!(pen&0x8000)){const auto cls=look_memo_.Of(look_,pen);
+            if(cls==mk5look23::kSky||cls==mk5look23::kHaze)return KahnLit(moons,pen,rgb,column);
+            if(cls==mk5look23::kRamp&&KahnCovers(moons,column))return KahnLit(moons,mk5look23::kPit2Sky,moon_sky_|0xff000000u,column);}
         uint32_t c=look_memo_.Pen(look_,pen,rgb,rows_);
+        if(!moon_look_||look_.look==mk5look23::Look::tower||look_.look==mk5look23::Look::coliseum)return c|0xff000000u;   // no moon in this arena (the Tower's window, its room with no anchor on the page): the pen's look alone
         const mk5look23::Class cls=look_memo_.Of(look_,pen);
         if(cls!=mk5look23::kPlain)for(const auto& box:moons[(line>>8)&1]){
             const auto& m=mk5look23::kMoonArts[box.art];const auto& picture=moon_pictures_[box.art];
@@ -302,8 +394,9 @@ public:
         const unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00);
         const unsigned column=(((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1;
         const bool enabled=(io[8]&0x8000)!=0;
-        if(!look_read_)ReadLook(video);
+        if(!look_read_)ReadLook(video,(row>>17)&1,column&511);
         const unsigned page_line=row>>9;
+        if(look_.look==mk5look23::Look::tower)PlaceTower(moons_,wide_moons_,page_line);else if(look_.look==mk5look23::Look::coliseum)PlaceKahn(page_line);
         {   // The line as plain pointers (a stain's push_back in the loop would make every vector be read again).
             const size_t first=size_t(rows_)*width_;
             const uint16_t* pens=video.vram.data()+row;const uint16_t* palette=video.palette_ram.data();
@@ -324,13 +417,13 @@ public:
                 if(!shown)continue;
                 const auto blood=enabled?video.BloodPixel(row+at):0;
                 uint8_t moon=0;const bool looked=!blood&&look_&&enabled;   // Look is a function of the pen here: the backdrop reuses it
-                shown[x]=looked?Look(video.moons,pens[at]&0x7fff,rgb,page_line,int(at),&moon):blood?blood:rgb;
+                shown[x]=looked?Look(moons_,pens[at]&0x7fff,rgb,page_line,int(at),&moon):blood?blood:rgb;
                 if(glow&&moon)glow[x]=moon==2;
                 if(blood){blood_cover_.push_back(first+x);shade_.Cover(video.BloodPen(row+at),video.BloodFloor(row+at),palette);}
                 if(behind) {
                     const uint16_t pen=enabled?video.BackdropPixel(row+at):0;
                     const bool scenery=(pen&BootVideo::backdrop_owner) && !blood;
-                    const uint32_t bg=!enabled?0:(look_?looked&&(pen&0x7fff)==(pens[at]&0x7fff)?shown[x]:Look(video.moons,pen&0x7fff,ExpandRgb555(palette[pen&0x7fff]),page_line,int(at)):ExpandRgb555(palette[pen&0x7fff]))&0xffffff;
+                    const uint32_t bg=!enabled?0:(look_?looked&&(pen&0x7fff)==(pens[at]&0x7fff)?shown[x]:Placed(moons_,pen&0x7fff,ExpandRgb555(palette[pen&0x7fff]),page_line,int(at)):ExpandRgb555(palette[pen&0x7fff]))&0xffffff;
                     behind[x]=bg|(scenery?mk5stage::scenery:0);
                     scenery_seen|=scenery;
                 }
@@ -364,7 +457,7 @@ public:
                 if(layer&&video.wide.book.On())draw_sampler_.Begin(video.wide.book,size_t(kWideWidth)*height_,height_);else draw_sampler_.valid=false;
                 if(wide_present_&&emit_)wide_emit_work_.assign(size_t(kWideWidth)*height_,0);else wide_emit_work_.clear();}
             if(draw_sampler_.valid)draw_sampler_.Row(video.wide.book,rows_,uint16_t(row>>9));
-            const int shift=wide_shift_work_;
+            const int shift=wide_shift_work_;tower_line_.wide=int(column&511)-int(margin)+shift;
             // The wide layer when the shadow pass composes it (BootVideo::EnableWide), else VRAM itself.
             const size_t base=size_t(row>>9)*mk5wide::kLayerWidth;   // the layer's line (mk5_wide.hpp)
             const uint16_t* vram=video.vram.data()+row;const uint16_t* palette=video.palette_ram.data();
@@ -392,12 +485,17 @@ public:
             // The record's stain test, per pixel, only on a line that holds a stain (most hold none).
             // A layer pixel the arcade column also shows differs only by a moon: only on a line a moon's box reaches.
             const auto moon_line=[&](const auto& boxes){return std::any_of(boxes.begin(),boxes.end(),[&](const mk5look23::MoonBox& m){return m.Reaches(page_line);});};
-            const bool moon_row=look_&&!video.wide_moons[(row>>17)&1].empty()&&(moon_line(video.wide_moons[(row>>17)&1])||moon_line(video.moons[(row>>17)&1]));
+            const bool moon_row=look_&&moon_look_&&!wide_moons_[(row>>17)&1].empty()&&(moon_line(wide_moons_[(row>>17)&1])||moon_line(moons_[(row>>17)&1]));
             // And only in the columns a box reaching the line can change (MoonBox::Columns): wide columns, arcade VRAM columns.
             std::pair<int,int> wide_moon{INT_MAX,INT_MIN},arcade_moon{INT_MAX,INT_MIN};
-            if(moon_row)for(auto [boxes,span]:{std::pair{&video.wide_moons[(row>>17)&1],&wide_moon},std::pair{&video.moons[(row>>17)&1],&arcade_moon}})
+            if(moon_row)for(auto [boxes,span]:{std::pair{&wide_moons_[(row>>17)&1],&wide_moon},std::pair{&moons_[(row>>17)&1],&arcade_moon}})
                 for(const auto& m:*boxes)if(m.Reaches(page_line)){const auto c=m.Columns();span->first=std::min(span->first,c.first);span->second=std::max(span->second,c.second);}
             const auto moon_column=[&](int wide,int arcade){return (wide>=wide_moon.first&&wide<=wide_moon.second)||(arcade>=arcade_moon.first&&arcade<=arcade_moon.second);};
+            // The Tower's wall where the layer's window stands apart from the arcade's: every pixel the arcade column also shows takes the layer's light.
+            const bool apart=look_.look==mk5look23::Look::tower&&tower_line_.rim&&tower_line_.wide_centre!=INT_MIN&&tower_line_.wide_centre!=tower_line_.centre-tower_line_.wide;
+            // Kahn's sky the same way: the layer's moon where its box is not the arcade's (the wide window off the arcade's centre).
+            const bool sky_apart=look_.look==mk5look23::Look::coliseum&&kahn_line_.layer.glow&&(kahn_line_.layer.glow!=kahn_line_.arcade.glow||
+                kahn_line_.layer.picture!=kahn_line_.arcade.picture||kahn_line_.layer.centre!=kahn_line_.arcade.centre-tower_line_.wide);
             const bool stained=draw_sampler_.valid&&(video.BloodRow(row)||(stains&&std::any_of(stains,stains+kWideWidth,[](uint16_t s){return s!=0;})));
             for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){
                 const uint16_t own=vram[(column+dest_x-margin)&511];
@@ -433,10 +531,12 @@ public:
                     bloods[dest_x]=under?hole_colour:source==kVent?light:source==kRaw&&shown&&stains&&stains[dest_x]?ExpandRgb555(stains[dest_x]):0;
                     // The stage look of a pen only the layer shows, as a vent's light (scenery, a colour in wide_blood_); and
                     // of a moon pixel whose layer box is not the arcade column's (a plane fitted to the wide window).
-                    if(look_&&enabled&&shown&&!(pen&0x8000)&&!bloods[dest_x]&&(source==kRaw||(source>=0&&layer&&moon_row&&
-                       moon_column(int(dest_x),int((column+unsigned(source))&511))&&
-                       look_memo_.Of(look_,pen)!=mk5look23::kPlain&&!video.BloodPixel(row+((column+unsigned(source))&511))))){
-                        uint8_t moon=0;const uint32_t c=Look(video.wide_moons,pen,out[dest_x],page_line,int(dest_x),&moon);
+                    // A plain pen has no look: its class is read once, before anything else.
+                    if(look_&&enabled&&shown&&!(pen&0x8000)&&!bloods[dest_x]&&(source==kRaw||(source>=0&&layer&&(apart||sky_apart||moon_row))))
+                    if(const auto cls=look_memo_.At(look_,pen).cls;cls!=mk5look23::kPlain&&(source==kRaw||((apart?cls==mk5look23::kStone||cls==mk5look23::kGold:   // the floor stands at the arcade's column
+                       sky_apart?cls==mk5look23::kSky||cls==mk5look23::kHaze||cls==mk5look23::kRamp:moon_column(int(dest_x),int((column+unsigned(source))&511)))&&
+                       !video.BloodPixel(row+((column+unsigned(source))&511))))){
+                        uint8_t moon=0;const uint32_t c=Look(wide_moons_,pen,out[dest_x],page_line,int(dest_x),&moon);
                         if(c!=(source>=0?blood_work_[size_t(rows_)*width_+size_t(source)]:out[dest_x])){sources[dest_x]=kVent;bloods[dest_x]=c;if(lit&&moon)*lit=moon==2;}
                     }
                 }
@@ -462,12 +562,12 @@ public:
                     fighter_capture_started_=true;
                 }
                 sample(video.FighterVideo(),rows_,row,column,enabled);
-                if(enabled&&look_&&!video.moons[(row>>17)&1].empty())   // a moon under a fighter
+                if(enabled&&look_&&moon_look_&&!moons_[(row>>17)&1].empty())   // a moon under a fighter
                     fighter_work_.Covered(rows_,[&](unsigned x,uint32_t& under,uint32_t& behind){
                         if(!(behind&mk5stage::scenery))return;
                         const unsigned at=(column+x)&511;const uint16_t pen=video.BackdropPixel(row+at)&0x7fff;
                         if(look_memo_.Of(look_,pen)==mk5look23::kPlain)return;
-                        under=Look(video.moons,pen,ExpandRgb555(video.palette_ram[pen]),page_line,int(at))&0xffffff;behind=under|mk5stage::scenery;});
+                        under=Placed(moons_,pen,ExpandRgb555(video.palette_ram[pen]),page_line,int(at))&0xffffff;behind=under|mk5stage::scenery;});
                 for(unsigned x=0;x<width_;++x)
                     if(video.FighterVideo().Blood(row+((column+x)&511)))fighter_blood_.push_back(size_t(rows_)*width_+x);
             }else display_enabled_[rows_]=enabled;
