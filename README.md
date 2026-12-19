@@ -339,7 +339,8 @@ Arcade Original edition does not have it.
   Armory in iron and blood with crimson lava, the portal in deep indigo, the
   forest as a blood-red wood and the tomb in half-light; in Mortal Kombat 3 the
   street at crimson dusk, a sunset in dark wine, a blood moon over the
-  graveyard and the bank in graphite marble under its golden sconces. The
+  graveyard, the bank in graphite marble under its golden sconces and the
+  rooftop in slate over a city sunk in cold mist. The
   darker Mortal Kombat 3 stages can be switched off one by one: `darkstages`
   under `[Video.Remastered]` in MK3's `launcher.ini` holds one bit a stage in
   the game's order (2047: all, the default; 2043: all but the Bank, the third;

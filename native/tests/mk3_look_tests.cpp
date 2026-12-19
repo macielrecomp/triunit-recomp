@@ -165,6 +165,11 @@ void Dark() {
     Check(before == still && before != on.presentation && mk5look::Luma(on.presentation[At(lamp - 7, 97)]) >= mk5look::Luma(on.presentation[At(lamp + 7, 97)]), "dark: the light follows the camera, one frame later as the page does");
     k.slots[0] = 0xffc2de30; shown(on, 1u << mk3::dark::kBank);   // the Rooftop's key instead of the Bank's
     Check(on.presentation == on.frame, "dark: the shared floor keeps its colours in the other arena");
+    k.slots[0] = kMarble; k.slots[2] = 0xffc2de30;   // an uppercut's passage: the sconces stay on their wall, and leave with it
+    const auto lit = [&](int y, int x, int row) { camera = {400, y}; shown(on, 1u << mk3::dark::kBank); return mk5look::Luma(on.presentation[At(x, row)]) > 2 * mk5look::Luma(wall); };
+    Check(lit(-40, lamp, 137) && lit(293, lamp, 147) && !lit(293, lamp, 40), "dark: the light goes down with its arena across the camera's change of origin");
+    Check(!lit(0, lamp, 97) && !lit(-18, lamp, 97), "dark: the arena below gives the one above no light");
+    k.slots[2] = 0;
     k.slots[0] = kMarble; camera = {0, 0};   // the arena's end: the wide camera stops at 67
     mk5wide::Layer<uint16_t> layer; Scanout s; s.layers = &r.layers; k.Attach(s); s.dark_.mask = 1u << mk3::dark::kBank; s.look_camera = [&] { return camera; };
     s.EnableWide(&layer, true); r.Render(s); r.Render(s);
@@ -177,10 +182,29 @@ void Dark() {
     Check(own, "dark: past the wide camera's stop each wide pixel takes the light of its own column");
     Negative(moved != 0, "dark: the arcade column's light in the wide frame");
 }
+// The Rooftop's own colours (a ramp, the haze a pen turns to) follow the slot's fade; its mist stays on the world.
+void DarkFades() {
+    using mk3::dark::Stage; constexpr uint32_t kMist = 0xffc2fde0; constexpr int kRow = 168;
+    Rig r; Book k; Sky(r, false); const std::vector<uint16_t> grey(64, 0x5294); k.Palette(r, 0, kMist, grey); k.Palette(r, 1, 0xffc2de30, grey);
+    const auto shown = [&](unsigned level, int camera) {
+        for (unsigned i = 0; i < 64; ++i) r.palette[i] = uint16_t(level << 10 | level << 5 | level);
+        Scanout s; s.layers = &r.layers; k.Attach(s); s.dark_.mask = 1u << mk3::dark::kRooftop; s.look_camera = [&] { return std::array<int, 2>{camera, 0}; }; r.Render(s); r.Render(s); return s.presentation; };
+    const auto full = shown(20, 400), half = shown(10, 400), black = shown(0, 400), walked = shown(20, 410);
+    bool halved = true, hazed = false, with_world = true;
+    for (int x = 0; x < 380; ++x) {
+        const uint32_t a = full[At(x, kRow)], b = half[At(x, kRow)]; hazed |= a != full[At(x, 40)];
+        for (unsigned c : {0u, 8u, 16u}) halved &= std::abs(int(a >> c & 255) - 2 * int(b >> c & 255)) <= 3;
+        with_world &= walked[At(x, kRow)] == full[At(x + 10, kRow)];
+    }
+    Check(hazed && halved, "dark: a ramp and a haze at half the slot's light are half as bright");
+    Check(Row(black, kRow, 0) && Row(black, 40, 0), "dark: they fade to black");
+    Check(with_world, "dark: the mist stands on the world");
+    Check(Stage::Lit({0x204060, 0x687a8c | Stage::kMix}, 128) == 0x445d76, "dark: a haze replaces half the colour at half light");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

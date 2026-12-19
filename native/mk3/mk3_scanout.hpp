@@ -427,7 +427,7 @@ struct Scanout {
             }
         } else emissive.clear();
         if (layers) ReadLook(palette, flat); else look_ = {};
-        if (layers && look_rom && look_camera) { dark_.Read(look_slot, palette, colour, palettes, camera_[0], camera_[1]); camera_ = look_camera(); }
+        if (layers && look_rom && look_camera) { dark_.Read(look_slot, look_rom, palette, colour, palettes, camera_[0], camera_[1]); camera_ = look_camera(); }
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
             if (presentation_pens.empty()) presentation_pens.assign(frame.size(), kBlackPen);
