@@ -245,10 +245,26 @@ void DarkGlass() {
     const Stage::Pen plain(0x204060, 0x404080, 0, false); Stage::Pen washed = plain; washed.Wash(kShaft, .5f);
     Check(Stage::Washed(washed, 128, 0) == Stage::Lit(plain, 128) && Stage::Washed(washed, 128, 0x102030) == mk5look23::Add(Stage::Lit(plain, 128), 0x081018) && Stage::Washed(washed, 255, 0xffffffff) == 0xdfffff, "dark: a light of its own colour over the lamp's, held at 255");
 }
+// The Pit 3: its fire light, smoke and sparks move with the presentation's frame alone, loop without a seam and leave with the arena.
+void DarkMoves() {
+    using namespace mk3::dark; constexpr uint32_t kWall = 0xffc49280;
+    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
+    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kWall : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kClear || at == kWall ? 64 : 0x294a; };
+    const auto shown = [&](uint32_t tick, uint16_t pen, bool blank = false) {
+        Stage s; s.mask = 1u << kPit; s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, 400, 0, blank); std::vector<uint32_t> out;
+        for (unsigned y = 0; y < 254; ++y) { const auto row = s.At(s.narrow, y); for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, row, x)); } return out; };
+    const auto wall = shown(100, 0x0101); Check(wall == shown(100, 0x0101) && wall != shown(140, 0x0101), "dark: the fire's light moves by the presentation's frame alone");
+    const auto mean = [&](int y) { float sum = 0; for (int x = 0; x < 400; ++x) sum += mk5look::Luma(wall[size_t(y * 400 + x)]); return sum / 400; };
+    Check(mean(190) > 2 * mean(40), "dark: the light comes from below");
+    const uint32_t clear = colours[0]; const auto sparks = [&](const std::vector<uint32_t>& f) { return std::count_if(f.begin(), f.end(), [&](uint32_t c) { return c != clear; }); };
+    Check(sparks(shown(100, 63)) > 100 && sparks(shown(100, 63)) < 1500 && !sparks(shown(100, 63, true)), "dark: sparks on what no scenery covers, none without an arena");
+    const Noise noise(5); bool seam = true; for (int x = 0; x < 200; ++x) seam &= std::abs(noise(float(x) / 40, 5.999f, 3, 6) - noise(float(x) / 40, 0.f, 3, 6)) < .02f;
+    Check(seam, "dark: a picture that scrolls repeats without a seam");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }
