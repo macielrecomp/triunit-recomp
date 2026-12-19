@@ -342,7 +342,8 @@ Arcade Original edition does not have it.
   street under siege, a vortex and lightning over it and fire behind its windows, a sunset in dark wine, the graveyard under drifting
   storm clouds with the moon's light behind its tombs, the bank in graphite marble under its golden sconces, the
   rooftop in slate over a city sunk in cold mist, the balcony in cold mossy
-  stone lit only by its torches, the belltower cut by beams of moonlight, the
+  stone lit only by its torches, the soul chamber with rising souls and green
+  lightning over a horizon of lava, the belltower cut by beams of moonlight, the
   temple in cold moonlight whose stained glass colours the floor and the third
   pit lit from below by its fire, with smoke and rising sparks. The darker
   Mortal Kombat 3 stages can be switched off one by one: `darkstages`

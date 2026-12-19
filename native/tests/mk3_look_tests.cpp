@@ -305,10 +305,26 @@ void DarkSiege() {
     Check(alight > 20 && alight < 120 && !astray, "dark: fire in the windows' glass, and nowhere on their stone");
     Check(s.Replaces(mk5look23::Look::street), "dark: the Street's older look gives way");
 }
+// The Soul Chamber: lightning now and then and its haze after it, souls rising, the mouth's green on the stone near it, nothing above it in a passage.
+void DarkSouls() {
+    using namespace mk3::dark; constexpr uint32_t kPillar = 0xffc35390, kWall = 0xffc35040;
+    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
+    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kPillar : s == 2 ? kWall : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kClear || at == kPillar || at == kWall ? 64 : 0x294a; };
+    Stage s; s.mask = 1u << kSoul; const auto row = [&](uint32_t tick, uint16_t pen, int y, int down = 0) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, 400, down); std::vector<uint32_t> out; for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, s.narrow, x, unsigned(y))); return out; };
+    for (const uint32_t bolt : {0u, 170u, 340u}) {
+        const auto lit = row(bolt, 63, 60), after = row(bolt + 80, 63, 60), dark = row(bolt + 169, 63, 60); const Field& fork = Lamps()[kFork].get();
+        const uint8_t* const on = &fork.light[size_t(60 + Field::kAbove) * size_t(fork.width) + size_t(s.narrow.column[kFork]) - 2 * kArches + kArches * (bolt / 170)]; int core = 0, held = 0;
+        for (size_t x = 0; x < 400; ++x) if (on[x] > 200) { const auto green = [&](const auto& r) { return int(r[x] >> 8 & 255); }; ++core; held += green(lit) > green(after) + 60 && green(after) > green(dark) + 20; }
+        Check(core > 0 && core < 24 && held * 2 > core, "dark: lightning over the void, then its haze, then the dark");   // (a soul may cross a column)
+    }
+    Check(row(168, 63, 90) != row(160, 63, 90) && row(168, 63, 90) == row(168, 63, 90), "dark: the souls rise by the presentation's frame alone");
+    const auto stone = row(100, 0x0101, 122); Check(int(stone[197] >> 8 & 255) > int(stone[0] >> 8 & 255) + 20, "dark: the mouth lights the stone near it");
+    Check(row(0, 0x0201, 60) != row(0, 0x0201, 60, -120) && row(0, 63, 10, -120) == std::vector<uint32_t>(400, Scanout::Rgb(0x294a)) && row(0, 63, 190) == std::vector<uint32_t>(400, Scanout::Rgb(0x294a)), "dark: no void over the arena above it, nor under its horizon");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails(); DarkSiege();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails(); DarkSiege(); DarkSouls();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }
