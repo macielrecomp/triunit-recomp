@@ -261,10 +261,24 @@ void DarkMoves() {
     const Noise noise(5); bool seam = true; for (int x = 0; x < 200; ++x) seam &= std::abs(noise(float(x) / 40, 5.999f, 3, 6) - noise(float(x) / 40, 0.f, 3, 6)) < .02f;
     Check(seam, "dark: a picture that scrolls repeats without a seam");
 }
+// The Graveyard: its sky stands still while the wide camera stops short of the arcade's, and a tomb's edge is lit against it.
+void DarkStorm() {
+    using namespace mk3::dark; constexpr uint32_t kMoon = 0xffcc9710, kTomb = 0xffc46fa0;
+    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
+    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kMoon : s == 2 ? kTomb : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return (at & 0xffff) % 16 == 0 && (at == kClear || at == kMoon || at == kTomb) ? 64 : 0x294a; };
+    Stage s; s.mask = 1u << kGraveyard; s.tick = 100; s.Read(slot, rom, palette, colours.data(), 1, 400, 0);
+    const auto sky = [&](unsigned x, unsigned y) { return s.At(uint16_t(63), s.wide, x, y); };
+    Check(!s.apart && mk5look::Luma(sky(176, 61)) > 2 * mk5look::Luma(sky(500, 61)), "dark: the moon lights the clouds about it");
+    const uint32_t there = sky(300, 40); s.Read(slot, rom, palette, colours.data(), 1, 760, 0);
+    Check(s.apart && sky(300, 40) == there && s.At(uint16_t(63), s.narrow, 300 - 67, 40) == there, "dark: past the wide camera's stop its sky is drawn at its own columns");
+    s.Edges(false, 400, [](int x, int y) { return x > 200 && y > 60 ? 0x0201 : 63; });
+    Check(mk5look::Luma(s.At(uint16_t(0x0201), s.narrow, 201, 100)) > mk5look::Luma(s.At(uint16_t(0x0201), s.narrow, 230, 100)), "dark: a tomb's edge is lit against the sky");
+    Check(s.Replaces(mk5look23::Look::graveyard) && !s.Replaces(mk5look23::Look::street), "dark: it takes the place of its own older look alone");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

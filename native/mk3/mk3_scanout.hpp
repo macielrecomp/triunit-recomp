@@ -239,6 +239,8 @@ struct Scanout {
         };
         // The stage look here, before the soft sides mix the layer's colours (a booked ROM colour takes none).
         // Under a darker stage a pixel that shows the arcade's pen where both lights agree is already made (a stain's is not its pen's).
+        if (dark_.on && !backdrop_pens.empty()) dark_.Edges(true, kWideWidth, [&](int x, int y) { const size_t i = size_t(y) * kWideWidth + size_t(x);
+            return int((wide_source[i] >= 0 ? backdrop_pens[size_t(y + kTop) * kWidth + size_t(wide_source[i] + kLeft)] : wide_pens[i]) & 0xffff); });
         const bool fast = dark_.on && !look_, made = fast && !dark_.apart && wide_present && presentation.size() == frame.size(); dark::Stage::Row lights{}; size_t lit_row = ~size_t(0);
         for (size_t i = 0, y = 0; y < size_t(kFrameHeight); ++y) for (size_t x = 0; x < size_t(kWideWidth); ++x, ++i) {
             if (made && wide_source[i] >= 0 && wide_source[i] + 16 <= kFrameWidth && x + 16 <= size_t(kWideWidth)) {   // 16 of them in a row, at once
@@ -441,7 +443,9 @@ struct Scanout {
             }
         } else emissive.clear();
         if (layers) ReadLook(palette, flat); else look_ = {};
-        if (layers && look_rom && look_camera) { dark_.tick = uint32_t(frames); dark_.Read(look_slot, look_rom, palette, colour, palettes, camera_[0], camera_[1], flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3 || (look_stage && !look_stage())); dark_.Glass(pens.data() + kTop * kWidth + kLeft, kWidth, kFrameHeight, kFrameWidth, look_rom); camera_ = look_camera(); }
+        if (layers && look_rom && look_camera) { dark_.tick = uint32_t(frames); dark_.Read(look_slot, look_rom, palette, colour, palettes, camera_[0], camera_[1], flat * 4 >= size_t(kFrameWidth) * kFrameHeight * 3 || (look_stage && !look_stage())); dark_.Glass(pens.data() + kTop * kWidth + kLeft, kWidth, kFrameHeight, kFrameWidth, look_rom); camera_ = look_camera();
+            if (dark_.Replaces(look_.look)) look_ = {};
+            if (!backdrop_pens.empty()) dark_.Edges(false, kFrameWidth, [&](int x, int y) { return int(backdrop_pens[size_t(y + kTop) * kWidth + size_t(x + kLeft)] & 0xffff); }); }
         if (layers) {
             if (backdrop_pens.empty()) backdrop_pens.assign(pens.size(), kBlackPen);
             if (presentation_pens.empty()) presentation_pens.assign(frame.size(), kBlackPen);
