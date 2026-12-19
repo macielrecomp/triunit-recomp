@@ -19,8 +19,8 @@
 
 namespace mk3::dark {
 using mk5look23::Bits;
-enum Arena : uint8_t { kBank = 2, kRooftop = 3, kBalcony = 4, kBelltower = 7, kTemple = 8, kGraveyard = 9, kPit = 10 };
-enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kTorches, kBellWall, kBellPosts, kBellPillars, kTempleFires, kCandles, kGlare, kFume, kRise, kBrink, kClouds, kHalo, kPool,   // the tables of light by place (Field)
+enum Arena : uint8_t { kSubway = 0, kBank = 2, kRooftop = 3, kBalcony = 4, kBelltower = 7, kTemple = 8, kGraveyard = 9, kPit = 10 };
+enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kTorches, kBellWall, kBellPosts, kBellPillars, kTempleFires, kCandles, kGlare, kFume, kRise, kBrink, kClouds, kHalo, kPool, kCones, kBleed, kBleedPost, kFog, kCoals, kRails,   // the tables of light by place (Field)
                       kNight, kShaft, kRim, kStained, kRays, kLamps,   // pictures: what is drawn behind the scenery, or a light with a colour of its own (a rule's wash)
                       kMade = kLamps, kSmoke, kSparks, kLights };   // made each frame (Stage::Compose): a table, and two pictures (a wash, or a sky)
 struct Grade { float sat, gain, r, g, b; };   // the sheets' grade(): the colour's saturation, then its gain by channel
@@ -35,13 +35,14 @@ struct Rule {
     uint32_t air = 0;                                     // a colour of its own the lamp's full light adds, over `light`
     Lamp wash = kSconces;                                 // a picture added over the lamp's light (kSconces: none), `grain` of it
     float grain = 0;                                      // 0: the whole of it; else this much; under 0: by the pen's brightness
+    bool veil = false;                                    // the picture covers the pen as much as its own colour's top byte says
 };
 struct Key { uint8_t arena; uint32_t palette; };
 // An uppercut's passages, from and to. The vertical camera rises (negative) from the fight's 0; once the arena above is in, it
 // counts from that one's 0, kPassage rows up (19/12: the same in the three), and a jump there never reaches -Field::kAbove.
 inline constexpr uint8_t kPassages[][2] = {{0, 1}, {kBank, kRooftop}, {6, kBalcony}};
 inline constexpr int kPassage = 343;
-inline constexpr Key kKeys[] = {{kBank, 0xffc36920}, {kRooftop, 0xffc2de30}, {kBalcony, 0xffc4f230}, {kBelltower, 0xffc3fe70}, {kTemple, 0xffc42c60}, {kGraveyard, 0xffcc9710}, {kPit, 0xffc49280}};
+inline constexpr Key kKeys[] = {{kSubway, 0xffc32a30}, {kBank, 0xffc36920}, {kRooftop, 0xffc2de30}, {kBalcony, 0xffc4f230}, {kBelltower, 0xffc3fe70}, {kTemple, 0xffc42c60}, {kGraveyard, 0xffcc9710}, {kPit, 0xffc49280}};
 // The Bank, A: graphite marble, the sconces' gold.
 inline constexpr uint64_t kFlame = Bits({44, 45, 48, 49, 50});
 inline constexpr Grade kGraphite{.3f, .5f, .94f, .98f, 1.08f}, kBankFloor{.3f, .82f, .95f, .98f, 1.06f}, kBankCity{.8f, .68f, 1, 1, 1},
@@ -73,7 +74,19 @@ inline constexpr Tone kTombs = Scaled({{{0, 3, 6, 6}, {40, 16, 25, 24}, {90, 46,
                       kHills = Scaled({{{0, 6, 14, 13}, {60, 30, 50, 44}, {255, 120, 150, 120}, {256, 120, 150, 120}, {257, 120, 150, 120}}}, .7f),
                       kMoonDisc = Scaled({{{0, 60, 80, 60}, {140, 205, 225, 170}, {255, 250, 255, 225}, {256, 250, 255, 225}, {257, 250, 255, 225}}}, .8f);
 constexpr Rule Moonward(uint32_t palette, bool edged, const Tone* tone = &kTombs) { return {kGraveyard, palette, 0, kNone, kNone, kMade, tone, 0, nullptr, edged ? 0x47563bu : 0u, kRays, .7f}; }
+// The Subway, C: the rails in embers, blood down the walls, smoke and sparks.
+inline constexpr Tone kCoal{{{0, 46, 6, 2}, {25, 150, 34, 6}, {70, 236, 104, 18}, {255, 255, 190, 90}, {256, 255, 190, 90}}},
+                      kRail{{{0, 150, 30, 4}, {110, 255, 130, 30}, {220, 255, 226, 150}, {256, 255, 226, 150}, {257, 255, 226, 150}}},
+                      kUnder{{{0, 16, 2, 2}, {30, 86, 18, 8}, {80, 170, 52, 16}, {255, 255, 160, 80}, {256, 255, 160, 80}}}, kCoalLow = Scaled(kCoal, .55f), kCoalHigh = Scaled(kCoal, .45f);
+inline constexpr Grade kSoot{.3f, .42f, 1.1f, .85f, .85f}, kEmbers{1, 1, 1.275f, .425f, .2125f};
+constexpr Rule Sooty(uint32_t palette, Lamp wash = kSparks) { return {kSubway, palette, 0, kSoot, kEmbers, kMade, nullptr, 0, nullptr, 0, wash, 0, true}; }
 inline constexpr Rule kRules[] = {   // a palette's rules adjacent, the first that holds an index wins
+    Sooty(0xffc32a30, kSmoke), Sooty(0xffc30bb0, kSmoke), Sooty(0xffc307a0), Sooty(0xffc30fc0), Sooty(0xffc32100), Sooty(0xffcc6ce0), Sooty(0xffc32620), Sooty(0xffc313c0),
+    Sooty(0xffcc64c0), Sooty(0xffcc68d0), Sooty(0xffc317d0), Sooty(0xffcc70f0), Sooty(0xffcc5b90), Sooty(0xffcc60b0), Sooty(0xffc32e40), Sooty(0xffc31cf0),
+    {kSubway, 0xffc32510, 0, {1, 1, 1, .86f, .78f}, kNone}, {kSubway, 0xffcc5fa0, 0, {1, 1, 1, .86f, .78f}, kNone},
+    {kSubway, 0xffc31be0, 0, kNone, kNone, kMade, &kUnder, 0, nullptr, 0, kSparks, 0, true}, {kSubway, 0xffcc5980, 0, kNone, kNone, kMade, &kRail, 0, nullptr, 0, kSparks, 0, true},
+    {kSubway, 0xffcc5870, 0, kNone, kNone, kCoals, &kCoalLow, 0, &kCoalHigh, 0, kSparks, 0, true},
+    {kSubway, 0xff921090, 0, {.5f, .92f, .95f, .95f, 1}, {1, 1, 1.7f, .5f, .2f}, kRails, nullptr, 0, nullptr, 0, kSmoke, -2, true},
     {kBank, 0xffc36100, kFlame, {1, 1, 1.25f, 1.1f, .8f}, kNone}, {kBank, 0xffc36100, 0, kGraphite, kSconce},
     {kBank, 0xffc36920, 0, kGraphite, kSconce}, {kBank, 0xffc35cf0, 0, kGraphite, kSconce},
     {kBank, 0xffc36510, 0, {1, .62f, .85f, 1, .95f}, kSconce},
@@ -143,7 +156,9 @@ public:
     explicit Random(unsigned seed) {
         struct Start { unsigned seed; uint64_t high, low, add_high, add_low; };   // np.random.PCG64(seed).state
         static constexpr Start kStarts[] = {{4, 8517322375825454835ull, 5722368736861632356ull, 15085204465990324908ull, 12172579930492415065ull}, {3, 17549235812328738701ull, 12103184833025431703ull, 12034810169469137754ull, 3375601353159786015ull},
-            {8, 17233682529384853067ull, 14661264504321363931ull, 3296219516337109775ull, 3493541976942057517ull}, {5, 16501402138779226499ull, 15669071083784695790ull, 12641458522751153316ull, 5693125502614643533ull}, {14, 7075001870509190071ull, 17430068480078183258ull, 11416800593474760065ull, 14309617161275319821ull}};
+            {8, 17233682529384853067ull, 14661264504321363931ull, 3296219516337109775ull, 3493541976942057517ull}, {5, 16501402138779226499ull, 15669071083784695790ull, 12641458522751153316ull, 5693125502614643533ull}, {14, 7075001870509190071ull, 17430068480078183258ull, 11416800593474760065ull, 14309617161275319821ull},
+            {1, 11266678384032970092ull, 3057519113565879422ull, 10532497697318238357ull, 11644153290110833531ull}, {2, 7576205432023074716ull, 3035966128325428172ull, 6606229073310526373ull, 15108749501222411247ull}, {6, 18008164132537155628ull, 153643967836267036ull, 2603883371337256194ull, 14504933606422033771ull},
+            {7, 11316117344166709393ull, 11160554683178229816ull, 14156248039698386623ull, 7388295216453704025ull}, {9, 6665981682204938311ull, 86915659917957071ull, 2583144820526236504ull, 1075227266478823899ull}, {12, 15602789394112044972ull, 7836652460388442489ull, 7675827246293940359ull, 4875823745977988523ull}};
         const Start& s = *std::find_if(std::begin(kStarts), std::end(kStarts) - 1, [&](const Start& q) { return q.seed == seed; });
         state = Wide(s.high) << 64 | s.low; add = Wide(s.add_high) << 64 | s.add_low;
     }
@@ -204,7 +219,30 @@ struct Window { float x, half, head, arch; };
 inline constexpr Window kWindows[] = {{94.5f, 12.5f, 74, 21}, {206.5f, 12.5f, 74, 21}, {323.5f, 34, 68, 30}, {441.5f, 12.5f, 74, 21}, {553.5f, 12.5f, 74, 21}};
 constexpr int kDrift = 3000;   // columns the Graveyard's clouds drift before they turn back, minutes later
 constexpr int kEmberRows = 276, kFumeRows = 264;   // the Pit's fire light and smoke climb: their pictures repeat after these rows
+constexpr int kFogDrift = 1500;
+// Blood run down a wall from scene row 40: `at` the plane column of the sheet's column 0, `span` where it goes round.
+inline Field Bleed(float pace, float at, std::initializer_list<std::array<float, 2>> on) {
+    struct Run { float x, end, dark, half; }; std::array<Run, 46> runs; Random next(9);
+    for (Run& q : runs) q.x = std::fmod(next() * 900 + 500, 900.f) + at;   // (the sheet's camera stood at 400)
+    for (Run& q : runs) { const float l = next(); q.end = 40 + 86 * (.25f + .75f * l * l); }
+    for (Run& q : runs) { q.dark = .5f + .5f * next(); q.half = 1.3f * (.5f + .5f * q.dark); }
+    return {kSubway, pace, at - pace * 333, [=](float x, float y) {
+        if (y < 40 || y > 130 || std::none_of(on.begin(), on.end(), [&](const auto& w) { return x > w[0] && x <= w[1]; })) return 0.f;
+        float d = 0; for (const Run& q : runs) for (const float from : {q.x, q.x - 900}) if (const float off = std::abs(x - from); off < 4)
+            d = std::max(d, (off < q.half * (1 - .4f * (y - 40) / (q.end - 40)) && y <= q.end ? q.dark : 0.f) + (off * off + (y - q.end) * (y - q.end) < q.half * q.half * 2 ? 1.f : 0.f));
+        return std::min(d, 1.f) * .88f; }};
+}
 inline Field MakeLamp(unsigned lamp) {
+    if (lamp == kBleed) return Bleed(.099f, 211, {{0, 2000}});
+    if (lamp == kBleedPost) return Bleed(.5487f, 710.7f, {{616, 652}, {839, 875}, {1050, 1086}, {1272, 1308}});
+    if (lamp == kFog) { const Noise noise(12); return {kSubway, 1, float(67 + kFogDrift), [&](float x, float y) { const float h = (y - 170) / 26, e = std::exp(-h * h); return e < .01f ? 0 : std::min(.62f, std::max(0.f, noise((x - kFogDrift) / 46 + 64, y / 15) - .34f) * e * 1.5f); }}; }
+    if (lamp == kCoals) { const Noise noise(3); return {kSubway, 1, 67, [&](float x, float y) { return y < 165 || y > 210 ? 0 : noise(x / 22, y / 12, 3); }}; }
+    if (lamp == kRails) return {kSubway, 0, 67, [](float, float y) { return .7f * std::exp(-(y - 203) / 16); }};
+    if (lamp == kCones) { const Noise noise(5); return {kSubway, .5487f, 528, [&](float x, float y) {   // each ceiling lamp's cone on the wall, and its wet shine on the floor
+        float g = 0; for (const float p : {518.f, 740.f, 962.f, 1184.f, 1406.f}) if (const float off = std::abs(x - p), down = y - 42.7f; y < 144)
+            g += down <= 0 ? 0 : std::clamp((34 + down * .5f - off) / 16, 0.f, 1.f) * std::min(down / 4, 1.f) * std::exp(-down / 70);
+            else if (y > 204) g += Glow(x, 0, p, 0, 26, 1) * std::min((y - 204) / 8, 1.f) * std::exp(-(y - 204) / 34);
+        return g * (y > 204 ? .25f + .75f * noise((x - 528) / 10, y / 1.5f, 3) : 1); }}; }
     if (lamp == kGlare) { const Noise noise(5); return {kPit, 0, 400, [&](float x, float y) { return .5f + .5f * noise(x / 40, y / 46, 3, kEmberRows / 46); }}; }
     if (lamp == kFume) { const Noise noise(14); return {kPit, .25f, 316.75f, [&](float x, float y) { return 2 * (noise(x / 44, y / 24, 4, kFumeRows / 24) - .42f); }}; }
     if (lamp == kClouds) { const Noise noise(8); return {kGraveyard, 0, float(kDrift), [&](float x, float y) { return y >= 132 ? 0 : noise(x / 60, y / 14 + x / 160, 5); }}; }
@@ -266,9 +304,9 @@ struct Stage {
             if (Painted(lamp_)) { how = kPaint; light = light_; return; }
             how = mix ? kMix : over(0) || over(8) || over(16) ? kHeld : kAdd;
         }
-        void Wash(unsigned picture, float k) { if (!lamp) { lamp = uint8_t(kMade + 1); light = 0; } how = kWashed; wash = uint8_t(picture + 1); grain = uint8_t(std::min(255.f, k * 128 + .5f)); }
+        void Wash(unsigned picture, float k, bool veil = false) { if (!lamp) { lamp = uint8_t(kMade + 1); light = 0; } how = veil ? kVeiled : kWashed; wash = uint8_t(picture + 1); grain = uint8_t(std::min(255.f, k * 128 + .5f)); }
     };
-    enum : uint8_t { kAdd, kHeld, kMix, kPaint, kWashed };   // the light added; added and each channel held at 255; the colour it turns the pen to (a haze); the picture's (light: the slot's fade of 256); kHeld, and the picture's added
+    enum : uint8_t { kAdd, kHeld, kMix, kPaint, kWashed, kVeiled };   // the light added; added and each channel held at 255; the colour it turns the pen to (a haze); the picture's (light: the slot's fade of 256); kHeld, and the picture's added; the same, the picture over it
     uint32_t mask = 0;
     bool on = false;                         // a slot of the frame is ruled
     std::array<uint8_t, 128> ruled{};
@@ -303,7 +341,7 @@ struct Stage {
                     const Rule* r = first; while (r->indices && !(i < 64 && r->indices >> i & 1)) ++r;   // a palette's last rule takes every index
                     const uint32_t rgb = colours[s * 256 + i], lit = r->to ? Toned(*r->to, rgb, fade) : r->haze ? Faded(r->haze, fade) : r->light.gain > 0 ? Graded(r->light, rgb) : 0, light = Painted(r->lamp) ? uint32_t(fade * 256 + .5f) : r->air ? mk5look23::Add(lit, Faded(r->air, fade)) : lit;
                     pens[s * 256 + i] = {r->tone ? Toned(*r->tone, rgb, fade) : Plain(r->base) ? rgb : Graded(r->base, rgb), light, r->lamp, r->to || r->haze};
-                    if (r->wash) pens[s * 256 + i].Wash(r->wash, r->grain < 0 ? mk5look::Luma(rgb) / 123 : fade * (r->grain > 0 ? r->grain : 1));
+                    if (r->wash) pens[s * 256 + i].Wash(r->wash, r->grain < 0 ? -r->grain * mk5look::Luma(rgb) / 123 : fade * (r->grain > 0 ? r->grain : 1), r->veil);
                 } }
             }
             ruled[s] = rule;
@@ -318,7 +356,7 @@ struct Stage {
             wide.column[k] = std::clamp(f.Column(shown), 0, f.width - Field::kSpan); narrow.column[k] = std::clamp(f.Column(camera_x) + 67, 0, f.width - Field::kSpan);
             apart |= f.pace != 0 ? wide.column[k] + 67 != narrow.column[k] : f.arena == kGraveyard && shown != camera_x;   // (its sky stands still: one pen of it, two columns)
         }
-        for (const int of : {kBelltower, kTemple, kPit, kGraveyard}) if (arenas >> of & 1) Compose({camera_x, top[of == kTemple ? kCandles : of == kPit ? kRise : of == kGraveyard ? kHalo : kBellWall], int(blank), int(apart), of, of >= kGraveyard ? int(tick) : 0});
+        for (const int of : {kSubway, kBelltower, kTemple, kPit, kGraveyard}) if (arenas >> of & 1) Compose({camera_x, top[of == kSubway ? kFog : of == kTemple ? kCandles : of == kPit ? kRise : of == kGraveyard ? kHalo : kBellWall], int(blank), int(apart), of, Moves(of) ? int(tick) : 0});
         glass = -1;
         if (arenas >> kTemple & 1 && !blank) {
             for (unsigned s = 0; s < now.size(); ++s) if (now[s] == kGlass) glass = int(s);
@@ -362,18 +400,20 @@ struct Stage {
     }
     // What each arena makes of its tables: where the camera stands, how far down, no arena on the screen, the two views apart, which, when.
     static constexpr int kStride = 2 * Field::kSpan;
+    static constexpr bool Moves(int arena) { return arena >= kGraveyard || arena == kSubway; }
     void Compose(const std::array<int, 6>& at) {
         for (const unsigned k : {unsigned(kMade), unsigned(kSmoke), unsigned(kSparks)}) { width[k] = kStride; top[k] = 0; wide.column[k] = 0; narrow.column[k] = apart ? Field::kSpan : 67; }
         if (made.empty()) made.resize(size_t(kStride) * 254);
         light[kMade] = made.data();
-        if (at[4] >= kGraveyard) { if (drawn.empty()) drawn.resize(made.size() * 2); if (!at[2]) { picture[kSmoke] = drawn.data(); picture[kSparks] = drawn.data() + made.size(); } }
+        if (Moves(at[4])) { if (drawn.empty()) drawn.resize(made.size() * 2); if (!at[2]) { picture[kSmoke] = drawn.data(); picture[kSparks] = drawn.data() + made.size(); } }
         if (at == made_at) return;
         made_at = at;
         if (at[2]) { std::fill(made.begin(), made.end(), uint8_t(0)); return; }   // no arena: the pit under the tower
         for (const View* v : {&wide, &narrow}) if (v == &wide || apart) {
             const size_t from = v == &wide ? 0 : Field::kSpan;
-            for (int y = 0; y < 254; ++y) if (uint8_t* const to = &made[size_t(y) * kStride + from]; at[4] == kBelltower) Moonlight(*v, y, to); else if (at[4] == kTemple) Fires(*v, y, to); else if (uint32_t* const sky = &drawn[size_t(y) * kStride + from]; at[4] == kPit) Below(*v, y, to, sky); else Storm(*v, y, sky);
+            for (int y = 0; y < 254; ++y) if (uint8_t* const to = &made[size_t(y) * kStride + from]; at[4] == kBelltower) Moonlight(*v, y, to); else if (at[4] == kTemple) Fires(*v, y, to); else if (uint32_t* const sky = &drawn[size_t(y) * kStride + from]; at[4] == kPit) Below(*v, y, to, sky); else if (at[4] == kSubway) Inferno(*v, y, to, sky, sky + made.size()); else Storm(*v, y, sky);
         }
+        if (at[4] == kSubway) Sparks(2, 150, 60, 215, 1, 0xcc7830, {kSmoke, kSparks}, at[0], at[1] - Field::kAbove);
         if (at[4] == kPit) {
             std::fill(drawn.begin() + std::ptrdiff_t(made.size()), drawn.end(), 0u);
             Sparks(3, 300, 30, 250, .5f, 0xe69036, {kSmoke, kSparks}, at[0], at[1] - Field::kAbove);
@@ -400,6 +440,22 @@ struct Stage {
         const auto along = [&](Lamp k, int rows, uint32_t climbed) { return light[k] + size_t((row + Field::kAbove + int(climbed % unsigned(rows)) + rows) % rows) * size_t(width[k]) + size_t(v.column[k]); };
         const uint8_t *const a = along(kGlare, kEmberRows, tick / 2), *const b = along(kFume, kFumeRows, tick * 2 / 3);
         for (int x = 0; x < Field::kSpan; ++x) { const int s = b[x] * fume >> 8; to[x] = uint8_t((a[x] * up >> 8) * (255 - s) >> 8); smoke[x] = uint32_t(190 * s >> 8) << 16 | uint32_t(92 * s >> 8) << 8 | uint32_t(36 * s >> 8); }
+    }
+    // The Subway: the embers' light on the walls and the lamps' cones; over the pens, the blood and the smoke (`wall` also
+    // the floor's: the rails' heat and the lamps' shine, by its pens' brightness; `rest` every other palette's).
+    void Inferno(const View& v, int y, uint8_t* __restrict to, uint32_t* __restrict wall, uint32_t* __restrict rest) const {
+        const int row = y + top[kFog] - Field::kAbove; if (row < -90) return;   // (an uppercut's passage: the arena above it)
+        const int gone = int(tick / 4 % unsigned(2 * kFogDrift)), part = int(tick % 4) * 64, turn = gone < kFogDrift ? gone : 2 * kFogDrift - 1 - gone, next = gone < kFogDrift ? 1 : -1;
+        const uint8_t *const cone = Along(v, kCones, unsigned(y)), *const fog = Along(v, kFog, unsigned(y)) - std::max(1, turn), *const blood = Along(v, kBleed, unsigned(y)), *const post = Along(v, kBleedPost, unsigned(y));
+        const int rise = row >= 172 ? 0 : int(255 * std::pow(std::clamp(float(row - 40) / 150, 0.f, 1.f), 1.6f)); const bool floor = row > 150;
+        const float hot = floor ? std::max(0.f, .7f * std::exp(-float(row - 203) / 16) - 1) : 0; const int red = int(178 * hot), green = int(21 * hot), blue = int(8 * hot);
+        for (int x = 0; x < Field::kSpan; ++x) {
+            const uint32_t f = uint32_t(fog[x] * (256 - part) + fog[x - next] * part) >> 8, c = cone[x], c1 = floor ? c * 110 >> 8 : c * 4 >> 8; to[x] = uint8_t(std::min(255, rise + int(floor ? 0 : c * 126 >> 8)));
+            const auto over = [&](uint32_t b, uint32_t r, uint32_t g, uint32_t l) {   // the smoke over the blood, each a colour over what is under it
+                const uint32_t k = 256 - f, a = 255 - ((255 - b) * k >> 8); return a << 24 | std::min(255u, (92 * b >> 8) * k / 256 + (150 * f >> 8) + r) << 16 | std::min(255u, (2 * b >> 8) + (44 * f >> 8) + g) << 8 | std::min(255u, (4 * b >> 8) + (26 * f >> 8) + l); };
+            wall[x] = floor ? over(0, uint32_t(red) + c1, uint32_t(green) + c1 * 190 / 255, uint32_t(blue) + c1 * 150 / 255) : over(blood[x], c1, c * 12 >> 8, c * 14 >> 8);
+            rest[x] = over(post[x], 0, floor ? 0 : c * 12 >> 8, floor ? 0 : c * 14 >> 8);
+        }
     }
     // The Graveyard's sky: clouds drifting, lit by the moon behind them, darker away from it.
     void Storm(const View& v, int y, uint32_t* __restrict sky) const {
@@ -446,7 +502,7 @@ struct Stage {
                 const float at = std::fmod(q.x + sway + kReach * 2 - float(v == &wide ? std::clamp(camera, 67, 734) : camera) * pace, kReach); const int x = int(at); if (x >= Field::kFrame - 1) continue;
                 for (const Lamp k : on) {
                     uint32_t* const to = &drawn[(k == kSmoke ? 0 : made.size()) + size_t(row) * kStride + (v == &wide ? 0 : Field::kSpan - 67) + size_t(x)];
-                    const auto put = [&](size_t i, float f) { to[i] = mk5look23::Add(to[i], Faded(colour, f)); };
+                    const auto put = [&](size_t i, float f) { to[i] = (to[i] & 0xff000000) | mk5look23::Add(to[i], Faded(colour, f)); };
                     if (v == &narrow && x < 67) continue;
                     put(0, bright); if (q.big) { put(1, bright * .5f); put(kStride, bright * .4f); }
                 }
@@ -477,14 +533,19 @@ struct Stage {
     uint32_t At(uint16_t pen, const View& v, unsigned x, unsigned row) const {
         const Pen& p = pens[pen & 0x7fff]; if (!p.lamp) return p.base;
         x = std::min(x, unsigned(Field::kFrame - 1)); const uint8_t* const l = Along(v, p.lamp - 1u, row);
-        return p.how == kWashed ? Washed(p, l[x], reinterpret_cast<const uint32_t*>(Along(v, p.wash - 1u, row))[x]) : By(p, l, x);
+        return p.how >= kWashed ? Over(p, l[x], reinterpret_cast<const uint32_t*>(Along(v, p.wash - 1u, row))[x]) : By(p, l, x);
     }
     // By row, for the loops over a frame: always inline (a call a pixel costs more than the light).
-    [[gnu::always_inline]] uint32_t At(uint16_t pen, const Row& row, unsigned x) const { const Pen& p = pens[pen & 0x7fff]; return p.how == kWashed ? Washed(p, row[p.lamp][x], reinterpret_cast<const uint32_t*>(row[p.wash])[x]) : p.lamp ? By(p, row[p.lamp], x) : p.base; }
+    [[gnu::always_inline]] uint32_t At(uint16_t pen, const Row& row, unsigned x) const { const Pen& p = pens[pen & 0x7fff]; return p.how >= kWashed ? Over(p, row[p.lamp][x], reinterpret_cast<const uint32_t*>(row[p.wash])[x]) : p.lamp ? By(p, row[p.lamp], x) : p.base; }
     [[gnu::always_inline]] static uint32_t By(const Pen& p, const uint8_t* row, unsigned x) {
         if (p.how != kPaint) return Lit(p, row[x]);
         const uint32_t c = reinterpret_cast<const uint32_t*>(row)[x];
         return !c ? p.base : p.light == 256 ? c & 0xffffff : Faded(c, float(p.light) / 256);
+    }
+    [[gnu::always_inline]] static uint32_t Over(const Pen& p, uint32_t l, uint32_t w) { return p.how == kWashed ? Washed(p, l, w) : Veiled(p, l, w); }
+    static uint32_t Veiled(const Pen& p, uint32_t l, uint32_t w) {   // the pen lit, then the picture over it
+        Pen under = p; under.how = kHeld; const uint32_t c = Lit(under, l), k = 256 - (w >> 24);
+        under.base = ((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00); under.light = 0; return Washed(under, 0, w);
     }
     [[gnu::always_inline]] static uint32_t Washed(const Pen& p, uint32_t l, uint32_t w) {   // the three channels at once, no branch: nearly every pixel of the Temple
         constexpr uint64_t kByte = 0xff0000ff00ff, kMore = 0x1ff0001ff01ff, kOne = 0x10000010001;

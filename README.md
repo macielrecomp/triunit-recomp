@@ -338,6 +338,7 @@ Arcade Original edition does not have it.
   over the coliseum, the tower lit only by the moonlight from its window, the
   Armory in iron and blood with crimson lava, the portal in deep indigo, the
   forest as a blood-red wood and the tomb in half-light; in Mortal Kombat 3 the
+  subway with its rails in embers and blood on its walls, the
   street at crimson dusk, a sunset in dark wine, the graveyard under drifting
   storm clouds with the moon's light behind its tombs, the bank in graphite marble under its golden sconces, the
   rooftop in slate over a city sunk in cold mist, the balcony in cold mossy

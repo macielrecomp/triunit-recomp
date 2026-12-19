@@ -275,10 +275,27 @@ void DarkStorm() {
     Check(mk5look::Luma(s.At(uint16_t(0x0201), s.narrow, 201, 100)) > mk5look::Luma(s.At(uint16_t(0x0201), s.narrow, 230, 100)), "dark: a tomb's edge is lit against the sky");
     Check(s.Replaces(mk5look23::Look::graveyard) && !s.Replaces(mk5look23::Look::street), "dark: it takes the place of its own older look alone");
 }
+// The Subway: the smoke moves by the presentation's frame, the blood stays on its wall's plane, the rails' heat is the floor's.
+void DarkRails() {
+    using namespace mk3::dark; constexpr uint32_t kWall = 0xffc32a30, kGround = 0xff921090;
+    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
+    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kWall : s == 1 ? kGround : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kWall || at == kGround ? 64 : 0x294a; };
+    Stage s; s.mask = 1u << kSubway; const auto at = [&](uint32_t tick, int camera, uint16_t pen, int x, int y) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, camera, 0); return s.At(pen, s.narrow, unsigned(x), unsigned(y)); };
+    const Field& blood = Lamps()[kBleed].get(); int run = 0, from = 0, gone = 0;
+    for (int x = 300; x < 600; ++x) if (blood.light[size_t(45 + Field::kAbove) * size_t(blood.width) + size_t(x)] > 120) { ++run; from = x; }
+    at(0, 400, 0, 0, 45); const int x = from - s.narrow.column[kBleed]; const auto red = [](uint32_t c) { return int(c >> 16 & 255) - 4 * int(c >> 8 & 255); };
+    const uint32_t stain = at(0, 400, 0, x, 45); at(0, 500, 0, 0, 45); const uint32_t there = at(0, 500, 0, from - s.narrow.column[kBleed], 45);
+    Check(run > 5 && run < 150 && red(stain) > 30 && red(there) > 30, "dark: the blood stays on its wall");
+    for (int k = 0; k < 400; k += 7) gone += at(0, 400, 0, k, 168) != at(900, 400, 0, k, 168);
+    Check(gone > 10 && at(900, 400, 0, 50, 168) == at(900, 400, 0, 50, 168), "dark: the smoke moves by the presentation's frame alone");
+    Check((at(0, 400, 0x0100, 200, 180) >> 16 & 255) > (at(0, 400, 0x0100, 200, 240) >> 16 & 255) + 60, "dark: the rails' heat fades down the floor");
+    Stage::Pen pen(0x204060, 0x404080, 0, false); pen.Wash(kSmoke, 1, true);
+    Check(Stage::Veiled(pen, 0, 0) == 0x204060 && Stage::Veiled(pen, 0, 0x102030) == 0x306090 && Stage::Veiled(pen, 0, 0x80102030) == 0x204060, "dark: a picture over the pen, as much as its top byte");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }
