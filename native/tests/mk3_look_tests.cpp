@@ -291,11 +291,24 @@ void DarkRails() {
     Check((at(0, 400, 0x0100, 200, 180) >> 16 & 255) > (at(0, 400, 0x0100, 200, 240) >> 16 & 255) + 60, "dark: the rails' heat fades down the floor");
     Stage::Pen pen(0x204060, 0x404080, 0, false); pen.Wash(kSmoke, 1, true);
     Check(Stage::Veiled(pen, 0, 0) == 0x204060 && Stage::Veiled(pen, 0, 0x102030) == 0x306090 && Stage::Veiled(pen, 0, 0x80102030) == 0x204060, "dark: a picture over the pen, as much as its top byte");
+}// The Street: lightning now and then, the vortex turning, fire in a window's glass alone.
+void DarkSiege() {
+    using namespace mk3::dark; constexpr uint32_t kHouse = 0xffc39440;
+    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
+    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kClear : s == 1 ? kHouse : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return at == kClear || at == kHouse ? 64 : 0x294a; };
+    Stage s; s.mask = 1u << kStreet; const auto row = [&](uint32_t tick, uint16_t pen, int y) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, 400, 0); std::vector<uint32_t> out; for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, s.narrow, x, unsigned(y))); return out; };
+    const auto white = [](const std::vector<uint32_t>& r) { return std::count_if(r.begin(), r.end(), [](uint32_t c) { return (c & 255) > 200; }); };
+    for (const uint32_t bolt : {0u, 290u, 580u}) { const auto n = white(row(bolt, 63, 40)); Check(n > 0 && n < 12 && !white(row(bolt + 100, 63, 40)), "dark: a bolt of lightning, and the sky dark again"); }
+    Check(row(100, 63, 40) != row(160, 63, 40), "dark: the vortex turns");
+    const auto glass = row(100, 0x0100 | 62, 80), wall = row(100, 0x0101, 80); const Field& pane = Lamps()[kPanes].get(); int alight = 0, astray = 0;
+    for (size_t x = 0; x < 400; ++x) { const bool in = pane.light[size_t(80 + Field::kAbove) * size_t(pane.width) + size_t(s.narrow.column[kPanes]) + x]; alight += in && glass[x] != wall[x]; astray += !in && glass[x] != wall[x]; }
+    Check(alight > 20 && alight < 120 && !astray, "dark: fire in the windows' glass, and nowhere on their stone");
+    Check(s.Replaces(mk5look23::Look::street), "dark: the Street's older look gives way");
 }
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails(); DarkSiege();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }
