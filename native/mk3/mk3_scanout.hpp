@@ -415,12 +415,16 @@ struct Scanout {
             for (int y = 0; y < kFrameHeight; ++y)
                 for (int x = 0; x < kFrameWidth; ++x) {
                     const uint32_t pen = backdrop_pens[size_t(y + kTop) * kWidth + size_t(x + kLeft)];
-                    backdrop[size_t(y) * kFrameWidth + x] = rgb(pen, size_t(y)) | (pen & DmaLayers::kScenery ? kSceneryRgb : 0);
+                    const size_t i = size_t(y) * kFrameWidth + x;   // most pixels show their own backdrop: the same pen at the same place
+                    backdrop[i] = ((pen ^ presentation_pens[i]) & ~uint32_t(DmaLayers::kScenery) ? rgb(pen, size_t(y)) : presentation[i]) | (pen & DmaLayers::kScenery ? kSceneryRgb : 0);
                 }
             fighter_work.Complete(frames + 1, fighters);
             if (fighters.serial) {
-                for (size_t i = 0; i < fighters.underlay.size(); ++i) fighters.underlay[i] = rgb(fighters.underlay[i], i / kFrameWidth);
-                for (size_t i = 0; i < fighters.backdrop.size(); ++i) fighters.backdrop[i] = rgb(fighters.backdrop[i], i / kFrameWidth) | (fighters.backdrop[i] & kSceneryRgb);
+                for (size_t i = 0; i < fighters.underlay.size(); ++i) fighters.underlay[i] = fighters.underlay[i] == presentation_pens[i] ? presentation[i] : rgb(fighters.underlay[i], i / kFrameWidth);
+                for (size_t i = 0; i < fighters.backdrop.size(); ++i) {
+                    const uint32_t pen = fighters.backdrop[i] & ~kSceneryRgb;
+                    fighters.backdrop[i] = (pen == presentation_pens[i] ? presentation[i] : rgb(pen, i / kFrameWidth)) | (fighters.backdrop[i] & kSceneryRgb);
+                }
                 for (auto& l : fighters.layers)
                     for (size_t i = 0; i < l.pixels.size(); ++i) if (auto& v = l.pixels[i]; v >> 24) v = 0xff000000u | rgb(v, size_t(std::max(0, l.y + int(i / l.width))));
             }
