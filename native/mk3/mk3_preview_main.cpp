@@ -337,6 +337,10 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             cpu_tap.layers = layers.get(); b.o.vram_observer = &cpu_tap;
             scanout.look_rom = [&b](uint32_t bit) { return b.o.program.Word(bit); };
             scanout.look_fight = [&b] { return mk3::wide::FightMode(b.o.ram[(mk3::wide::kMode - 0x01000000) / 16]); };
+            // The darker stages (mk3_dark.hpp; MK3_DARK_STAGES, one bit an arena, from the launcher; absent: none).
+            if (const char* stages = std::getenv("MK3_DARK_STAGES")) scanout.dark_.mask = uint32_t(std::strtoul(stages, nullptr, 10));
+            scanout.look_camera = [&b] { const auto word = [&](uint32_t bit) { return int(int16_t(b.o.ram[(bit - 0x01000000) / 16])); };
+                return std::array<int, 2>{word(mk3::wide::kCameraX), word(mk3::wide::kCameraY)}; };
         }
         // Widescreen (MK3_WIDESCREEN=1 from the launcher, Remastered window; --wide headless): the shadow pass's 16:9 frame.
         if (const char* flag = std::getenv("MK3_WIDESCREEN"); window_on && flag && std::string(flag) == "1") wide_on = true;

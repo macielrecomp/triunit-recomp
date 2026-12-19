@@ -72,7 +72,8 @@ constexpr VideoNumber videoNumbers[]={
  {"brightness",&VideoConfig::brightness,80,120},{"scalefxamount",&VideoConfig::scalefxAmount,0,100},
  {"scalemode",&VideoConfig::scaleMode,0,5},{"cas",&VideoConfig::cas,0,100},{"bilateral",&VideoConfig::bilateral,0,100},
  {"hdr",&VideoConfig::hdr,0,1},{"hdrpaperwhite",&VideoConfig::hdrPaper,0,480},{"hdrpeak",&VideoConfig::hdrPeak,0,10000},
- {"hdrhighlights",&VideoConfig::hdrHighlights,0,100},{"arcade",&VideoConfig::arcade,1,1}
+ {"hdrhighlights",&VideoConfig::hdrHighlights,0,100},{"arcade",&VideoConfig::arcade,1,1},
+ {"darkstages",&VideoConfig::darkStages,0,2047}
 };
 constexpr VideoToggle videoToggles[]={
  {"scalefx",&VideoConfig::scalefx},{"bezel",&VideoConfig::bezel},{"highrefresh",&VideoConfig::highRefresh},
@@ -290,11 +291,11 @@ int playedShare(const fs::path& root){
  return all?int((all-missing)*100/all):-1;
 }
 std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoConfig& v,const fs::path& music,bool modernVideo,bool validateGraphics,
-                                      const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr,const fs::path& fighters={}){
+                                      const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr,const fs::path& fighters={},int darkStages=-1){
  std::map<std::wstring,std::wstring,EnvironmentLess> values;auto* original=GetEnvironmentStringsW();if(!original)throw std::runtime_error("native process environment");
  for(const auto* cursor=original;*cursor;cursor+=wcslen(cursor)+1){
   const std::wstring row=cursor;const auto eq=row.find(L'=',row[0]==L'='?1:0);
-  if(eq!=std::wstring::npos&&_wcsnicmp(row.c_str(),L"MK1_",4)!=0&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
+  if(eq!=std::wstring::npos&&_wcsnicmp(row.c_str(),L"MK1_",4)!=0&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_DARK_STAGES=",16)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
  }FreeEnvironmentStringsW(original);
  const auto& preset=mk5video::presets[size_t(v.scanlines)];
  values[L"MK1_CRT_PRESET"]=preset.crt;
@@ -317,6 +318,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  values[L"MK1_FILL"]=widescreen&&v.fill?L"1":L"0";
  if(widescreen)values[widescreen]=L"1";   // MK1_WIDESCREEN, MK2_WIDESCREEN or MK3_WIDESCREEN: the game's Remastered launch only
  if(!fighters.empty())values[L"MK1_FIGHTERS_8X"]=fighters.wstring();
+ if(darkStages>=0)values[L"MK3_DARK_STAGES"]=std::to_wstring(darkStages);   // MK3's Remastered launch only
  std::vector<wchar_t> block;for(const auto& value:values){const auto row=value.first+L"="+value.second;block.insert(block.end(),row.begin(),row.end());block.push_back(0);}block.push_back(0);return block;
 }
 std::wstring nativeError(const char* error){
@@ -1022,7 +1024,7 @@ bool Backend::launchMk3(){
   const auto spec=mk3Spec(root_,true);const bool remastered=mk3Engine_==2;auto selected=config;validate(selected,2);
   // The edition's video profile (presentation only: the canonical state is the same in both), game volume and audio queue.
   fighters_=remastered&&selected.video(remastered).fighters8x?fightersFolder(root_)/L"mk3":fs::path{};
-  auto environment=nativeEnvironment(selected,selected.video(remastered),{},true,false,customBezel(root_,2),loadControls(),remastered&&selected.video(remastered).widescreen?L"MK3_WIDESCREEN":nullptr,fighters_);auto expectedPath=spec.executable;expectedPath.make_preferred();
+  auto environment=nativeEnvironment(selected,selected.video(remastered),{},true,false,customBezel(root_,2),loadControls(),remastered&&selected.video(remastered).widescreen?L"MK3_WIDESCREEN":nullptr,fighters_,remastered?selected.video(remastered).darkStages:-1);auto expectedPath=spec.executable;expectedPath.make_preferred();
   fs::create_directories(spec.profile);unlinked(spec.profile);
   const auto log=root_/L"logs/mk3-native/launcher-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;

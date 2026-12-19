@@ -145,10 +145,42 @@ void Wide() {
     Check(near(soft), "wide: the soft margin mixes the looked sky");
     Negative(!near(run(false, centre, margin)), "wide: a soft margin of the raw black sky");
 }
+
+// The darker stages (mk3_dark.hpp): the Bank's marble (slot 0's plane here) under its sconces, by its arena's bit; the floor
+// palette it shares with the Rooftop only beside its key; the camera of the frame before; the wide frame's own columns.
+void Dark() {
+    constexpr uint32_t kMarble = 0xffc36920, kShared = 0xff9214a0; constexpr int W = Scanout::kWideWidth;
+    const uint32_t raw = Scanout::Rgb(0x5294), wall = mk3::dark::Graded(mk3::dark::kGraphite, raw);
+    Rig r; Book k; Sky(r, true); std::vector<uint16_t> grey(64, 0x5294);
+    k.Palette(r, 0, kMarble, grey); k.Palette(r, 1, kShared, grey);
+    std::array<int, 2> camera{400, 0};
+    const auto shown = [&](Scanout& s, uint32_t mask) { s.layers = &r.layers; k.Attach(s); s.dark_.mask = mask; s.look_camera = [&] { return camera; }; r.Render(s); r.Render(s); };
+    Scanout off, other, on; shown(off, 0); shown(other, ~(1u << mk3::dark::kBank)); shown(on, 1u << mk3::dark::kBank);
+    Check(off.presentation == off.frame && other.presentation == other.frame, "dark: the Bank as the arcade's with its bit off");
+    Check(on.frame == off.frame && on.pens == off.pens, "dark: the arcade frame and pens are the same");
+    const int lamp = 954 - 274 - int(std::lround(.6987 * 333)) - 67;   // the second sconce's column in the arcade's frame
+    Check(on.presentation[At(lamp - 150, 97)] == wall && mk5look::Luma(on.presentation[At(lamp, 97)]) > 2 * mk5look::Luma(wall), "dark: the marble graded, lit at the sconce");
+    Check(on.fighters.serial && on.FighterMismatched() == 0 && Flagged(on) == 0, "dark: the fighters' underlay and the backdrop take the light");
+    const auto still = on.presentation; camera = {410, 0}; r.Render(on); const auto before = on.presentation; r.Render(on);
+    Check(before == still && before != on.presentation && mk5look::Luma(on.presentation[At(lamp - 7, 97)]) >= mk5look::Luma(on.presentation[At(lamp + 7, 97)]), "dark: the light follows the camera, one frame later as the page does");
+    k.slots[0] = 0xffc2de30; shown(on, 1u << mk3::dark::kBank);   // the Rooftop's key instead of the Bank's
+    Check(on.presentation == on.frame, "dark: the shared floor keeps its colours in the other arena");
+    k.slots[0] = kMarble; camera = {0, 0};   // the arena's end: the wide camera stops at 67
+    mk5wide::Layer<uint16_t> layer; Scanout s; s.layers = &r.layers; k.Attach(s); s.dark_.mask = 1u << mk3::dark::kBank; s.look_camera = [&] { return camera; };
+    s.EnableWide(&layer, true); r.Render(s); r.Render(s);
+    bool own = s.dark_.apart; uint64_t moved = 0;
+    for (int y : {60, 97, 140}) for (int x = 0; x < Scanout::kFrameWidth; ++x) {
+        const size_t i = size_t(y) * W + size_t(x + mk5wide::kWideMargin); const uint16_t pen = uint16_t(s.pens[size_t(y + Scanout::kTop) * Scanout::kWidth + size_t(x + Scanout::kLeft)]);
+        if (s.wide_source[i] < 0 || !s.dark_.Of(pen)) continue;
+        own &= (s.wide_presentation[i] & 0xffffff) == s.dark_.At(pen, s.dark_.wide, unsigned(x + mk5wide::kWideMargin), unsigned(y)); moved += (s.wide_presentation[i] & 0xffffff) != s.presentation[At(x, y)];
+    }
+    Check(own, "dark: past the wide camera's stop each wide pixel takes the light of its own column");
+    Negative(moved != 0, "dark: the arcade column's light in the wide frame");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide();
+    Street(); Graveyard(); Opening(); Wide(); Dark();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

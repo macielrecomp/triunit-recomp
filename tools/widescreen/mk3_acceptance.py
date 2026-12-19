@@ -59,8 +59,9 @@ def run(all_replays,table):
         for name,(rows,frames) in replays(all_replays).items():
             tape=p.temp/f'{name}.tape';tape.write_text(mk3_tapes.text(rows),encoding='utf-8')
             options=('--edition','remastered','--hashes','--state-hash','--frames',frames,'--tape',tape)
-            plain=p.run(*options,timeout=14400,output_limit=1<<30)
-            wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
+            stages={'MK3_DARK_STAGES':os.environ.get('MK3_DARK_STAGES','2047')}   # in both runs: `scenery` and `fighters` hash what is shown
+            plain=p.run(*options,timeout=14400,output_limit=1<<30,window_env=stages)
+            wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**stages,**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
                        **({'WIDE_DRAW_PIECES':'1','TRIUNIT_DRAW_PIECES_EVERY':'1'} if os.environ.get('WIDE_DRAW_PIECES') else {}),
                        **({k:'1' for k in ('WIDE_HUD_CENSUS','WIDE_REST_CENSUS') if os.environ.get(k)}),
                        **({k:os.environ[k] for k in ('WIDE_RECORD_HASHES',) if os.environ.get(k)})})

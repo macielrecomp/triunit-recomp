@@ -338,8 +338,12 @@ Arcade Original edition does not have it.
   over the coliseum, the tower lit only by the moonlight from its window, the
   Armory in iron and blood with crimson lava, the portal in deep indigo, the
   forest as a blood-red wood and the tomb in half-light; in Mortal Kombat 3 the
-  street at crimson dusk, a sunset in dark wine and a blood moon over the
-  graveyard.
+  street at crimson dusk, a sunset in dark wine, a blood moon over the
+  graveyard and the bank in graphite marble under its golden sconces. The
+  darker Mortal Kombat 3 stages can be switched off one by one: `darkstages`
+  under `[Video.Remastered]` in MK3's `launcher.ini` holds one bit a stage in
+  the game's order (2047: all, the default; 2043: all but the Bank, the third;
+  0: the stages as they were).
 - **HUD and text at 8x (Remastered).** The fight's HUD and the text of the
   game's screens are drawn at 8x from the game's own letters and bars, in a
   refined style.

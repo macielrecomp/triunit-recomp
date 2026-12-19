@@ -41,6 +41,7 @@ struct VideoConfig {
  int scanlines=0,filter=0,sync=1,color=1,brightness=100,scalefxAmount=100,scaleMode=0,cas=0,bilateral=0,arcade=1;
  // HDR: 1 when Windows has HDR on; paper white and peak in nits (0 = from Windows); highlights only in [Video.Remastered].
  int hdr=1,hdrPaper=0,hdrPeak=0,hdrHighlights=0;
+ int darkStages=2047;   // [Video.Remastered] of MK3 only: the darker stages, one bit an arena, Subway first (MK3_DARK_STAGES); 0: as before them
  bool scalefx=false,bezel=true,highRefresh=false,smaa=false,fullscreen=true;
  bool widescreen=false; // [Video.Remastered] only: the arena beyond the arcade's 4:3 (MK1_/MK2_/MK3_WIDESCREEN), no TV frame
  bool fill=false;       // with widescreen: the 16:9 frame stretched over a screen of another shape (MK1_FILL)
