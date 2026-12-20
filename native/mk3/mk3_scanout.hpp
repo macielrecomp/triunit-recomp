@@ -291,7 +291,7 @@ struct Scanout {
         const bool scenery = backdrop.size() == frame.size(), actors = fighters.serial != 0, actor_backdrop = actors && !fighters.backdrop.empty();
         auto& f = wide_fighters;
         wide_presentation.resize(n); wide_backdrop.resize(scenery ? n : 0);
-        f.serial = fighters.serial; f.layers.clear();
+        f.serial = fighters.serial; f.layers.resize(actors ? fighters.layers.size() : 0);   // assigned below: the pixels' buffers stay
         f.underlay.resize(actors ? n : 0); f.backdrop.resize(actor_backdrop ? n : 0); f.opaque_order.resize(actors ? n : 0); f.covered.resize(actors ? n : 0);
         // The emissive mask: the arcade frame's by column, the layer's pens elsewhere (a soft side's mirrored pixel: its pen's).
         // shortcut: a menu's soft sides (SoftMargins) keep their pens' marks; no emissive arena shows them.
@@ -342,7 +342,7 @@ struct Scanout {
             }
         if (scenery) mk5wide::SeamBackdrop(wide_source.data(), wide_presentation.data(), wide_backdrop.data(), kWideWidth, kFrameHeight);
         if (actor_backdrop) mk5wide::SeamBackdrop(wide_source.data(), f.underlay.data(), f.backdrop.data(), kWideWidth, kFrameHeight);
-        if (actors) for (auto layer : fighters.layers) { layer.x += move; f.layers.push_back(std::move(layer)); }   // the fighters are world
+        for (size_t k = 0; k < f.layers.size(); ++k) { f.layers[k] = fighters.layers[k]; f.layers[k].x += move; }   // the fighters are world
     }
     void ResetPartial() { last_partial_scan = 0; }   // scanline-0 timer: reset_partial_updates
 
@@ -503,7 +503,8 @@ struct Scanout {
                     if (!fighters.backdrop.empty()) under(&fighters.backdrop[at], &fighters.backdrop[at], kSceneryRgb, y, lights);
                 }
                 for (auto& l : fighters.layers)
-                    for (size_t i = 0; i < l.pixels.size(); ++i) if (auto& v = l.pixels[i]; v >> 24) v = 0xff000000u | rgb(v, size_t(std::max(0, l.y + int(i / l.width))), size_t(std::max(0, l.x + int(i % l.width))));
+                    for (unsigned y = 0, i = 0; y < l.height; ++y) for (unsigned x = 0; x < l.width; ++x, ++i)
+                        if (auto& v = l.pixels[i]; v >> 24) v = 0xff000000u | rgb(v, size_t(std::max(0, l.y + int(y))), size_t(std::max(0, l.x + int(x))));
             }
         }
         if (wide) PresentWide(shade);

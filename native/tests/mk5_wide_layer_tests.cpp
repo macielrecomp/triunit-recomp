@@ -181,9 +181,22 @@ void record(){
     need(layer.book.layer[5]==mk5draw::kUnknown,"a load of another moment forgets the writers");
     Layer<uint16_t> plain;plain.Enable(std::vector<uint16_t>(512*512,0),false);need(!plain.book.On(),"off by default");
 }
+// The kept draws (mk5wide::MeasureCache): a full generation drains a few shapes at a time, and a shape drawn every frame
+// is never measured again.
+void kept(){
+    MeasureCache cache;const auto key=[](unsigned n){MeasureCache::Key k{};k[0]=uint16_t(n);k[1]=uint16_t(n>>16);return k;};
+    const std::vector<MeasureCache::Run> mine{{7,1,2}},other(size_t(1)<<10,MeasureCache::Run{1,0,9});size_t most=0;unsigned turns=0;
+    cache.Keep(key(0),mine);
+    for(unsigned n=1;n<5000;++n){
+        const size_t before=cache.old.size();cache.Keep(key(n),other);
+        if(cache.old.size()>before)++turns;else need(before-cache.old.size()<=4,"a full generation leaves a few shapes at a time");
+        const auto* runs=cache.Find(key(0));need(runs&&*runs==mine,"a shape drawn every frame stays");most=std::max(most,cache.shapes.size()+cache.old.size());
+    }
+    need(turns==4&&most<2100&&!cache.Find(key(1)),"two generations at the most");
+}
 
 int main(){
-    try{check(false);check(true);texture();offset();dropped();straight();backdrop();flash();record();}
+    try{check(false);check(true);texture();offset();dropped();straight();backdrop();flash();record();kept();}
     catch(const std::exception& error){std::printf("FAIL: %s\n",error.what());return 1;}
     std::printf("wide layer: a line goes on from its own art, flat and dithered, with and without a nearer layer over its ends; "
                 "the window's offset does not outlive a pause in the builds; a dropped build's margins go with it; a short picture's soft side starts where it ends; a far backdrop's soft side is sharp and dimmed; "

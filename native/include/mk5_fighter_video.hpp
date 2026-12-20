@@ -115,6 +115,13 @@ class FighterCapture {
     bool valid_=false;
     FighterFrame frame_; // After Complete it holds the swapped-out frame, whose buffers the next Begin reuses.
     std::map<uint64_t,Layer> layers_;
+    // The buffers of the frames before, for the next (not state): a burst of 37 layers made and freed them all each frame,
+    // beside the 8x pictures' threads doing the same.
+    std::vector<std::vector<uint32_t>> spare_pixels_;std::vector<std::vector<Sample>> spare_samples_;
+    template<class T> static std::vector<T> Take(std::vector<std::vector<T>>& spare){
+        if(spare.empty())return {};
+        auto taken=std::move(spare.back());spare.pop_back();return taken;
+    }
     template<class A> friend void Fields(A& a,FighterCapture& c){a(c.width_,c.height_,c.rows_,c.valid_,c.frame_,c.layers_);}
 
     bool CanContribute(const Layer& layer,uint64_t order)const{
@@ -133,11 +140,13 @@ public:
     void Begin(unsigned width,unsigned height){
         width_=width;height_=height;rows_=0;valid_=true;
         const auto area=size_t(width)*height;
+        for(auto& layer:frame_.layers)spare_pixels_.push_back(std::move(layer.pixels));
         frame_.layers.clear();
         frame_.underlay.resize(area);
         frame_.backdrop.resize(area);
         frame_.opaque_order.resize(area);
         frame_.covered.assign(area,0);
+        for(auto& [order,layer]:layers_){layer.samples.clear();spare_samples_.push_back(std::move(layer.samples));}
         layers_.clear();
     }
 
@@ -162,11 +171,16 @@ public:
             frame_.opaque_order[dest+x]=enabled?surface.opaque_order_[index]:UINT64_MAX;
         }
         if(!enabled)return;
+        Layer* last=nullptr;uint64_t of=0;   // a draw's texels come one after another
         for(const auto& texel:layer_row.texels){
             int x=int((texel.x+stride-column)%stride);
             if(x>=int(stride)-fighter_margin)x-=int(stride);
             if(x>=int(width_)+fighter_margin)continue;
-            auto& layer=layers_.try_emplace(texel.order,Layer{x,x+1,y,y+1,{}}).first->second;
+            if(!last||of!=texel.order){
+                const auto [at,fresh]=layers_.try_emplace(of=texel.order);last=&at->second;
+                if(fresh)*last={x,x+1,y,y+1,Take(spare_samples_)};
+            }
+            auto& layer=*last;
             layer.left=std::min(layer.left,x);layer.right=std::max(layer.right,x+1);
             layer.bottom=y+1;
             layer.samples.push_back({x,y,0xff000000|(rgb(texel.pen)&0xffffff)});
@@ -197,8 +211,8 @@ public:
         for(const auto& [order,layer]:layers_){
             if(!CanContribute(layer,order))continue;
             const unsigned width=unsigned(layer.right-layer.left),height=layer.bottom-layer.top;
-            FighterLayer pose{layer.left,int(layer.top),width,height,true,
-                              std::vector<uint32_t>(size_t(width)*height),order};
+            FighterLayer pose{layer.left,int(layer.top),width,height,true,Take(spare_pixels_),order};
+            pose.pixels.assign(size_t(width)*height,0);
             for(const auto& p:layer.samples)
                 pose.pixels[size_t(p.y-layer.top)*width+unsigned(p.x-layer.left)]=p.rgb;
             frame_.layers.push_back(std::move(pose));

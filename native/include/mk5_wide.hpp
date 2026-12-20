@@ -242,8 +242,21 @@ inline void SetColumns(uint64_t* words,int a,int b){
 struct MeasureCache{
     struct Run{uint16_t row;int16_t a,b;bool operator==(const Run& o)const{return row==o.row&&a==o.a&&b==o.b;}};
     struct Hash{size_t operator()(const std::array<uint16_t,18>& r)const{uint64_t h=0xcbf29ce484222325ull;for(const uint16_t v:r)h=(h^v)*0x100000001b3ull;return size_t(h);}};
-    std::unordered_map<std::array<uint16_t,18>,std::vector<Run>,Hash> shapes;size_t runs=0;
-    static constexpr size_t kRuns=size_t(1)<<21;   // kept runs: past them the cache starts over
+    using Key=std::array<uint16_t,18>;
+    // Two generations: a full one is left to drain a few shapes at a time, and those still drawn move to the new one. Emptying
+    // it whole, with the stage measured again in that same frame, cost a frame of 35 to 42 ms every few minutes.
+    std::unordered_map<Key,std::vector<Run>,Hash> shapes,old;size_t runs=0;
+    static constexpr size_t kRuns=size_t(1)<<20;   // kept runs a generation
+    const std::vector<Run>* Find(const Key& key){
+        if(const auto it=shapes.find(key);it!=shapes.end())return &it->second;
+        const auto it=old.find(key);
+        return it==old.end()?nullptr:Keep(key,std::move(old.extract(it).mapped()));
+    }
+    const std::vector<Run>* Keep(const Key& key,std::vector<Run> made){
+        if(runs>kRuns){shapes.swap(old);shapes.clear();runs=0;}
+        for(int k=0;k<4&&!old.empty();++k)old.erase(old.begin());
+        runs+=made.size();return &(shapes[key]=std::move(made));
+    }
     static constexpr int kInside=8;                // columns a kept draw stays clear of the canvas's ends
 };
 // render(draw, put) gives the draw's pixels (put(index), index = row * width + column) and returns whether the board
@@ -264,8 +277,7 @@ template<class Render,class Seen> Band MeasureBand(uint16_t layer,const std::vec
         int x=draws[k][4]&0x3ff;if(x>=768)x-=1024;
         const bool keep=cache&&meant[k].first>=MeasureCache::kInside&&meant[k].second<=width-MeasureCache::kInside;
         auto key=draws[k];key[4]&=uint16_t(~0x3ffu);
-        const std::vector<MeasureCache::Run>* runs=nullptr;
-        if(keep)if(const auto it=cache->shapes.find(key);it!=cache->shapes.end())runs=&it->second;
+        const std::vector<MeasureCache::Run>* runs=keep?cache->Find(key):nullptr;
         if(!runs||verify){
             // The blitter gives a line's pixels one after another: they are gathered into runs (no division and no
             // store per pixel).
@@ -278,10 +290,7 @@ template<class Render,class Seen> Band MeasureBand(uint16_t layer,const std::vec
             });
             flush();
             if(runs&&made!=*runs)throw std::logic_error("mk5wide: a kept draw's runs differ from its render");
-            if(!runs&&keep&&drawn){
-                if(cache->runs>MeasureCache::kRuns){cache->shapes.clear();cache->runs=0;}
-                cache->runs+=made.size();runs=&(cache->shapes[key]=made);
-            }
+            if(!runs&&keep&&drawn)runs=cache->Keep(key,made);
             if(!runs)runs=&made;
         }
         for(const auto& r:*runs){

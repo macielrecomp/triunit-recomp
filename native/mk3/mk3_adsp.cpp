@@ -756,7 +756,7 @@ void Dcs8k::Run(const std::vector<HostEvent>& events, uint64_t horizon_ns, const
     auto run_to = [&](uint64_t target, const HostEvent* event) {
         bool slice_start = true;
         uint16_t turn_pc = 0xffff;
-        uint64_t turn_at = 0;
+        uint64_t turn_at = 0, turn_access = 0;
         unsigned rest = 0;
         bool have = false;
         const auto turns = [&](uint64_t turn) {
@@ -796,19 +796,20 @@ void Dcs8k::Run(const std::vector<HostEvent>& events, uint64_t horizon_ns, const
             if (slice_start) { have = false; turn_pc = 0xffff; wait_clean_ = false; }   // it synchronized or ate its slice
             else if (!event && !stop && !observe && pc < ppc_) {   // a backward transfer ends a turn of a loop
                 if (wait_turn_ && pc == wait_pc_) {
-                    if (!wait_clean_) { WaitState(wait_now_); wait_clean_ = wait_now_ == wait_state_; }
+                    if (!wait_clean_ && access_count_ == wait_access_) { WaitState(wait_now_); wait_clean_ = wait_now_ == wait_state_; }
                     if (wait_clean_) { turns(wait_turn_); rest = kWaitRest; }
                     else wait_turn_ = 0;
                 } else wait_clean_ = false;
                 if (rest) { --rest; have = false; turn_pc = 0xffff; }
                 else if (pc != turn_pc) { turn_pc = pc; have = false; }
-                else if (!have) { WaitState(wait_state_); have = true; wait_turn_ = 0; }
+                else if (access_count_ != turn_access) have = false;   // a turn that went to the bus is no wait: no state to compare
+                else if (!have) { WaitState(wait_state_); wait_access_ = access_count_; have = true; wait_turn_ = 0; }
                 else {
                     WaitState(wait_now_);
                     if (wait_now_ == wait_state_ && instructions > turn_at) { wait_pc_ = pc; wait_turn_ = instructions - turn_at; wait_clean_ = true; turns(wait_turn_); }
                     rest = kWaitRest; have = false; turn_pc = 0xffff;
                 }
-                turn_at = instructions;
+                turn_at = instructions; turn_access = access_count_;
             }
         }
     };

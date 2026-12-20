@@ -167,7 +167,7 @@ private:
     // nothing, its state on arrival and its length in instructions (0: none). wait_clean_: nothing from outside (a
     // timer, a host event, a loaded state) has touched the DSP since it last arrived in that state, so the next
     // arrival is in it too. Scratch of this session, not state.
-    uint64_t access_count_ = 0, wait_turn_ = 0;
+    uint64_t access_count_ = 0, wait_turn_ = 0, wait_access_ = 0;   // wait_access_: access_count_ in wait_state_
     bool wait_clean_ = false;
     uint16_t wait_pc_ = 0xffff;
     std::vector<uint8_t> wait_state_, wait_now_;
