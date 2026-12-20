@@ -321,10 +321,23 @@ void DarkSouls() {
     const auto stone = row(100, 0x0101, 122); Check(int(stone[197] >> 8 & 255) > int(stone[0] >> 8 & 255) + 20, "dark: the mouth lights the stone near it");
     Check(row(0, 0x0201, 60) != row(0, 0x0201, 60, -120) && row(0, 63, 10, -120) == std::vector<uint32_t>(400, Scanout::Rgb(0x294a)) && row(0, 63, 190) == std::vector<uint32_t>(400, Scanout::Rgb(0x294a)), "dark: no void over the arena above it, nor under its horizon");
 }
+// The Bridge: the flames and the panes' light move, the sun does not; the roofs stay dark before it, the clouds' same pens are sky.
+void DarkSun() {
+    using namespace mk3::dark; constexpr uint32_t kSky = 0xffc3bda0, kKey = 0xffc3d1f0, kPane = 0xffc3c1b0;
+    std::vector<uint16_t> palette(0x8000, 0x294a); std::vector<uint32_t> colours(0x8000, Scanout::Rgb(0x294a));
+    const auto slot = [&](unsigned s) -> uint32_t { return s == 0 ? kSky : s == 1 ? kKey : s == 2 ? kPane : 0; }; const auto rom = [&](uint32_t at) -> uint16_t { return slot(at == kSky ? 0 : at == kKey ? 1 : at == kPane ? 2 : 3) ? 64 : 0x294a; };
+    Stage s; s.mask = 1u << kBridge; const auto row = [&](uint32_t tick, uint16_t pen, int y, int camera = 400) { s.tick = tick; s.Read(slot, rom, palette, colours.data(), 1, camera, 0); std::vector<uint32_t> out; for (unsigned x = 0; x < 400; ++x) out.push_back(s.At(pen, s.narrow, x, unsigned(y))); return out; };
+    const auto apart = [](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) { int n = 0; for (size_t x = 0; x < a.size(); ++x) n += a[x] != b[x]; return n; };
+    const auto light = [](const std::vector<uint32_t>& r) { int64_t n = 0; for (const uint32_t c : r) n += int(c >> 16 & 255); return n; };
+    Check(apart(row(0, 1, 140), row(60, 1, 140)) > 150 && apart(row(0, 1, 82), row(60, 1, 82)) < 40 && apart(row(0, 1, 82), row(0, 1, 82, 300)) < 40, "dark: the flames move before a still sun");   // (sparks cross it)
+    Check((row(0, 1, 60)[259] >> 16 & 255) > 180 && light(row(0, 1, 120)) > 4 * light(row(0, 50, 120)) && apart(row(0, 1, 60), row(0, 50, 60)) < 3, "dark: a roof stays dark before the sky, a cloud's same pen is sky");
+    Check(apart(row(0, 0x0201, 100), row(60, 0x0201, 100)) > 150 && apart(row(0, 0x0200 | 50, 100), row(60, 0x0200 | 50, 100)) < 40, "dark: the flames' light in the panes, not on their leads");
+    Check(s.Replaces(mk5look23::Look::sunset) && !s.Replaces(mk5look23::Look::street), "dark: the Bridge's older look gives way");
+}
 }
 
 int main() {
-    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails(); DarkSiege(); DarkSouls();
+    Street(); Graveyard(); Opening(); Wide(); Dark(); DarkFades(); DarkSky(); DarkGlass(); DarkMoves(); DarkStorm(); DarkRails(); DarkSiege(); DarkSouls(); DarkSun();
     std::printf("{\"checks\":%d,\"failures\":%d,\"negatives\":%d,\"detected\":%d}\n", checks, failures, negatives, detected);
     return failures || detected != negatives;
 }

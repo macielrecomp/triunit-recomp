@@ -339,7 +339,8 @@ Arcade Original edition does not have it.
   Armory in iron and blood with crimson lava, the portal in deep indigo, the
   forest as a blood-red wood and the tomb in half-light; in Mortal Kombat 3 the
   subway with its rails in embers and blood on its walls, the
-  street under siege, a vortex and lightning over it and fire behind its windows, a sunset in dark wine, the graveyard under drifting
+  street under siege, a vortex and lightning over it and fire behind its windows, the
+  bridge before a giant blood sun, its horizon in flames, the graveyard under drifting
   storm clouds with the moon's light behind its tombs, the bank in graphite marble under its golden sconces, the
   rooftop in slate over a city sunk in cold mist, the balcony in cold mossy
   stone lit only by its torches, the soul chamber with rising souls and green

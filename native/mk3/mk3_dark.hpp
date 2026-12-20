@@ -19,10 +19,10 @@
 
 namespace mk3::dark {
 using mk5look23::Bits;
-enum Arena : uint8_t { kSubway = 0, kStreet, kBank = 2, kRooftop = 3, kBalcony = 4, kSoul = 6, kBelltower = 7, kTemple = 8, kGraveyard = 9, kPit = 10 };
-enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kTorches, kBellWall, kBellPosts, kBellPillars, kTempleFires, kCandles, kGlare, kFume, kRise, kBrink, kClouds, kHalo, kPool, kCones, kBleed, kBleedPost, kFog, kCoals, kRails, kWhirl, kWhirlCloud, kWhirlEye, kWhirlFar, kBolts, kDusk, kWarm, kPanes, kFlames, kCityFire, kPuddle, kMagma, kFork, kLavaLight, kThorns,   // the tables of light by place (Field)
-                      kNight, kShaft, kRim, kStained, kRays, kBreath, kLamps,   // pictures: what is drawn behind the scenery, or a light with a colour of its own (a rule's wash)
-                      kMade = kLamps, kSmoke, kSparks, kGlowing, kLights };   // made each frame (Stage::Compose): a table, and three pictures (a wash, or a sky)
+enum Arena : uint8_t { kSubway = 0, kStreet, kBank = 2, kRooftop = 3, kBalcony = 4, kBridge = 5, kSoul = 6, kBelltower = 7, kTemple = 8, kGraveyard = 9, kPit = 10 };
+enum Lamp : uint8_t { kSconces, kHaze, kFoot, kSlab, kTorches, kBellWall, kBellPosts, kBellPillars, kTempleFires, kCandles, kGlare, kFume, kRise, kBrink, kClouds, kHalo, kPool, kCones, kBleed, kBleedPost, kFog, kCoals, kRails, kWhirl, kWhirlCloud, kWhirlEye, kWhirlFar, kBolts, kDusk, kWarm, kPanes, kFlames, kCityFire, kPuddle, kMagma, kFork, kLavaLight, kThorns, kBurn, kReflect, kAfterglow, kSide,   // the tables of light by place (Field)
+                      kNight, kShaft, kRim, kStained, kRays, kBreath, kSunset, kLamps,   // pictures: what is drawn behind the scenery, or a light with a colour of its own (a rule's wash)
+                      kMade = kLamps, kSmoke, kSparks, kGlowing, kShade, kLights };   // made each frame (Stage::Compose): a table, and four pictures (a wash, or a sky)
 struct Grade { float sat, gain, r, g, b; };   // the sheets' grade(): the colour's saturation, then its gain by channel
 struct Stop { float l, r, g, b; };            // the sheets' tone(): a colour by the pen's brightness at full light
 using Tone = std::array<Stop, 5>;
@@ -42,7 +42,7 @@ struct Key { uint8_t arena; uint32_t palette; };
 // counts from that one's 0, kPassage rows up (19/12: the same in the three), and a jump there never reaches -Field::kAbove.
 inline constexpr uint8_t kPassages[][2] = {{0, 1}, {kBank, kRooftop}, {kSoul, kBalcony}};
 inline constexpr int kPassage = 343;
-inline constexpr Key kKeys[] = {{kSubway, 0xffc32a30}, {kStreet, 0xffc39440}, {kBank, 0xffc36920}, {kRooftop, 0xffc2de30}, {kBalcony, 0xffc4f230}, {kSoul, 0xffc35390}, {kBelltower, 0xffc3fe70}, {kTemple, 0xffc42c60}, {kGraveyard, 0xffcc9710}, {kPit, 0xffc49280}};
+inline constexpr Key kKeys[] = {{kSubway, 0xffc32a30}, {kStreet, 0xffc39440}, {kBank, 0xffc36920}, {kRooftop, 0xffc2de30}, {kBalcony, 0xffc4f230}, {kBridge, 0xffc3d1f0}, {kSoul, 0xffc35390}, {kBelltower, 0xffc3fe70}, {kTemple, 0xffc42c60}, {kGraveyard, 0xffcc9710}, {kPit, 0xffc49280}};
 // The Bank, A: graphite marble, the sconces' gold.
 inline constexpr uint64_t kFlame = Bits({44, 45, 48, 49, 50});
 inline constexpr Grade kGraphite{.3f, .5f, .94f, .98f, 1.08f}, kBankFloor{.3f, .82f, .95f, .98f, 1.06f}, kBankCity{.8f, .68f, 1, 1, 1},
@@ -89,6 +89,12 @@ constexpr Rule Ablaze(uint32_t palette) { return {kStreet, palette, 0, kBurning,
 inline constexpr Grade kBone{.45f, .5f, 1, .9f, .9f}, kLavaLit{1, .7f, 1.7f, .5f, .2f}, kBreathing{1.25f, 1.3f, .85f, 1.15f, .85f};
 inline constexpr Tone kHorizon{{{0, 26, 4, 2}, {90, 190, 56, 10}, {255, 255, 216, 120}, {256, 255, 216, 120}, {257, 255, 216, 120}}};
 constexpr Rule Haunted(uint32_t palette) { return {kSoul, palette, 0, kBone, kLavaLit, kLavaLight, nullptr, 0, nullptr, 0, kBreath, -1}; }
+// The Bridge, C: a giant sun of blood, the horizon in flames, their light in the glass, sparks.
+inline constexpr uint64_t kRoofs = Bits({42, 43, 44, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 58, 59, 61, 62}),   // the sky palette's dark pens: what stands before the sky, low in it
+                          kLeads = Bits({42, 44, 45, 49, 50, 51, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62});   // the glass wall's, between its panes
+inline constexpr Tone kAgainst{{{0, 8, 1, 2}, {255, 70, 12, 10}, {256, 70, 12, 10}, {257, 70, 12, 10}, {258, 70, 12, 10}}}, kPaneRed{{{0, 8, 1, 2}, {60, 70, 12, 6}, {255, 240, 120, 70}, {256, 240, 120, 70}, {257, 240, 120, 70}}};
+constexpr Rule Sunlit(uint32_t palette, Grade base = {.3f, .52f, 1.06f, .92f, .92f}, Grade light = kNone, Lamp lamp = kSconces) { return {kBridge, palette, 0, base, light, lamp, nullptr, 0, nullptr, 0, kSparks}; }
+inline constexpr Grade kGirder{.3f, .52f, 1.06f, .92f, .92f}, kGirderLit{1, .4f, 1.3f, .35f, .15f}, kHouses{.3f, .36f, 1.1f, .8f, .8f}, kHousesLit{1, .75f, 1.7f, .4f, .16f};
 inline constexpr Rule kRules[] = {   // a palette's rules adjacent, the first that holds an index wins
     Sooty(0xffc32a30, kSmoke), Sooty(0xffc30bb0, kSmoke), Sooty(0xffc307a0), Sooty(0xffc30fc0), Sooty(0xffc32100), Sooty(0xffcc6ce0), Sooty(0xffc32620), Sooty(0xffc313c0),
     Sooty(0xffcc64c0), Sooty(0xffcc68d0), Sooty(0xffc317d0), Sooty(0xffcc70f0), Sooty(0xffcc5b90), Sooty(0xffcc60b0), Sooty(0xffc32e40), Sooty(0xffc31cf0),
@@ -123,6 +129,12 @@ inline constexpr Rule kRules[] = {   // a palette's rules adjacent, the first th
     {kBalcony, 0xffc4fa50, 0, kMoss, kTorch, kTorches}, {kBalcony, 0xff9233c0, 0, {.35f, .92f, .86f, 1, 1.04f}, kTorch, kTorches},
     {kBalcony, 0xffcc9100, 0, {1, 1, 1.2f, 1, .85f}, kNone}, {kBalcony, 0xffc501c0, 0, {1, 1, 1.2f, 1, .85f}, kNone}, {kBalcony, 0xffc4dba0, 0, {1.1f, 1.25f, 1, 1, 1}, kNone},
     {kBalcony, 0xffc4e7b0, 0, {1.2f, .95f, .8f, 1.1f, .8f}, kNone}, {kBalcony, 0xffc4d8d0, 0, kHall, kNone}, {kBalcony, 0xffc4fe60, 0, kHall, kNone},
+    {kBridge, kClear, kOpen, kSame, kNone, kSmoke}, {kBridge, kClear, 0, kSame, kNone},
+    {kBridge, 0xffc3bda0, kRoofs, kNone, kNone, kSconces, &kAgainst, 0, nullptr, 0, kShade, 0, true}, {kBridge, 0xffc3bda0, 0, kSame, kNone, kSmoke},
+    {kBridge, 0xffc3c1b0, kLeads, kNone, kNone, kSconces, &kPaneRed, 0, nullptr, 0, kSparks}, {kBridge, 0xffc3c1b0, 0, kNone, kNone, kSconces, &kPaneRed, 0, nullptr, 0, kGlowing},
+    Sunlit(0xffc3c5c0, kHouses, kHousesLit, kAfterglow), Sunlit(0xffc3c9d0, kHouses, kHousesLit, kAfterglow), Sunlit(0xff9220d0, {.2f, .88f, 1, .96f, 1}, {1, .6f, 1.8f, .42f, .2f}, kAfterglow),
+    Sunlit(0xffc3e990, kGirder, kGirderLit, kSide), Sunlit(0xffc3ed90, kGirder, kGirderLit, kSide), Sunlit(0xffc3f5b0, kGirder, kGirderLit, kSide),
+    Sunlit(0xffc3f1a0), Sunlit(0xffc3d1f0), Sunlit(0xffc3d600), Sunlit(0xffc3cde0), Sunlit(0xffc3da10), Sunlit(0xffc3de20), Sunlit(0xffc3e580), Sunlit(0xffc3e170), Sunlit(0xffcc9f30),
     {kSoul, kClear, kOpen, kSame, kNone, kSmoke}, {kSoul, kClear, 0, kSame, kNone},
     Haunted(0xffc35390), Haunted(0xffc34c30), Haunted(0xffc33bf0), Haunted(0xffc34410), Haunted(0xffc337e0), Haunted(0xffc34820),
     {kSoul, 0xffc35040, 0, kBone, kLavaLit, kLavaLight, nullptr, 0, nullptr, 0, kSparks}, {kSoul, 0xffc333d0, 0, kNone, kNone, kSconces, &kHorizon},
@@ -178,7 +190,7 @@ public:
         static constexpr Start kStarts[] = {{4, 8517322375825454835ull, 5722368736861632356ull, 15085204465990324908ull, 12172579930492415065ull}, {3, 17549235812328738701ull, 12103184833025431703ull, 12034810169469137754ull, 3375601353159786015ull},
             {8, 17233682529384853067ull, 14661264504321363931ull, 3296219516337109775ull, 3493541976942057517ull}, {5, 16501402138779226499ull, 15669071083784695790ull, 12641458522751153316ull, 5693125502614643533ull}, {14, 7075001870509190071ull, 17430068480078183258ull, 11416800593474760065ull, 14309617161275319821ull},
             {1, 11266678384032970092ull, 3057519113565879422ull, 10532497697318238357ull, 11644153290110833531ull}, {2, 7576205432023074716ull, 3035966128325428172ull, 6606229073310526373ull, 15108749501222411247ull}, {6, 18008164132537155628ull, 153643967836267036ull, 2603883371337256194ull, 14504933606422033771ull},
-            {7, 11316117344166709393ull, 11160554683178229816ull, 14156248039698386623ull, 7388295216453704025ull}, {9, 6665981682204938311ull, 86915659917957071ull, 2583144820526236504ull, 1075227266478823899ull}, {12, 15602789394112044972ull, 7836652460388442489ull, 7675827246293940359ull, 4875823745977988523ull}};
+            {7, 11316117344166709393ull, 11160554683178229816ull, 14156248039698386623ull, 7388295216453704025ull}, {9, 6665981682204938311ull, 86915659917957071ull, 2583144820526236504ull, 1075227266478823899ull}, {11, 7710392338900243704ull, 12230647357394389358ull, 430282914771530179ull, 12682161369169425227ull}, {12, 15602789394112044972ull, 7836652460388442489ull, 7675827246293940359ull, 4875823745977988523ull}};
         const Start& s = *std::find_if(std::begin(kStarts), std::end(kStarts) - 1, [&](const Start& q) { return q.seed == seed; });
         state = Wide(s.high) << 64 | s.low; add = Wide(s.add_high) << 64 | s.add_low;
     }
@@ -254,7 +266,7 @@ inline Field Bleed(float pace, float at, std::initializer_list<std::array<float,
 }
 // The Street: its vortex's eye, the flames' rows before they repeat, and the windows on the houses' plane.
 constexpr float kEye = 277;
-constexpr int kFlameRows = 266;
+constexpr int kFlameRows = 266, kGlassRows = 273;
 inline constexpr float kPaneAt[][2] = {{157, 169}, {201, 214}, {246, 261}, {623, 637}, {669, 682}, {714, 727}, {108, 116}, {767, 775}, {852, 860}};
 // Three strikes of lightning, each `stripe` columns on: 0..140 the glow round a bolt, over that the bolt itself.
 struct Strike { unsigned of, seed; float x; };
@@ -280,6 +292,19 @@ inline Field Bolts(Arena arena, float pace, int stripe, float end_, std::initial
 }
 inline Field MakeLamp(unsigned lamp) {
     if (lamp == kBolts) return Bolts(kStreet, 0, 534, 100, {{0, 12, kEye + 74}, {1, 7, kEye - 96}, {2, 9, kEye + 22}});
+    constexpr float kSunX = 326, kSunY = 82, kSun = 58;   // the Bridge's sun, its radius
+    if (lamp == kSunset) { const Noise clouds(7), face(9); return {kBridge, 0, 0, [&](float x, float y) -> uint32_t {
+        if (y >= 145) return 0;
+        constexpr Stop kSky[] = {{0, 9, 1, 5}, {.45f, 44, 4, 12}, {.8f, 92, 12, 12}, {1, 150, 40, 14}}, kFace[] = {{0, 196, 14, 10}, {.5f, 250, 62, 22}, {1, 255, 168, 62}};
+        const auto along = [](const auto& stops, float l) { size_t k = 0; while (k + 2 < std::size(stops) && l > stops[k + 1].l) ++k; const Stop &a = stops[k], &b = stops[k + 1]; const float u = std::clamp((l - a.l) / (b.l - a.l), 0.f, 1.f); return Stop{l, a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u}; };
+        const float d = std::hypot(x - kSunX, y - kSunY), disc = std::clamp((kSun - d) / 1.5f, 0.f, 1.f), cloud = .55f + .85f * clouds(x / 80 + 19.6f, y / 13), glow = .5f * std::exp(-std::max(0.f, d - kSun) / 34);
+        const float band = (y > kSunY + 8 && std::sin((y - kSunY) * .62f) > .45f + .004f * (kSunY + 40 - y) ? .55f : 1.f) * (.82f + .36f * face(x / 14 + 57.7143f, y / 7)); const Stop s = along(kSky, y / 144), f = along(kFace, (y - kSunY + kSun) / (2 * kSun));
+        const auto c = [&](float Stop::*q, float g) { return std::min(255.f, (s.*q * cloud + g * glow) * (1 - disc) + std::min(255.f, f.*q * band) * disc); };
+        return 0xff000000u | mk5look::Pack(c(&Stop::r, 255), c(&Stop::g, 60), c(&Stop::b, 20)); }}; }
+    if (lamp == kBurn) { const Noise noise(5); return {kBridge, 0, 0, [&](float x, float y) { return noise(x / 8 + 86, y / 14, 4, kFlameRows / 14); }}; }
+    if (lamp == kReflect) { const Noise noise(11); return {kBridge, .096f, 368, [&](float x, float y) { return noise(x / 10, y / 13, 4, kGlassRows / 13); }}; }   // (on the glass wall's plane: on the world's, as the sheet's, it would run along it)
+    if (lamp == kAfterglow) return {kBridge, 0, 0, [](float x, float y) { return y < 204 ? std::clamp(1 - std::abs(x - kSunX) / 330, 0.f, 1.f) * std::clamp((y - 40) / 100, .25f, 1.f) : Glow(x, y, kSunX, 206, 150, 15); }};
+    if (lamp == kSide) return {kBridge, 0, 0, [](float x, float y) { return std::clamp(1 - std::abs(x - kSunX) / 330, 0.f, 1.f) * std::clamp((146 - y) / 36, 0.f, 1.f); }};   // (gone at the wall's top: the pillars' palette has some of the wall too, a seam in the sheet)
     if (lamp == kFork) return Bolts(kSoul, .099f, kArches, 132, {{0, 3, 178}, {0, 8, 438}, {1, 1, 72}, {1, 6, 330}, {2, 2, 222}, {2, 14, 486}});   // in the far wall's arches
     if (lamp == kMagma) { const Noise noise(6); return {kSoul, .099f, float(kFogDrift), [&](float x, float y) { return y > 175 ? 0 : noise((x - kFogDrift + 367) / 18, y / 5); }}; }   // (the far wall's plane: on the world's, as the sheet's, it would run past it)
     if (lamp == kLavaLight) return {kSoul, 0, 0, [](float, float y) { return y < 212 ? std::pow(std::clamp((y - 70) / 100, 0.f, 1.f), 1.5f) : std::exp(-(y - 212) / 9); }};
@@ -426,7 +451,7 @@ struct Stage {
             wide.column[k] = std::clamp(f.Column(shown), 0, f.width - Field::kSpan); narrow.column[k] = std::clamp(f.Column(camera_x) + 67, 0, f.width - Field::kSpan);
             apart |= f.pace != 0 ? wide.column[k] + 67 != narrow.column[k] : f.arena == kGraveyard && shown != camera_x;   // (its sky stands still: one pen of it, two columns)
         }
-        for (const int of : {kSubway, kStreet, kBelltower, kTemple, kPit, kGraveyard, kSoul}) if (arenas >> of & 1) Compose({camera_x, top[of == kSubway ? kFog : of == kStreet ? kWhirl : of == kTemple ? kCandles : of == kPit ? kRise : of == kGraveyard ? kHalo : of == kSoul ? kMagma : kBellWall], int(blank), int(apart), of, Moves(of) ? int(tick) : 0});
+        for (const int of : {kSubway, kStreet, kBelltower, kTemple, kPit, kGraveyard, kSoul, kBridge}) if (arenas >> of & 1) Compose({camera_x, top[of == kSubway ? kFog : of == kStreet ? kWhirl : of == kTemple ? kCandles : of == kPit ? kRise : of == kGraveyard ? kHalo : of == kSoul ? kMagma : of == kBridge ? kBurn : kBellWall], int(blank), int(apart), of, Moves(of) ? int(tick) : 0});
         glass = -1;
         if (arenas >> kTemple & 1 && !blank) {
             for (unsigned s = 0; s < now.size(); ++s) if (now[s] == kGlass) glass = int(s);
@@ -470,7 +495,7 @@ struct Stage {
     }
     // What each arena makes of its tables: where the camera stands, how far down, no arena on the screen, the two views apart, which, when.
     static constexpr int kStride = 2 * Field::kSpan;
-    static constexpr bool Moves(int arena) { return arena >= kGraveyard || arena <= kStreet || arena == kSoul; }
+    static constexpr bool Moves(int arena) { return arena >= kGraveyard || arena <= kStreet || arena == kSoul || arena == kBridge; }
     void Compose(const std::array<int, 6>& at) {
         for (unsigned k = kMade; k < kLights; ++k) { width[k] = kStride; top[k] = 0; wide.column[k] = 0; narrow.column[k] = apart ? Field::kSpan : 67; }
         if (made.empty()) made.resize(size_t(kStride) * 254);
@@ -481,13 +506,14 @@ struct Stage {
         if (at[2]) { std::fill(made.begin(), made.end(), uint8_t(0)); return; }   // no arena: the pit under the tower
         for (const View* v : {&wide, &narrow}) if (v == &wide || apart) {
             const size_t from = v == &wide ? 0 : Field::kSpan;
-            for (int y = 0; y < 254; ++y) if (uint8_t* const to = &made[size_t(y) * kStride + from]; at[4] == kBelltower) Moonlight(*v, y, to); else if (at[4] == kTemple) Fires(*v, y, to); else if (uint32_t* const sky = &drawn[size_t(y) * kStride + from]; at[4] == kPit) Below(*v, y, to, sky); else if (at[4] == kSubway) Inferno(*v, y, to, sky, sky + made.size()); else if (at[4] == kStreet) Vortex(*v, y, to, sky); else if (at[4] == kSoul) Void(*v, y, sky); else Storm(*v, y, sky);
+            for (int y = 0; y < 254; ++y) if (uint8_t* const to = &made[size_t(y) * kStride + from]; at[4] == kBelltower) Moonlight(*v, y, to); else if (at[4] == kTemple) Fires(*v, y, to); else if (uint32_t* const sky = &drawn[size_t(y) * kStride + from]; at[4] == kPit) Below(*v, y, to, sky); else if (at[4] == kSubway) Inferno(*v, y, to, sky, sky + made.size()); else if (at[4] == kStreet) Vortex(*v, y, to, sky); else if (at[4] == kSoul) Void(*v, y, sky); else if (at[4] == kBridge) Horizon(*v, y, sky); else Storm(*v, y, sky);
         }
         if (at[4] == kSoul) Souls(at[0], at[1] - Field::kAbove);
+        if (at[4] == kBridge) Sparks(8, 240, 0, 200, .5f, 0xd97f33, {kSmoke, kSparks, kGlowing, kShade}, at[0], at[1] - Field::kAbove);
         if (at[4] == kStreet) Sparks(4, 260, 0, 200, .6f, 0xd9772a, {kSmoke, kSparks, kGlowing}, at[0], at[1] - Field::kAbove);
         if (at[4] == kSubway) Sparks(2, 150, 60, 215, 1, 0xcc7830, {kSmoke, kSparks}, at[0], at[1] - Field::kAbove);
         if (at[4] == kPit) {
-            std::fill(drawn.begin() + std::ptrdiff_t(made.size()), drawn.end(), 0u);
+            std::fill(drawn.begin() + std::ptrdiff_t(made.size()), drawn.begin() + std::ptrdiff_t(2 * made.size()), 0u);
             Sparks(3, 300, 30, 250, .5f, 0xe69036, {kSmoke, kSparks}, at[0], at[1] - Field::kAbove);
         }
     }
@@ -521,13 +547,19 @@ struct Stage {
         const uint8_t *const cone = Along(v, kCones, unsigned(y)), *const fog = Along(v, kFog, unsigned(y)) - std::max(1, turn), *const blood = Along(v, kBleed, unsigned(y)), *const post = Along(v, kBleedPost, unsigned(y));
         const int rise = row >= 172 ? 0 : int(255 * std::pow(std::clamp(float(row - 40) / 150, 0.f, 1.f), 1.6f)); const bool floor = row > 150;
         const float hot = floor ? std::max(0.f, .7f * std::exp(-float(row - 203) / 16) - 1) : 0; const int red = int(178 * hot), green = int(21 * hot), blue = int(8 * hot);
-        for (int x = 0; x < Field::kSpan; ++x) {
-            const uint32_t f = uint32_t(fog[x] * (256 - part) + fog[x - next] * part) >> 8, c = cone[x], c1 = floor ? c * 110 >> 8 : c * 4 >> 8; to[x] = uint8_t(std::min(255, rise + int(floor ? 0 : c * 126 >> 8)));
-            const auto over = [&](uint32_t b, uint32_t r, uint32_t g, uint32_t l) {   // the smoke over the blood, each a colour over what is under it
-                const uint32_t k = 256 - f, a = 255 - ((255 - b) * k >> 8); return a << 24 | std::min(255u, (92 * b >> 8) * k / 256 + (150 * f >> 8) + r) << 16 | std::min(255u, (2 * b >> 8) + (44 * f >> 8) + g) << 8 | std::min(255u, (4 * b >> 8) + (26 * f >> 8) + l); };
-            wall[x] = floor ? over(0, uint32_t(red) + c1, uint32_t(green) + c1 * 190 / 255, uint32_t(blue) + c1 * 150 / 255) : over(blood[x], c1, c * 12 >> 8, c * 14 >> 8);
-            rest[x] = over(post[x], 0, floor ? 0 : c * 12 >> 8, floor ? 0 : c * 14 >> 8);
+        const uint8_t* const beside = fog - next;
+        const auto over = [](uint32_t f, uint32_t b, uint32_t r, uint32_t g, uint32_t l) {   // the smoke over the blood, each a colour over what is under it
+            const uint32_t k = 256 - f, a = 255 - ((255 - b) * k >> 8); return a << 24 | std::min(255u, ((92 * b >> 8) * k >> 8) + (150 * f >> 8) + r) << 16 | std::min(255u, (2 * b >> 8) + (44 * f >> 8) + g) << 8 | std::min(255u, (4 * b >> 8) + (26 * f >> 8) + l); };
+        const auto smoke = [&](int x) { return uint32_t(fog[x] * (256 - part) + beside[x] * part) >> 8; };
+        if (floor) {
+            for (int x = 0; x < Field::kSpan; ++x) to[x] = uint8_t(rise);
+            for (int x = 0; x < Field::kSpan; ++x) { const uint32_t c = cone[x] * 110u >> 8; wall[x] = over(smoke(x), 0, uint32_t(red) + c, uint32_t(green) + c * 190 / 255, uint32_t(blue) + c * 150 / 255); }
+            for (int x = 0; x < Field::kSpan; ++x) rest[x] = over(smoke(x), post[x], 0, 0, 0);
+            return;
         }
+        for (int x = 0; x < Field::kSpan; ++x) { const int l = rise + (cone[x] * 126 >> 8); to[x] = uint8_t(l > 255 ? 255 : l); }
+        for (int x = 0; x < Field::kSpan; ++x) { const uint32_t c = cone[x]; wall[x] = over(smoke(x), blood[x], c * 4 >> 8, c * 12 >> 8, c * 14 >> 8); }
+        for (int x = 0; x < Field::kSpan; ++x) { const uint32_t c = cone[x]; rest[x] = over(smoke(x), post[x], 0, c * 12 >> 8, c * 14 >> 8); }
     }
     // The Street: the vortex turning, lightning now and then, the fire behind the windows and its light on the houses.
     void Vortex(const View& v, int y, uint8_t* __restrict to, uint32_t* __restrict sky) const {
@@ -547,28 +579,54 @@ struct Stage {
         const int since = int(tick % 290); const float flash = since < 3 ? 1.f : since < 7 ? .35f : since < 11 ? .9f : since < 40 ? .02f * float(40 - since) : 0.f;
         const uint8_t *const turn = Along(v, kWhirl, unsigned(y)), *const cloud = Along(v, kWhirlCloud, unsigned(y)), *const eye = Along(v, kWhirlEye, unsigned(y)), *const reach = Along(v, kWhirlFar, unsigned(y)), *const bolt = Along(v, kBolts, unsigned(y)) - 1068 + 534 * int(tick / 290 % 3);
         const float low = std::clamp(float(row - 60) / 60, 0.f, 1.f); const unsigned gone = unsigned(tick * 3 / 10);
+        std::array<float, Field::kSpan> arm, red, green, blue, glow, halo, core;
+        for (int x = 0; x < Field::kSpan; ++x) arm[size_t(x)] = kArm[(turn[x] + gone) & 255];
+        for (int x = 0; x < Field::kSpan; ++x) { const float a = (arm[size_t(x)] + float(cloud[x]) * (.55f / 255)) * 1.5f, b = a < 0 ? 0 : a; arm[size_t(x)] = (b > 1 ? 1 : b) * float(reach[x]); }
+        for (int x = 0; x < Field::kSpan; ++x) { const auto& c = kBlood[size_t(arm[size_t(x)])]; red[size_t(x)] = c[0]; green[size_t(x)] = c[1]; blue[size_t(x)] = c[2]; }
         for (int x = 0; x < Field::kSpan; ++x) {
-            const float arm = std::clamp((kArm[(turn[x] + gone) & 255] + float(cloud[x]) * (.55f / 255)) * 1.5f, 0.f, 1.f), g = float(eye[x]) * (.5f / 255), halo = flash * (.12f + std::min(1.f, float(bolt[x]) / 140) * .55f), core = flash * std::max(0.f, float(bolt[x]) - 140) / 115;
-            const auto& c = kBlood[size_t(arm * float(reach[x]))]; const auto sum = [&](float a, float e, float l, float h, float k) { return std::min(255.f, a + e * g + l * low * low + h * halo + k * core); };
-            sky[x] = 0xff000000u | mk5look::Pack(sum(c[0], 150, 130, 255, 255), sum(c[1], 40, 38, 120, 236), sum(c[2], 16, 8, 110, 226));
+            const float h = float(bolt[x]) / 140, k = float(bolt[x]) - 140; const size_t q = size_t(x);
+            glow[q] = float(eye[x]) * (.5f / 255); halo[q] = flash * (.12f + (h > 1 ? 1 : h) * .55f); core[q] = flash * (k < 0 ? 0 : k) / 115;
+        }
+        for (int x = 0; x < Field::kSpan; ++x) {
+            const size_t q = size_t(x); const auto sum = [&](float a, float e, float l, float h, float k) { const float c = a + e * glow[q] + l * low * low + h * halo[q] + k * core[q]; return uint32_t(int((c > 255 ? 255 : c) + .5f)); };
+            sky[x] = 0xff000000u | sum(red[q], 150, 130, 255, 255) << 16 | sum(green[q], 40, 38, 120, 236) << 8 | sum(blue[q], 16, 8, 110, 226);
+        }
+    }
+    // The Bridge's sky: the sun, the flames climbing before it, and their light on the glass wall; `shade`: the sky's dark pens' (cloud high up, a roof low down).
+    void Horizon(const View& v, int y, uint32_t* __restrict sky) const {
+        static const auto kFire = [] { std::array<std::array<uint32_t, 256>, 2> t{};   // the flames, and their light on the panes (.8 of it)
+            for (int i = 0; i < 256; ++i) { const float l = float(i) / 255, a = std::min(1.f, l * 2), b = std::max(0.f, l * 2 - 1), c = std::min(1.f, l / .6f), d = std::max(0.f, (l - .6f) / .4f);
+                t[0][size_t(i)] = mk5look::Pack(160 * a + 95 * b, 50 * a + 150 * b, 6 * a + 84 * b); t[1][size_t(i)] = mk5look::Pack(136 * c + 68 * d, 36.8f * c + 99.2f * d, 6.4f * c + 41.6f * d); } return t; }();
+        const int row = y + top[kBurn] - Field::kAbove; uint32_t *const sparks = sky + made.size(), *const panes = sparks + made.size(), *const shade = panes + made.size();
+        std::fill_n(sparks, Field::kSpan, 0u); std::fill_n(panes, Field::kSpan, 0u); std::fill_n(shade, Field::kSpan, 0u); if (row >= 146) { std::fill_n(sky, Field::kSpan, 0u); return; }
+        const auto along = [&](Lamp k, int rows, uint32_t climbed) { return light[k] + size_t((row + Field::kAbove + int(climbed % unsigned(rows)) + rows) % rows) * size_t(width[k]) + size_t(v.column[k]); };
+        const uint8_t *const burn = along(kBurn, kFlameRows, tick / 2), *const glass = along(kReflect, kGlassRows, tick / 3); const uint32_t* const sun = reinterpret_cast<const uint32_t*>(Along(v, kSunset, unsigned(y)));
+        const float low = std::clamp(float(row - 104) / 40, 0.f, 1.f) - 1.12f, strong = std::clamp(float(row + 30) / 150, 0.f, 1.f);
+        for (int x = 0; x < Field::kSpan; ++x) {
+            const float f = row > 100 ? std::clamp((float(burn[x]) * (1.2f / 255) + low) * 2.4f, 0.f, 1.f) : 0, g = std::clamp(float(glass[x]) * (1.5f / 255) - .35f, 0.f, 1.f) * strong;
+            sky[x] = 0xff000000u | (f > 0 ? mk5look23::Add(sun[x], kFire[0][size_t(f * 255)]) : sun[x]); panes[x] = kFire[1][size_t(g * 255)]; if (row <= 82) shade[x] = sky[x];
         }
     }
     // The Soul Chamber's void: lava on its horizon, lightning now and then, its green haze after it; `walls`: that haze and the mouth's breath on the far wall.
-    void Void(const View& v, int y, uint32_t* __restrict sky) const {
+    std::array<std::array<uint32_t, 256>, 2> strike{};   // the frame's: the haze by the bolt's byte, the bolt
+    void Void(const View& v, int y, uint32_t* __restrict sky) {
         static const auto kLava = [] { std::array<uint32_t, 256> t{}; constexpr Stop kStops[] = {{0, 4, 8, 8}, {.58f, 14, 10, 8}, {.74f, 84, 18, 6}, {.88f, 214, 66, 10}, {1, 255, 178, 60}};
             for (int i = 0; i < 256; ++i) { const float l = float(i) / 255; int k = 0; while (k < 3 && l > kStops[k + 1].l) ++k; const Stop &a = kStops[k], &b = kStops[k + 1]; const float u = (l - a.l) / (b.l - a.l); t[size_t(i)] = 0xff000000u | mk5look::Pack(a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u); } return t; }();
+        const int since = int(tick % 170);
+        if (!y) for (int b = 0; b < 256; ++b) {
+            const float flash = since < 3 ? 1.f : since < 7 ? .35f : since < 11 ? .9f : since < 45 ? .9f * float(45 - since) / 34 : 0.f, haze = std::max(flash, since < 11 ? 0.f : .9f * float(170 - since) / 159) * .45f / 140;
+            const float h = haze * float(std::min(b, 140)), c = flash * float(std::max(0, b - 140)) / 115; strike[0][size_t(b)] = mk5look::Pack(60 * h, 255 * h, 110 * h); strike[1][size_t(b)] = mk5look::Pack(225 * c, 255 * c, 230 * c);
+        }
         const int row = y + top[kMagma] - Field::kAbove; uint32_t* const walls = sky + made.size();
         if (row >= 175 || row < -90) { std::fill_n(sky, Field::kSpan, 0u); std::fill_n(walls, Field::kSpan, 0u); return; }   // (an uppercut's passage: the arena above it)
-        const int gone = int(tick / 4 % unsigned(2 * kFogDrift)), part = int(tick % 4) * 64, turn = gone < kFogDrift ? gone : 2 * kFogDrift - 1 - gone, next = gone < kFogDrift ? 1 : -1, since = int(tick % 170);
-        const float flash = since < 3 ? 1.f : since < 7 ? .35f : since < 11 ? .9f : since < 45 ? .9f * float(45 - since) / 34 : 0.f, haze = std::max(flash, since < 11 ? 0.f : .9f * float(170 - since) / 159) * .45f / 140;
+        const int gone = int(tick / 4 % unsigned(2 * kFogDrift)), part = int(tick % 4) * 64, turn = gone < kFogDrift ? gone : 2 * kFogDrift - 1 - gone, next = gone < kFogDrift ? 1 : -1;
         const uint8_t *const magma = Along(v, kMagma, unsigned(y)) - std::max(1, turn), *const bolt = Along(v, kFork, unsigned(y)) - 2 * kArches + kArches * int(tick / 170 % 3);
         const uint32_t* const breath = reinterpret_cast<const uint32_t*>(Along(v, kBreath, unsigned(y)));
         for (int x = 0; x < Field::kSpan; ++x) {
             const int t = row * 255 / 171 + ((magma[x] * (256 - part) + magma[x - next] * part) * 36 >> 16) - 18; const uint32_t b = breath[x];
             sky[x] = kLava[size_t(std::clamp(t, 0, 255))]; walls[x] = ((b & 0xff00ff) * 75 >> 8 & 0xff00ff) | ((b & 0xff00) * 75 >> 8 & 0xff00);   // (75: the far wall's brightness, of 256 for 123)
             if (!bolt[x]) continue;
-            const float h = haze * float(std::min<int>(bolt[x], 140)), c = flash * float(std::max(0, bolt[x] - 140)) / 115; const uint32_t green = mk5look::Pack(60 * h, 255 * h, 110 * h);
-            walls[x] = mk5look23::Add(walls[x], green); sky[x] = 0xff000000u | mk5look23::Add(mk5look23::Add(sky[x], green), mk5look::Pack(225 * c, 255 * c, 230 * c));
+            walls[x] = mk5look23::Add(walls[x], strike[0][bolt[x]]); sky[x] = 0xff000000u | mk5look23::Add(mk5look23::Add(sky[x], strike[0][bolt[x]]), strike[1][bolt[x]]);
         }
     }
     // The souls in it, rising from the lava, each its head and the wisp it trails, before the far wall.
@@ -576,16 +634,18 @@ struct Stage {
         struct Soul { float x, y, bright, sway; }; constexpr float kReach = 760, kHigh = 142;
         static const auto kSouls = [] { std::array<Soul, 62> a{}; Random next(5); for (Soul& q : a) q.x = next() * kReach; for (Soul& q : a) q.y = next() * kHigh; for (Soul& q : a) q.bright = .5f + .5f * next(); for (Soul& q : a) q.sway = next() * 6; return a; }();
         static const auto kBell = [] { std::array<float, 64> t{}; for (size_t i = 0; i < 64; ++i) t[i] = std::exp(-float(i) / 10); return t; }();
-        const auto bell = [](float d, float half) { const int i = int(d * d / (half * half) * 10); return i < 64 ? kBell[size_t(i)] : 0.f; }; const float now = float(tick % 1000000u);
+        const auto bell = [](float d, float ten) { const int i = int(d * d * ten); return i < 64 ? kBell[size_t(i)] : 0.f; }; const float now = float(tick % 1000000u);
         for (const Soul& q : kSouls) {
             const float gone = std::fmod(q.y - now * (.12f + .3f * q.bright), kHigh), y = gone < 0 ? gone + kHigh : gone, alive = q.bright * std::clamp(y / 24, 0.f, 1.f) * std::clamp((kHigh - y) / 12, 0.f, 1.f), tail = 46 * (.5f + .5f * q.bright);
             for (const View* v : {&wide, &narrow}) if (v == &wide || apart) {
                 float at = std::fmod(q.x - 40 + kReach * 2 - float(v == &wide ? std::clamp(camera, 67, 734) : camera) * .2f, kReach); if (at > kReach - 20) at -= kReach;
                 for (int k = -6; k < int(tail); ++k) {
                     const int row = int(8 + y) + k - down; if (row < 0 || row > 253 || row + down >= 175) continue;
-                    const float t = std::max(0.f, float(k) / tail), body = k < 0 ? 0 : alive * .75f * (1 - t) * std::sqrt(std::sqrt(1 - t)), half = 3.4f * (1 - t) + .8f, middle = at + 5 * std::sin(float(k) / 9 + q.sway + now * .05f) * t, head = k < 12 ? alive * .8f * bell(float(k) - 2, 4) : 0;
-                    for (int x = std::max(v == &wide ? 0 : 67, int(middle - 10)), to = std::min(Field::kFrame, int(middle + 11)); x < to; ++x) {
-                        const float b = body * bell(float(x) - middle, half), h = head * bell(float(x) - at, 3); if (b + h < .01f) continue;
+                    const float t = std::max(0.f, float(k) / tail), body = k < 0 ? 0 : alive * .75f * (1 - t) * std::sqrt(std::sqrt(1 - t)), half = 3.4f * (1 - t) + .8f, middle = at + 5 * std::sin(float(k) / 9 + q.sway + now * .05f) * t, head = k < 12 ? alive * .8f * bell(float(k) - 2, .625f) : 0, ten = 10 / (half * half);
+                    if (body + head < .01f) continue;
+                    const float less = head > 0 ? std::min(middle - 2.6f * half, at - 7.8f) : middle - 2.6f * half, more = head > 0 ? std::max(middle + 2.6f * half, at + 7.8f) : middle + 2.6f * half;
+                    for (int x = std::max(v == &wide ? 0 : 67, int(std::max(less, middle - 10))), to = std::min(Field::kFrame, int(std::min(more, middle + 10)) + 1); x < to; ++x) {
+                        const float b = body * bell(float(x) - middle, ten), h = head > 0 ? head * bell(float(x) - at, 10.f / 9) : 0; if (b + h < .01f) continue;
                         const uint32_t c = mk5look::Pack(std::min(255.f, 110 * b + 210 * h), std::min(255.f, 255 * (b + h)), std::min(255.f, 150 * b + 215 * h));
                         for (const Lamp on_ : {kSmoke, kSparks}) { uint32_t& p = drawn[size_t(on_ - kSmoke) * made.size() + size_t(row) * kStride + (v == &wide ? 0 : Field::kSpan - 67) + size_t(x)]; p = (p & 0xff000000) | mk5look23::Add(p, c); }
                     }
@@ -610,12 +670,13 @@ struct Stage {
     // scenery shows (`behind(x, y)`: its pen at a column and row of this view).
     template<class Behind> void Edges(bool in_wide, int columns, Behind&& behind) {
         if (!(made_arenas >> kGraveyard & 1) || picture[kSmoke] == kNothing) return;
+        static const auto kEdge = [] { std::array<uint8_t, Field::kSpan> t{}; for (int x = 0; x < Field::kSpan; ++x) t[size_t(x)] = uint8_t(255 * std::exp(-std::abs(float(x - 176)) / 260)); return t; }();
         int hills = -1, sky = -1; for (int s = 0; s < 128; ++s) if (held[size_t(s)] == 0xffc47fe0) hills = s; else if (held[size_t(s)] == kClear) sky = s << 8 | 63;
         const size_t from = size_t((in_wide ? wide : narrow).column[kMade]); const int left = in_wide ? 0 : 67, down = top[kHalo] - Field::kAbove;
         for (int y = 0; y < 254; ++y) {
             uint8_t* const to = &made[size_t(y) * kStride + from]; std::fill_n(to, columns, uint8_t(0));
             if (y < 2 || y + down >= 158) continue;
-            for (int x = 1; x < columns; ++x) if (const int pen = behind(x - 1, y - 2); pen >> 8 == hills || (pen == sky && y + down < 132)) to[x] = uint8_t(255 * std::exp(-std::abs(float(x + left - 176)) / 260));
+            for (int x = 1; x < columns; ++x) if (const int pen = behind(x - 1, y - 2); pen >> 8 == hills || (pen == sky && y + down < 132)) to[x] = kEdge[size_t(x + left)];
         }
     }
     // The sheets' specks(), rising: each from the bottom of its reach to the top at its own pace, swaying, born and gone in the dark.
@@ -652,7 +713,7 @@ struct Stage {
     }
     static uint32_t Faded(uint32_t c, float f) { return mk5look::Pack(float(c >> 16 & 255) * f, float(c >> 8 & 255) * f, float(c & 255) * f); }
     // The arena's look before this header gives way to the new one (Street, Bridge and Graveyard had one).
-    bool Replaces(mk5look23::Look l) const { return on && ((l == mk5look23::Look::graveyard && made_arenas >> kGraveyard & 1) || (l == mk5look23::Look::street && made_arenas >> kStreet & 1)); }
+    bool Replaces(mk5look23::Look l) const { return on && ((l == mk5look23::Look::graveyard && made_arenas >> kGraveyard & 1) || (l == mk5look23::Look::street && made_arenas >> kStreet & 1) || (l == mk5look23::Look::sunset && made_arenas >> kBridge & 1)); }
     bool Of(uint16_t pen) const { return ruled[pen >> 8 & 127]; }
     static constexpr bool Painted(unsigned lamp) { return lamp >= kNight && lamp != kMade; }
     static constexpr uint32_t kNothing[Field::kSpan] = {};   // a picture's row with no colour
@@ -679,9 +740,12 @@ struct Stage {
         return !c ? p.base : p.light == 256 ? c & 0xffffff : Faded(c, float(p.light) / 256);
     }
     [[gnu::always_inline]] static uint32_t Over(const Pen& p, uint32_t l, uint32_t w) { return p.how == kWashed ? Washed(p, l, w) : Veiled(p, l, w); }
-    static uint32_t Veiled(const Pen& p, uint32_t l, uint32_t w) {   // the pen lit, then the picture over it
-        Pen under = p; under.how = kHeld; const uint32_t c = Lit(under, l), k = 256 - (w >> 24);
-        under.base = ((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00); under.light = 0; return Washed(under, 0, w);
+    [[gnu::always_inline]] static uint32_t Veiled(const Pen& p, uint32_t l, uint32_t w) {   // the pen lit, then the picture over it
+        constexpr uint64_t kByte = 0xff0000ff00ff, kMore = 0x1ff0001ff01ff, kOne = 0x10000010001;
+        const auto wide = [](uint32_t c) { return uint64_t(c & 0xff00) << 32 | (c & 0xff00ff); };
+        uint64_t sum = wide(p.base) + ((p.light * l + 0x800000800080) >> 8 & kByte); sum = (sum | (sum >> 8 & kOne) * 255) & kByte;
+        sum = (sum * (256 - (w >> 24)) >> 8 & kByte) + ((wide(w) * p.grain) >> 7 & kMore); sum |= ((sum >> 8 | sum >> 9) & kOne) * 255;
+        return uint32_t(sum & 0xff00ff) | uint32_t(sum >> 32 & 0xff00);
     }
     [[gnu::always_inline]] static uint32_t Washed(const Pen& p, uint32_t l, uint32_t w) {   // the three channels at once, no branch: nearly every pixel of the Temple
         constexpr uint64_t kByte = 0xff0000ff00ff, kMore = 0x1ff0001ff01ff, kOne = 0x10000010001;
