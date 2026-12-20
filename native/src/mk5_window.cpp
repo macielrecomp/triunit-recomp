@@ -109,6 +109,45 @@ std::vector<uint32_t> load_bezel(const mk5bezel::Tv& tv){
     for(auto& thread:threads)thread.join();
     return pixels;
 }
+// The game's thread has a physical core for itself: with another thread on the core's other half the same frame takes 1.65
+// times as long (measured 20/12: 15 ms became 25 and the audio ran out), and Windows puts one there with 13 of 16 processors
+// idle. The process's other threads are kept off that core; where another program's lands on it, the game moves to an idle one.
+// Not on a PC of under four cores or without paired halves, nor where the user gave the process an affinity.
+class OwnCore {
+    std::vector<mk5timing::LogicalCpu> cpus;std::vector<ULONG> ids;std::vector<unsigned> at;   // in step: the set's id, the processor's number
+    std::array<ULONG64,64> idle{};ULONG64 clock=0,cycles=0;int own=-1;bool usable=false,asked=false;
+    void Ask(){
+        asked=true;DWORD_PTR ours=0,all=0;ULONG size=0;std::vector<unsigned char> raw;unsigned paired=0;
+        if(!GetProcessAffinityMask(GetCurrentProcess(),&ours,&all)||ours!=all||GetActiveProcessorGroupCount()!=1)return;
+        GetSystemCpuSetInformation(nullptr,0,&size,GetCurrentProcess(),0);raw.resize(size);
+        if(!size||!GetSystemCpuSetInformation(reinterpret_cast<SYSTEM_CPU_SET_INFORMATION*>(raw.data()),size,&size,GetCurrentProcess(),0))return;
+        for(ULONG k=0;k<size;){
+            const auto& s=*reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(raw.data()+k);k+=s.Size;
+            if(s.Type!=CpuSetInformation||s.CpuSet.LogicalProcessorIndex>=64)continue;
+            paired+=s.CpuSet.CoreIndex!=s.CpuSet.LogicalProcessorIndex;
+            cpus.push_back({s.CpuSet.CoreIndex,s.CpuSet.EfficiencyClass,s.CpuSet.LastLevelCacheIndex,0});ids.push_back(s.CpuSet.Id);at.push_back(s.CpuSet.LogicalProcessorIndex);
+        }
+        usable=paired&&cpus.size()-paired>=4;
+    }
+public:
+    unsigned moves=0;double beside=0;   // how busy the rest of the core was over the last frame
+    void Frame(){   // once a frame, on the game's thread
+        if(!asked)Ask();
+        if(!usable)return;
+        std::array<ULONG64,64> now{};ULONG size=sizeof now;ULONG64 ran=0;
+        if(!QueryIdleProcessorCycleTime(&size,now.data())||!QueryThreadCycleTime(GetCurrentThread(),&ran))return;
+        const ULONG64 tick=__rdtsc();const double span=double(tick-clock),mine=double(ran-cycles)/span;const bool first=!clock;
+        for(size_t k=0;k<cpus.size();++k)cpus[k].busy=std::clamp(1-double(now[at[k]]-idle[at[k]])/span,0.,1.);
+        idle=now;clock=tick;cycles=ran;
+        if(first)return;
+        const int core=mk5timing::QuietCore(cpus,own,mine,&beside);
+        if(core==own||core<0)return;
+        std::vector<ULONG> here,rest;
+        for(size_t k=0;k<cpus.size();++k)(int(cpus[k].core)==core?here:rest).push_back(ids[k]);
+        usable=SetThreadSelectedCpuSets(GetCurrentThread(),here.data(),ULONG(here.size()))&&SetProcessDefaultCpuSets(GetCurrentProcess(),rest.data(),ULONG(rest.size()));
+        moves+=own>=0;own=core;
+    }
+};
 // MK1_FIGHTERS_8X: the fighters' 8x versions (mk5_fighter_8x.hpp) and the scenery blocks' (mk5_draw_record.hpp, F2), read
 // on a thread of its own so that no frame waits for the disk: a layer or block is drawn at 4x until its picture is in
 // memory. <folder>/<key>.png is the picture, made outside the game (tools/remaster/sprites.py); one without it is left in
@@ -326,7 +365,7 @@ struct Mk5Window::Impl {
     // The producer's own work per frame (from one Present's end to the next one's start: the game, its audio, its inputs)
     // and the frames that reached Present after their deadline. A frame's work over the native 18.28 ms is a late frame
     // whatever the display does.
-    mk5timing::Stats work_timing;LONGLONG work_from=0;uint64_t late_frames=0;bool producer_raised=false;
+    mk5timing::Stats work_timing;LONGLONG work_from=0;uint64_t late_frames=0;bool producer_raised=false;OwnCore own_core;
     // The frame's work by section (Mark), each section's worst and total; a frame over 25 ms is written to stderr.
     LONGLONG mark_at=0;bool marked=false;unsigned hitch_lines=0;ULONG64 cycles_from=0,cycles_sum=0;LONGLONG cycles_ticks=0;   // the thread's own CPU cycles: low MHz in a long frame = blocked, not computing
     std::array<LONGLONG,Mk5Window::kSections> section_ticks{},section_max{},section_sum{};
@@ -1950,7 +1989,8 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
     if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
     // The game's thread runs a step above normal: the picture's workers and the rest of the desktop do not hold a frame.
     if(!impl->producer_raised){impl->producer_raised=true;SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);}
-    {LARGE_INTEGER entry{};QueryPerformanceCounter(&entry);ULONG64 cycles=0;QueryThreadCycleTime(GetCurrentThread(),&cycles);cycles-=impl->cycles_from;char hitch[288]="";
+    impl->own_core.Frame();
+    {LARGE_INTEGER entry{};QueryPerformanceCounter(&entry);ULONG64 cycles=0;QueryThreadCycleTime(GetCurrentThread(),&cycles);cycles-=impl->cycles_from;char hitch[320]="";
         {std::lock_guard<std::mutex> lock(impl->stats_mutex);impl->mark(Mk5Window::kOffer,entry.QuadPart);
         {const auto audio=std::min(mk5audio::push_ticks.exchange(0),impl->section_ticks[Mk5Window::kGame]);impl->section_ticks[Mk5Window::kGame]-=audio;impl->section_ticks[Mk5Window::kAudio]=audio;}
         if(impl->work_from&&impl->frames>=60){impl->work_timing.duration(uint64_t(entry.QuadPart-impl->work_from),uint64_t(impl->frequency));
@@ -1968,8 +2008,8 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
             for(unsigned k=0;k<Mk5Window::kSections;++k){impl->section_max[k]=std::max(impl->section_max[k],impl->section_ticks[k]);impl->section_sum[k]+=impl->section_ticks[k];}
             const auto ms=[&](LONGLONG ticks){return 1000.0*double(ticks)/double(impl->frequency);};
             if(impl->marked&&impl->hitch_lines<200&&ms(entry.QuadPart-impl->work_from)>25.0){++impl->hitch_lines;const auto& t=impl->section_ticks;
-                std::snprintf(hitch,sizeof hitch,"{\"hitch_frame\":%llu,\"work_ms\":%.2f,\"input\":%.2f,\"game\":%.2f,\"status\":%.2f,\"other\":%.2f,\"compose\":%.2f,\"offer\":%.2f,\"audio\":%.2f,\"mhz\":%.0f}\n",
-                    static_cast<unsigned long long>(impl->frames),ms(entry.QuadPart-impl->work_from),ms(t[0]),ms(t[1]),ms(t[2]),ms(t[3]),ms(t[4]),ms(t[5]),ms(t[6]),double(cycles)/1000.0/ms(entry.QuadPart-impl->work_from));}}
+                std::snprintf(hitch,sizeof hitch,"{\"hitch_frame\":%llu,\"work_ms\":%.2f,\"input\":%.2f,\"game\":%.2f,\"status\":%.2f,\"other\":%.2f,\"compose\":%.2f,\"offer\":%.2f,\"audio\":%.2f,\"mhz\":%.0f,\"beside\":%.2f}\n",
+                    static_cast<unsigned long long>(impl->frames),ms(entry.QuadPart-impl->work_from),ms(t[0]),ms(t[1]),ms(t[2]),ms(t[3]),ms(t[4]),ms(t[5]),ms(t[6]),double(cycles)/1000.0/ms(entry.QuadPart-impl->work_from),impl->own_core.beside);}}
         impl->section_ticks={};}
         if(*hitch)std::fputs(hitch,stderr);}
     if(!(impl->legacy_pacing&&mk5audio::GameAudioUsesOutputClock())){
@@ -2093,6 +2133,6 @@ std::string Mk5Window::presentation_json(bool live)const{
           static constexpr const char* names[]={"input","game","status","other","compose","offer","audio"};const double n=double(std::max<uint64_t>(impl->work_timing.n,1));
           for(unsigned k=0;k<Mk5Window::kSections;++k){char item[96];std::snprintf(item,sizeof item,"%s\"%s\":[%.3f,%.2f]",k?",":"",names[k],
               1000.0*double(impl->section_sum[k])/double(impl->frequency)/n,1000.0*double(impl->section_max[k])/double(impl->frequency));s+=item;}
-          return ",\"work_sections_mean_max_ms\":{"+s+"},\"hitch_lines\":"+std::to_string(impl->hitch_lines)+",\"game_thread_mhz\":"+std::to_string(impl->cycles_ticks?int(double(impl->cycles_sum)*double(impl->frequency)/double(impl->cycles_ticks)/1e6):0);}()
+          return ",\"work_sections_mean_max_ms\":{"+s+"},\"core_moves\":"+std::to_string(impl->own_core.moves)+",\"hitch_lines\":"+std::to_string(impl->hitch_lines)+",\"game_thread_mhz\":"+std::to_string(impl->cycles_ticks?int(double(impl->cycles_sum)*double(impl->frequency)/double(impl->cycles_ticks)/1e6):0);}()
       <<",\"move_size_enter\":"<<impl->move_enter<<",\"move_size_exit\":"<<impl->move_exit<<",\"physical_aspect\":\""<<(impl->source_aspect?"source":impl->across*3==impl->down*4?"4:3":"wide")<<"\"}";return s.str();
 }

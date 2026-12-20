@@ -27,6 +27,21 @@ int main() {
         need(cadence.next == 110, "early repaint keeps the next presentation deadline");
         cadence.presented(145);
         need(cadence.next == 150, "missed presentations coalesce without moving guest clock");
+        // Four cores of two halves; the last is of a slower kind, the third on another cache.
+        std::vector<mk5timing::LogicalCpu> cpus;
+        for (unsigned k = 0; k < 8; ++k) cpus.push_back({k / 2, k < 6 ? 1u : 0u, k / 4, 0.});
+        cpus[0].busy = .9;
+        need(mk5timing::QuietCore(cpus, -1, .8) == 1, "the first core is an idle one of the fast kind");
+        need(mk5timing::QuietCore(cpus, 0, .8) == 0, "the thread's own work does not move it");
+        cpus[0].busy = cpus[1].busy = .45;
+        need(mk5timing::QuietCore(cpus, 0, .8) == 0, "nor its moves between the core's halves");
+        cpus[0].busy = .8; cpus[1].busy = 1;
+        double beside = 0;
+        need(mk5timing::QuietCore(cpus, 0, .8, &beside) == 1 && std::abs(beside - 1) < 1e-9, "a busy other half moves it to the same cache's idle core");
+        cpus[2].busy = .5;
+        need(mk5timing::QuietCore(cpus, 0, .8) == 2, "else to the other cache's");
+        cpus[4].busy = .5;
+        need(mk5timing::QuietCore(cpus, 0, .8) == 0, "and it stays where no fast core is idle");
         mk5timing::Stats stats;
         need(stats.json().find("\"samples\":0") != std::string::npos, "empty stats are explicit");
         stats.observe(1000, 1000000);

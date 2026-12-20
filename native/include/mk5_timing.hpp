@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <sstream>
+#include <vector>
 namespace mk5timing {
 // Audio consumes every guest sample at a fixed rate. Rebasing a late producer
 // permanently loses elapsed guest time and gradually drains its output queue.
@@ -31,6 +32,24 @@ struct Cadence {
  bool due(uint64_t now)const{return now>=next;}
  void presented(uint64_t now){if(!next)next=now+interval;else if(due(now))next+=((now-next)/interval+1)*interval;}
 };
+// One logical processor: its physical core, its kind (the higher, the faster), its cache, and how busy it was over a frame (0 to 1).
+struct LogicalCpu {unsigned core=0,kind=0,cache=0;double busy=0;};
+// The physical core the game's thread is to have for itself: the one it has (own; -1 none yet) unless something else was busy there
+// for over a third of the frame and another core is idle. mine: the thread's own share of a processor over that frame.
+inline int QuietCore(const std::vector<LogicalCpu>& cpus,int own,double mine,double* beside=nullptr){
+ unsigned kind=0,cache=0;double here=-mine;
+ for(const auto& c:cpus){kind=std::max(kind,c.kind);if(int(c.core)==own){here+=c.busy;cache=c.cache;}}
+ if(beside)*beside=own<0?0:std::clamp(here,0.,1.);
+ if(own>=0&&here<=.33)return own;
+ int best=-1;double least=0;
+ for(const auto& a:cpus){
+  if(a.kind!=kind||int(a.core)==own)continue;
+  double load=own>=0&&a.cache!=cache?.05:0;   // the same cache first
+  for(const auto& c:cpus)if(c.core==a.core)load+=c.busy;
+  if(best<0||load<least){best=int(a.core);least=load;}
+ }
+ return own>=0&&(best<0||least>.15)?own:best;
+}
 // Bounded histogram: 0.25ms buckets up to 128ms. Never retain frame dumps.
 struct Stats {
  std::array<uint64_t,513> bins{};uint64_t n=0,previous=0;double sum=0,squares=0,maximum=0;
