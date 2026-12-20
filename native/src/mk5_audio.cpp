@@ -26,7 +26,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  uint8_t bank=0,latch=0,talkback=0,dac=0;bool irq=false,firq=false,reset=false,frontier=false,reset_vector_pending=true;
  uint16_t source_pc=0;uint64_t requested=0,chip_cycle=0,pcm_phase=0,bus_cycle=0,output_samples=0;
  WilliamsResampler fm_stream{3579545/64},fm_right_stream{3579545/64},oki_stream{1000000/132},dac_stream{48000*32};
- std::array<YmTime,2> timers{};YmTime timer_origin{0,0},busy_end{0,0};int32_t fm_sample=0,oki_sample=0;
+ std::array<YmTime,2> timers{};YmTime timer_origin{0,0},busy_end{0,0},nonshared_mode_timer{};int32_t fm_sample=0,oki_sample=0;
  // An instruction that reaches past the horizon stops there (yielded) and is replayed from its start in the next slice;
  // its accesses before the stop are answered from completed_accesses. The rest of that execute() runs with every bus
  // access a no-op, then step() puts back the CPU state and bus cycle of the stop: what a throw from the stop left.
@@ -42,11 +42,11 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  // ordering when accumulated truncation puts expiry just before a CPU edge.
  static constexpr uint64_t schedule_unit=10000000000ULL;
  static constexpr uint64_t ym_attoseconds_per_clock=1000000000000000000ULL/3579545;
- bool shared=false,direct_history=false,cpu_running=false,mode_pending=false,check_pending=false;
- uint8_t mode_data=0;ScheduleTime base_time=0,mode_time=0,check_time=0;
+ bool shared=false,direct_history=false,cpu_running=false,mode_pending=false,delayed_mode_pending=false,check_pending=false;
+ uint8_t mode_data=0,delayed_mode_data=0;ScheduleTime base_time=0,mode_time=0,delayed_mode_time=0,check_time=0;
  ScheduleTime raster_time=ScheduleTime(6325)*schedule_unit,stream_time=ScheduleTime(2000000)*schedule_unit;
  ScheduleTime clear_time=~ScheduleTime(0),boost_end=0;uint64_t main_requested=0;
- uint64_t event_sequence=0,mode_sequence=0,check_sequence=0;
+ uint64_t event_sequence=0,mode_sequence=0,delayed_mode_sequence=0,check_sequence=0;
  std::array<ScheduleTime,2> shared_timers{~ScheduleTime(0),~ScheduleTime(0)};
  ScheduleTime shared_timer_origin=0,shared_busy_end=0;
  std::array<uint64_t,2> timer_sequence{};
@@ -55,9 +55,12 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
  ScheduleTime clock_time(uint64_t cycles)const{return ScheduleTime(cycles)*50*schedule_unit;}
  ScheduleTime timer_time(unsigned n)const{return shared?shared_timers[n]:(timers[n].cycle==UINT64_MAX?~ScheduleTime(0):clock_time(timers[n].cycle)+ScheduleTime(timers[n].fraction)*50*schedule_unit/3579545);}
  void ymfm_sync_mode_write(uint8_t data)override{
-  if(!shared){m_engine->engine_mode_write(data);return;}
-  if(mode_pending)throw std::logic_error("YM mode callback already pending");
-  mode_pending=true;mode_data=data;mode_time=clock_time(chip_cycle);mode_sequence=++event_sequence;
+  if(!shared){mode_pending=false;nonshared_mode_timer=YmTime{};m_engine->engine_mode_write(data);return;}
+  delayed_mode_pending=false;mode_pending=true;mode_data=data;mode_time=clock_time(chip_cycle);mode_sequence=++event_sequence;
+ }
+ void ymfm_sync_mode_write_delayed(uint8_t data,uint32_t clocks)override{
+  if(!shared){mode_pending=true;mode_data=data;nonshared_mode_timer=YmTime{chip_cycle,0}.AfterClocks(clocks);return;}
+  delayed_mode_pending=true;delayed_mode_data=data;delayed_mode_time=clock_time(chip_cycle)+ScheduleTime(clocks)*ym_attoseconds_per_clock;delayed_mode_sequence=++event_sequence;
  }
  void ymfm_sync_check_interrupts()override{
   if(!shared || !cpu_running){m_engine->engine_check_interrupts();return;}
@@ -80,7 +83,18 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   if(!chip_cycle){source_samples();if(!output_samples){pcm.push_back(0);if(remastered){presentation_pcm.push_back(0);presentation_pcm.push_back(0);}++output_samples;}}
   while(chip_cycle<until){
    ++chip_cycle;
-   if(!shared)for(unsigned t=0;t<2;++t)if(timers[t].Due(chip_cycle)){timer_origin=timers[t];timers[t]=YmTime{};m_engine->engine_timer_expired(t);}
+   if(!shared){
+    while(true){
+     unsigned kind=3;YmTime earliest{};
+     auto pick=[&](unsigned k,const YmTime& t){if(t.Due(chip_cycle)&&(kind==3||t.cycle<earliest.cycle||(t.cycle==earliest.cycle&&t.fraction<earliest.fraction))){kind=k;earliest=t;}};
+     for(unsigned t=0;t<2;++t)pick(t,timers[t]);
+     if(mode_pending)pick(2,nonshared_mode_timer);
+     if(kind==3)break;
+     timer_origin=earliest;
+     if(kind<2){timers[kind]=YmTime{};m_engine->engine_timer_expired(kind);}
+     else{mode_pending=false;nonshared_mode_timer=YmTime{};m_engine->engine_mode_write(mode_data);}
+    }
+   }
    timer_origin={chip_cycle,0};
    source_samples();
    pcm_phase+=48000;
@@ -184,7 +198,18 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
    // A fractional timer expiry is dispatched while the CPU is waiting for
    // its next clock edge. A timer exactly on that edge remains ordered after
    // the CPU's cycle, as in the reference scheduler.
-   if(!shared)for(unsigned t=0;t<2;++t)if(timers[t].cycle==c.cycles && timers[t].fraction){timer_origin=timers[t];timers[t]=YmTime{};m_engine->engine_timer_expired(t);}
+   if(!shared){
+    while(true){
+     unsigned kind=3;YmTime earliest{};
+     auto pick=[&](unsigned k,const YmTime& t){if(t.cycle==c.cycles&&t.fraction&&(kind==3||t.fraction<earliest.fraction)){kind=k;earliest=t;}};
+     for(unsigned t=0;t<2;++t)pick(t,timers[t]);
+     if(mode_pending)pick(2,nonshared_mode_timer);
+     if(kind==3)break;
+     timer_origin=earliest;
+     if(kind<2){timers[kind]=YmTime{};m_engine->engine_timer_expired(kind);}
+     else{mode_pending=false;nonshared_mode_timer=YmTime{};m_engine->engine_mode_write(mode_data);}
+    }
+   }
    timer_origin={chip_cycle,0};
    interrupt_kind=firq && !(c.cc&0x40)?2:irq && !(c.cc&0x10)?1:0;
   }
@@ -201,15 +226,26 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   // RESET enters the four-cycle vector sequence (dummy, high, low, dummy)
   // before MAIN. These are bus cycles, not a translated ROM instruction.
   if(reset_vector_pending && c.cycles<target){if(c.cycles+4>target){chips(target);return;}c.cycles+=4;chips(c.cycles);reset_vector_pending=false;}
-  while((pending_instruction || c.cycles<target) && !frontier && !(shared && (mode_pending||check_pending)))if(!step())break;
-  if(!(shared && (mode_pending||check_pending)))chips(target);
+  auto slice_target=[&]()->uint64_t{
+   if(shared && delayed_mode_pending){
+    const uint64_t cap=uint64_t((delayed_mode_time+50*schedule_unit-1)/(50*schedule_unit));
+    return std::min(target,cap);
+   }
+   return target;
+  };
+  horizon=slice_target();
+  while((pending_instruction || c.cycles<slice_target()) && !frontier && !(shared && (mode_pending||check_pending))){
+   if(!step())break;
+   horizon=slice_target();
+  }
+  if(!(shared && (mode_pending||check_pending)))chips(slice_target());
  }
  void deliver(uint64_t q,uint16_t value){
   if(frontier)throw std::runtime_error("command at unresolved sound frontier");
   const uint64_t local=shared?chip_cycle:q/50;
   commands.push_back({q,local,value});bool asserted=!(value&0x100);
   if(remastered)remastered->Command(value);
-  if(asserted){if(!shared)bank=0;irq=firq=false;reset=true;reset_vector_pending=false;pending_instruction=false;c.cycles=local;}
+  if(asserted){if(!shared)bank=0;irq=firq=false;mode_pending=false;delayed_mode_pending=false;nonshared_mode_timer=YmTime{};reset=true;reset_vector_pending=false;pending_instruction=false;c.cycles=local;}
   else if(reset){reset=false;c.cycles=shared?local:(q+49)/50;c.cc|=0x50;c.dp=0;c.pc=r16(0xfffe);reset_vector_pending=true;}
   latch=uint8_t(value);irq=true;
  }
@@ -228,6 +264,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   next=std::min(next,clear_time);
   for(unsigned t=0;t<2;++t)next=std::min(next,timer_time(t));
   if(mode_pending)next=std::min(next,mode_time);
+  if(delayed_mode_pending)next=std::min(next,delayed_mode_time);
   if(check_pending)next=std::min(next,check_time);
   if(command_pending)next=std::min(next,command_time);
   return next;
@@ -236,17 +273,19 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   // Newly inserted timers follow existing timers at equal expiry, exactly as
   // timer_list_insert; an overshooting CPU never reorders overdue callbacks.
   while(true){
-   ScheduleTime when=~ScheduleTime(0);uint64_t sequence=UINT64_MAX;unsigned event=5;
+   ScheduleTime when=~ScheduleTime(0);uint64_t sequence=UINT64_MAX;unsigned event=6;
    auto consider=[&](ScheduleTime time,uint64_t order,unsigned kind){if(time<when || (time==when && order<sequence)){when=time;sequence=order;event=kind;}};
    for(unsigned t=0;t<2;++t)consider(timer_time(t),timer_sequence[t],t);
    if(mode_pending)consider(mode_time,mode_sequence,2);
    if(check_pending)consider(check_time,check_sequence,3);
    if(command_pending)consider(command_time,command_sequence,4);
-   if(when>base_time || event==5)break;
+   if(delayed_mode_pending)consider(delayed_mode_time,delayed_mode_sequence,5);
+   if(when>base_time || event==6)break;
    if(event<2){shared_timer_origin=shared_timers[event];shared_timers[event]=~ScheduleTime(0);timer_origin=timers[event];timers[event]=YmTime{};m_engine->engine_timer_expired(event);}
    else if(event==2){mode_pending=false;shared_timer_origin=mode_time;timer_origin={uint64_t(mode_time/(50*schedule_unit)),0};m_engine->engine_mode_write(mode_data);}
    else if(event==3){check_pending=false;m_engine->engine_check_interrupts();}
-   else{command_pending=false;deliver(pending_quanta,pending_value);boost_end=command_time+ScheduleTime(10000)*schedule_unit;}
+   else if(event==4){command_pending=false;deliver(pending_quanta,pending_value);boost_end=command_time+ScheduleTime(10000)*schedule_unit;}
+   else{delayed_mode_pending=false;shared_timer_origin=delayed_mode_time;timer_origin={uint64_t(delayed_mode_time/(50*schedule_unit)),0};m_engine->engine_mode_write(delayed_mode_data);}
   }
   if(clear_time<=base_time)clear_time=~ScheduleTime(0);
   while(raster_time<=base_time)raster_time+=ScheduleTime(6325)*schedule_unit;
@@ -257,7 +296,7 @@ struct WilliamsAudio::Impl: ymfm::ymfm_interface {
   if(cycles<=chip_cycle)return false;
   cpu_running=true;
   advance(std::max(requested,cycles*50));
-  if(!(mode_pending||check_pending)){
+  if(!(mode_pending||check_pending||delayed_mode_pending)){
    const auto end=checkpoint(cycles);
    if(end>cycles)advance(std::max(requested,end*50));
   }
@@ -331,12 +370,12 @@ template<class A,class Impl> static void AudioFields(A& a,Impl& s){
  a(s.c,s.ram,s.hidden,s.samples,s.oki,s.presentation_pcm,s.clean_fm,s.clean_dac,s.effects_fm,s.effects_dac,s.studio,s.dac_music,
    s.events,s.commands,s.pcm,s.bank,s.latch,s.talkback,s.dac,s.irq,s.firq,s.reset,s.frontier,s.reset_vector_pending,
    s.source_pc,s.requested,s.chip_cycle,s.pcm_phase,s.bus_cycle,s.output_samples,s.fm_stream,s.fm_right_stream,s.oki_stream,
-   s.dac_stream,s.timers,s.timer_origin,s.busy_end,s.fm_sample,s.oki_sample,s.completed_accesses,s.access_count,
+   s.dac_stream,s.timers,s.timer_origin,s.busy_end,s.nonshared_mode_timer,s.fm_sample,s.oki_sample,s.completed_accesses,s.access_count,
    s.access_cursor,s.instruction_start,s.instruction_bank,s.interrupt_kind,s.horizon,s.pending_instruction,s.replaying,
    s.shared,s.direct_history,s.cpu_running,s.mode_pending,s.check_pending,s.mode_data,s.base_time,s.mode_time,s.check_time,
    s.raster_time,s.stream_time,s.clear_time,s.boost_end,s.main_requested,s.event_sequence,s.mode_sequence,s.check_sequence,
    s.shared_timers,s.shared_timer_origin,s.shared_busy_end,s.timer_sequence,s.command_pending,s.pending_value,s.pending_quanta,
-   s.command_sequence,s.command_time);
+   s.command_sequence,s.command_time,s.delayed_mode_pending,s.delayed_mode_data,s.delayed_mode_time,s.delayed_mode_sequence);
  // YM2151: ymfm's own save_restore (extended for exact restores, THIRD_PARTY_NOTICES.md).
  std::vector<uint8_t> ym;
  if constexpr(!A::reading){ymfm::ymfm_saved_state state(ym,true);s.ym.save_restore(state);}
