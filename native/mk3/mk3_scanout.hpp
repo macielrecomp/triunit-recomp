@@ -35,6 +35,7 @@
 #include "../include/mk5_wide.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
@@ -418,7 +419,9 @@ struct Scanout {
     }
 
     // vblank_begin -> frame_update: the visible area through the palette (xRGB_555, pal5bit expansion).
+    std::chrono::steady_clock::time_point present_from{};   // for the slow frames' record (mk3_preview_main.cpp), not state
     void Present(const std::vector<uint16_t>& palette) {
+        present_from = std::chrono::steady_clock::now();
         const uint32_t* colour = Colours(palette);   // a pen is a palette entry or kBlackPen
         size_t flat = 0;
         for (int y = 0; y < kFrameHeight; ++y)

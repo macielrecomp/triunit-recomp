@@ -504,7 +504,26 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             // A copy: the linger below shows `shown` again.
             window->Present(shown, mk3::Scanout::kFrameWidth, mk3::Scanout::kFrameHeight, backdrop_shown, fighters_shown, frame_boxes, {}, s.emissive);   // paced to the 146234-clock raster
         };
+        // With a window, what a frame over 20 ms was made of, beside the window's own hitch record (same key, so its readers drop both).
+        std::chrono::steady_clock::time_point work_from{};
+        std::array<uint64_t, 3> work_seen{};
+        unsigned slow_lines = 0;
+        const auto slow_frame = [&](const mk3::Scanout& s) {
+            const auto now = std::chrono::steady_clock::now();
+            const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+            std::array<uint64_t, 3> seen{};
+            for (size_t k = 0; k < std::size(layers->draws); ++k) { seen[0] += layers->draws[k]; seen[1] += layers->pixels[k]; }
+            for (const auto n : layers->cpu_words) seen[2] += n;
+            if (work_from != decltype(work_from){} && ms(now - work_from) > 20 && slow_lines < 400) {
+                ++slow_lines;
+                std::fprintf(stderr, "{\"hitch_frame\":%llu,\"ms\":%.2f,\"present\":%.2f,\"stages\":%u,\"joined\":%d,\"camera\":%d,\"layers\":%zu,\"stains\":%zu,\"draws\":%llu,\"pixels\":%llu,\"cpu_words\":%llu}\n",
+                             (unsigned long long)s.frames, ms(now - work_from), ms(now - s.present_from), s.dark_.made_arenas, int(s.dark_.joined), s.camera_[0], s.fighters.layers.size(),
+                             layers->blood.stains.size(), (unsigned long long)(seen[0] - work_seen[0]), (unsigned long long)(seen[1] - work_seen[1]), (unsigned long long)(seen[2] - work_seen[2]));
+            }
+            work_seen = seen;
+        };
         scanout.presented = [&](const mk3::Scanout& s) {
+            if (window && layer2) slow_frame(s);
             mk5hitbox::Capture(mk5hitbox::kMk3, b.o.ram); frame_boxes = mk5hitbox::Take();   // training mode (F8), read-only
             if (ahead == 2) {
                 ahead = 3;
@@ -735,6 +754,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 for (const auto r : window->TakeStateRequests())
                     state_requests.push_back(r == Mk5Window::StateRequest::Save ? StateRequest::Save : StateRequest::Load);
                 if (!run_ahead) poll();   // run-ahead polls after the undo, before the real frame that reads it
+                work_from = std::chrono::steady_clock::now();
             }
             if (max_frames && frame >= max_frames) stop = true;
             if (run_ahead && !stop) ahead = 1;
