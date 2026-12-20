@@ -415,9 +415,10 @@ struct Stage {
     std::vector<uint32_t> drawn;             // kSmoke, kSparks and kGlowing, the same
     uint32_t tick = 0;                       // the presentation's frame: what moves in a stage goes by it, never by the game's state
     bool apart = false;                      // the wide frame's light does not stand where the arcade's does (its camera stops short)
+    bool joined = false;                     // it does not, and only the wide frame is shown: the arcade's takes the light of the wide one (Join), made once
 
-    template<class Slot, class Rom> void Read(Slot&& slot, Rom&& rom, const std::vector<uint16_t>& palette, const uint32_t* colours, uint64_t palettes, int camera_x, int camera_y, bool blank = false) {   // blank: no arena on the screen, or nothing but the HUD: no picture, no beams; palettes: a count of the palettes seen, so an equal one is the same palette
-        on = apart = false; light = {}; picture.fill(kNothing);
+    template<class Slot, class Rom> void Read(Slot&& slot, Rom&& rom, const std::vector<uint16_t>& palette, const uint32_t* colours, uint64_t palettes, int camera_x, int camera_y, bool blank = false, bool join = false) {   // join: see joined; blank: no arena on the screen, or nothing but the HUD: no picture, no beams; palettes: a count of the palettes seen, so an equal one is the same palette
+        on = apart = joined = false; light = {}; picture.fill(kNothing);
         if (!mask) return;
         const auto& lamps = Lamps();
         uint32_t arenas = 0, seen = 0; std::array<uint32_t, 128> now{};
@@ -451,6 +452,7 @@ struct Stage {
             wide.column[k] = std::clamp(f.Column(shown), 0, f.width - Field::kSpan); narrow.column[k] = std::clamp(f.Column(camera_x) + 67, 0, f.width - Field::kSpan);
             apart |= f.pace != 0 ? wide.column[k] + 67 != narrow.column[k] : f.arena == kGraveyard && shown != camera_x;   // (its sky stands still: one pen of it, two columns)
         }
+        if (join && apart) { apart = false; joined = true; }
         for (const int of : {kSubway, kStreet, kBelltower, kTemple, kPit, kGraveyard, kSoul, kBridge}) if (arenas >> of & 1) Compose({camera_x, top[of == kSubway ? kFog : of == kStreet ? kWhirl : of == kTemple ? kCandles : of == kPit ? kRise : of == kGraveyard ? kHalo : of == kSoul ? kMagma : of == kBridge ? kBurn : kBellWall], int(blank), int(apart), of, Moves(of) ? int(tick) : 0});
         glass = -1;
         if (arenas >> kTemple & 1 && !blank) {
@@ -493,6 +495,11 @@ struct Stage {
             }
         }
     }
+    // After Glass, which reads the arcade's page at its own columns. move: the wide frame's column of the arcade's first, below 0 where
+    // the arcade's camera passes its limit (mk5wide::kOvershoot): those columns are not shown, and a table's first row has none before it.
+    int moved = 0, loose = -1;               // joined: move, and the last frame row whose light may not stand at it
+    void Join(int move) { moved = move; loose = move < 0 ? -*std::min_element(top.begin(), top.end()) : -1; for (unsigned k = 0; k < kLights; ++k) narrow.column[k] = wide.column[k] + move; }
+    bool Aside(size_t x, int source, size_t y) const { return joined && (int(x) - source != moved || int(y) <= loose); }   // a wide pixel not under the light its arcade pixel took (the HUD's: no offset)
     // What each arena makes of its tables: where the camera stands, how far down, no arena on the screen, the two views apart, which, when.
     static constexpr int kStride = 2 * Field::kSpan;
     static constexpr bool Moves(int arena) { return arena >= kGraveyard || arena <= kStreet || arena == kSoul || arena == kBridge; }
@@ -718,7 +725,7 @@ struct Stage {
     static constexpr bool Painted(unsigned lamp) { return lamp >= kNight && lamp != kMade; }
     static constexpr uint32_t kNothing[Field::kSpan] = {};   // a picture's row with no colour
     const uint8_t* Along(const View& v, unsigned k, unsigned row) const {   // a picture's: its colours' bytes
-        const size_t at = size_t(std::clamp(int(row) + top[k], 0, Field::kHeight - 1)) * size_t(width[k]) + size_t(v.column[k]);
+        const size_t at = size_t(std::max(0, std::clamp(int(row) + top[k], 0, Field::kHeight - 1) * width[k] + v.column[k]));
         return Painted(k) ? reinterpret_cast<const uint8_t*>(picture[k] == kNothing ? kNothing : picture[k] + at) : light[k] + at;
     }
     using Row = std::array<const uint8_t*, kLights + 1>;   // each lamp's light along a frame row, by a pen's lamp
