@@ -3,6 +3,7 @@
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_widescreen.hpp"
 #include "mk5_file.hpp"
+#include <cstdlib>
 #include <stdexcept>
 namespace {
 // Each 5-bit channel v as (v<<3)|(v>>2). Asked several times per shown pixel: a table of the 32768 colours.
@@ -23,6 +24,7 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
     width_=2u*(io[2]-io[1]);height_=io[6]-io[5];work.resize(width_*height_);
     if(presentation && presentation->BackdropEnabled())backdrop_work.resize(work.size());
     irq.SetScanlineObserver([this](const auto& edge,const auto& regs){line(edge,regs);});
+    if(const char* mask=std::getenv("MK1_DARK_STAGES");mask && presentation)stages=uint32_t(std::strtoul(mask,nullptr,10));
 }
 // The frame's stage look (Remastered): the slots' ROM palettes as the RAM holds them now, and the sky's fade against its
 // brightest since the arena came.
@@ -44,7 +46,7 @@ void Mk5Scanout::ReadLook(){
                        [&](uint32_t bit){return presentation->RomWord(bit);},[&](unsigned pen){return memory.palette[pen];},height_);
     const uint16_t sky=memory.palette[0x003f];
     if(uint8_t(look.arena)!=look_arena || mk5look::Sum(sky)>mk5look::Sum(look_sky)){look_arena=uint8_t(look.arena);look_sky=sky;}
-    look.Sky(sky,look_sky);look.night=expand_rgb(sky);
+    look.Sky(sky,look_sky);look.night=expand_rgb(sky);look.art=look && (stages>>(unsigned(look.arena)-1)&1);
     if(!(look==last)){look_memo.Begin();booked_memo.Begin();}   // the memos stand while the frame's look does (Frame::Pen is pure in it)
 }
 void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>& io){

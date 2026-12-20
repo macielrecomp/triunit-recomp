@@ -162,8 +162,9 @@ struct Frame {
     float moon = 1;                        // the moon's slot's fade
     uint32_t night = 0;                    // the sky pen's live colour (the Shrine's sky)
     unsigned height = 0;
+    bool art = false;                      // the arena's look of 20/12 (MK1_DARK_STAGES' bit, Arena - 1); off: the look before it
     explicit operator bool() const { return arena != Arena::none; }
-    bool operator==(const Frame& o) const { return arena == o.arena && rule == o.rule && fade == o.fade && sky == o.sky && moon == o.moon && night == o.night && height == o.height; }
+    bool operator==(const Frame& o) const { return arena == o.arena && rule == o.rule && fade == o.fade && sky == o.sky && moon == o.moon && night == o.night && height == o.height && art == o.art; }
     // The sky pen's light against the arena's full sky (RGB555): the game fades the sky on its own pace (FFC98CC0 copies
     // it into the palette), not with the scenery's palettes.
     void Sky(uint16_t live, uint16_t full) { const unsigned f = Sum(full); sky = f ? std::min(1.f, float(Sum(live)) / float(f)) : 1.f; }

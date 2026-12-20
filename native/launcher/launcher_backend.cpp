@@ -291,7 +291,7 @@ int playedShare(const fs::path& root){
  return all?int((all-missing)*100/all):-1;
 }
 std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoConfig& v,const fs::path& music,bool modernVideo,bool validateGraphics,
-                                      const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr,const fs::path& fighters={},int darkStages=-1){
+                                      const fs::path& bezelImage,const mk5controls::Config& controls,const wchar_t* widescreen=nullptr,const fs::path& fighters={},int darkStages=-1,const wchar_t* stages=L"MK3_DARK_STAGES"){
  std::map<std::wstring,std::wstring,EnvironmentLess> values;auto* original=GetEnvironmentStringsW();if(!original)throw std::runtime_error("native process environment");
  for(const auto* cursor=original;*cursor;cursor+=wcslen(cursor)+1){
   const std::wstring row=cursor;const auto eq=row.find(L'=',row[0]==L'='?1:0);
@@ -318,7 +318,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  values[L"MK1_FILL"]=widescreen&&v.fill?L"1":L"0";
  if(widescreen)values[widescreen]=L"1";   // MK1_WIDESCREEN, MK2_WIDESCREEN or MK3_WIDESCREEN: the game's Remastered launch only
  if(!fighters.empty())values[L"MK1_FIGHTERS_8X"]=fighters.wstring();
- if(darkStages>=0)values[L"MK3_DARK_STAGES"]=std::to_wstring(darkStages);   // MK3's Remastered launch only
+ if(darkStages>=0)values[stages]=std::to_wstring(darkStages);   // MK1_ or MK3_DARK_STAGES: the game's Remastered launch only
  std::vector<wchar_t> block;for(const auto& value:values){const auto row=value.first+L"="+value.second;block.insert(block.end(),row.begin(),row.end());block.push_back(0);}block.push_back(0);return block;
 }
 std::wstring nativeError(const char* error){
@@ -1152,7 +1152,7 @@ script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstrin
   // MK1: session.ps1 sets the other MK1_* values itself; HDR and the custom frame reach the game only through this environment.
   fighters_=config.remastered&&v.fighters8x?fightersFolder(root_)/L"mk1":fs::path{};
   auto environment=nativeEnvironment(config,v,{},modernVideo,false,customBezel(root_,0),loadControls(),
-                                     config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr,fighters_);
+                                     config.remastered&&v.widescreen?L"MK1_WIDESCREEN":nullptr,fighters_,config.remastered?v.darkStages:-1,L"MK1_DARK_STAGES");
   if(!CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW|(environment.empty()?0:CREATE_UNICODE_ENVIRONMENT),
                      environment.empty()?nullptr:environment.data(),root_.c_str(),&si,&pi))throw std::runtime_error("start session");
   CloseHandle(pi.hThread);process_=pi.hProcess;processId_=pi.dwProcessId;exitCode_=STILL_ACTIVE;stopping_=false;gameWindow_=nullptr;gamePid_=0;nextDiscovery_=0;
