@@ -15,7 +15,7 @@ class NativeLauncherTests(unittest.TestCase):
             env={'PATH':str(quality.DEFAULT_CC.parent)+os.pathsep+os.environ.get('PATH',''),'MK2_ADAPTER_PROJECT_ROOT':str(quality.ROOT)}
             build=quality.command([quality.DEFAULT_CC,'-std=c++17','-O2','-static','-municode','-Wall','-Wextra','-Werror',
                 '-I'+str(quality.ROOT/'native/launcher'),quality.ROOT/'native/tests/mk2_native_launcher_tests.cpp',
-                quality.ROOT/'native/launcher/launcher_backend.cpp','-luser32','-lshell32',*arguments(quality.ROOT),'-o',exe],scratch,env=env,timeout=120)
+                quality.ROOT/'native/launcher/launcher_backend.cpp',*arguments(quality.ROOT),'-luser32','-lshell32','-o',exe],scratch,env=env,timeout=120)
             self.assertTrue(build['passed'],quality.compact(build))
             result=quality.command([exe,scratch/'portable root'],scratch,env=env,timeout=35)
             self.assertTrue(result['passed'],quality.compact(result))

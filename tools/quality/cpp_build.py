@@ -105,7 +105,7 @@ def weight(source, flags):
 
 
 def route(args):
-    """Recognize only the project's simple GCC compile/link form for the large MK2 core."""
+    """Recognize only the project's simple GCC compile/link form: the units of any such call compile side by side, cached."""
     if len(args) < 5 or Path(args[0]) != q.DEFAULT_CC or str(args[-2]) != '-o':
         return None
     body = list(map(str, args[1:-2]))
@@ -115,7 +115,7 @@ def route(args):
     if any(value in blocked or value.startswith(('-flto', '-save-temps', '-B', '-specs', '--specs', '-wrapper', '@')) for value in body):
         return None
     sources = [Path(value).absolute() for value in body if not value.startswith('-') and Path(value).suffix.lower() in ('.cpp', '.cc', '.cxx')]
-    if len(sources) < 2 or q.ROOT / 'native/mk2/mk2_task_batch.cpp' not in sources:
+    if not sources:
         return None
     source_text = {str(p) for p in sources}
     flags, links = [], []
@@ -329,7 +329,7 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
 
             # Heaviest units first (longest-processing-time order); objects keep their source index for the link.
             weights = [weight(source, flags) for source in sources]
-            memory = MemoryGate(int(available_memory() * 0.8))
+            memory = MemoryGate(int(os.environ.get('TRIUNIT_BUILD_MEMORY') or available_memory() * 0.8))   # a parallel test run gives each build its share
             order = sorted(range(len(sources)), key=lambda i: -weights[i])
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 done = dict(zip(order, pool.map(compile_one, [(i, sources[i]) for i in order])))
@@ -357,10 +357,12 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                                      timeout=remaining, unset_env=removed_env)
                 try:
                     if configuration is not None and configuration.is_file():
-                        cache_bytes(cache)
-                        trimmed = maintain([tool, '--cleanup'])
-                        if not trimmed['passed']:
-                            raise RuntimeError(trimmed['stdout'])
+                        # ccache keeps CACHE_SIZE by itself as it stores; a full sweep on every build passed its deadline
+                        # with several builds side by side (20/12/2026).
+                        if cache_bytes(cache) > int(CACHE_SIZE.removesuffix('MB')) * 10**6:
+                            trimmed = maintain([tool, '--cleanup'])
+                            if not trimmed['passed']:
+                                raise RuntimeError(trimmed['stdout'] or 'ccache --cleanup did not finish')
                         if (objects / 'stats.log').is_file():
                             try:
                                 stats = maintain([tool, '--print-log-stats', '--format', 'json'])

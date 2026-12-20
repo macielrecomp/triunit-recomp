@@ -165,7 +165,8 @@ class CppBuildTests(unittest.TestCase):
                         expired[0] = True
                         return builder.failed('Simulated maintenance timeout', True)
                     return real(args, *positional, **kwargs)
-                with patch.object(builder, 'time', clock), patch.object(q, 'command', side_effect=fail_maintenance):
+                with patch.object(builder, 'time', clock), patch.object(q, 'command', side_effect=fail_maintenance), \
+                        patch.object(builder, 'CACHE_SIZE', '0MB'):   # over the limit: the sweep runs (0 = no limit for ccache)
                     result, _ = self.build(name='maintenance-' + mode[2:], cached=True)
                 self.assertFalse(result['passed'])
                 self.assertFalse(result['object_cleanup']['exists_after'])
@@ -222,6 +223,7 @@ class CppBuildTests(unittest.TestCase):
         self.assertEqual(selected['sources'], [source, self.main])
         self.assertEqual(selected['flags'], ['-O1', '-DVALUE=7'])
         self.assertEqual(selected['link_flags'], ['-lbcrypt'])
+        self.assertEqual(builder.route([q.DEFAULT_CC, '-O1', self.main, '-o', self.scratch / 'one.exe'])['sources'], [self.main])
         # On Windows the MK2 build's own flags (package_native.FLAGS) take the parallel route: units, cache and progress.
         # Linux and macOS add the SDL3 -isystem folders, which the route refuses: one g++ there, as before.
         from tools.mk2 import package_native

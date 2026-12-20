@@ -21,8 +21,8 @@ class LauncherLifecycleTests(unittest.TestCase):
                        'gdi32','user32','shell32','winmm','xinput9_1_0')
             result=quality.command([quality.DEFAULT_CC,'-std=c++17','-O2','-municode',
                 '-Wall','-Wextra','-Werror','-Wno-missing-field-initializers',
-                *[quality.ROOT/path for path in sources],*['-l'+name for name in libraries],
-                '-o',executable]+backend_arguments(quality.ROOT),scratch,env=env,timeout=120)
+                *[quality.ROOT/path for path in sources],*backend_arguments(quality.ROOT),
+                *['-l'+name for name in libraries],'-o',executable],scratch,env=env,timeout=120)
             self.assertTrue(result['passed'],result)
             result=quality.command([executable,scratch/'root'],scratch,env=env,timeout=20)
             self.assertTrue(result['passed'],result)
@@ -35,7 +35,7 @@ class LauncherLifecycleTests(unittest.TestCase):
             result=quality.command([quality.DEFAULT_CC,'-std=c++17','-O2','-municode',
                 '-Wall','-Wextra','-Werror','-I'+str(quality.ROOT/'native/launcher'),
                 quality.ROOT/'native/tests/mk2_launcher_lifecycle_tests.cpp',
-                quality.ROOT/'native/launcher/launcher_backend.cpp','-luser32','-o',executable]+backend_arguments(quality.ROOT),
+                quality.ROOT/'native/launcher/launcher_backend.cpp',*backend_arguments(quality.ROOT),'-luser32','-o',executable],
                 scratch,env=env,timeout=90)
             self.assertTrue(result['passed'],result)
             result=quality.command([executable,scratch/'root'],scratch,env=env,timeout=55)

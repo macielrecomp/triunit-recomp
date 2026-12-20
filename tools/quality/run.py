@@ -3,6 +3,7 @@ from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 import argparse
+import ast
 import ctypes
 import hashlib
 import importlib.util
@@ -380,10 +381,10 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
     if args and Path(str(args[0])).name.lower().startswith(("g++", "clang++", "c++")):
         from tools.setup.paths import with_generated   # includes generated on this machine (generated/<game>/<sha>/)
         args = with_generated(args)
-    if parallel_cpp and args and Path(args[0]) == DEFAULT_CC and not unset_env and output_limit == OUTPUT_LIMIT and (cwd is None or Path(cwd) == ROOT):
+    if parallel_cpp and args and Path(args[0]) == DEFAULT_CC and not unset_env and output_limit >= OUTPUT_LIMIT and (cwd is None or Path(cwd) == ROOT):
         from tools.quality.cpp_build import route, build
         selected = route(args)
-        if selected is not None:
+        if selected is not None and selected["executable"].is_relative_to(Path(scratch).absolute()):
             return build(**selected, scratch=scratch, env=env, timeout=timeout)
     if args and Path(str(args[0])).name.lower().startswith(("g++", "clang++", "c++", "ccache")):
         args = for_system(args)
@@ -565,6 +566,39 @@ def portable_units(flags, scratch, env):
     return {"name": "portable-units", "passed": not wrong, "checked": len(names), "wrong": wrong}
 
 
+# Cases and scripts that read a real clock or have deadlines of their own: they run alone, after the others.
+CLOCKED = {"stereo-audio", "setup-queue", "mk3-launcher", "launcher-selection", "test_launcher_lifecycle.py",
+           "test_native_launcher.py", "test_host_close.py", "test_cmos_rename_retry.py", "test_native_json.py"}
+CASE_MEMORY, SCRIPT_MEMORY, CLOSURE_MEMORY = 600 << 20, 1 << 30, 2 << 30   # one unit; a script's build; a whole-program one
+# The longest scripts by the clock (20/12, over 100 s each side by side), in the order they start: none is left for the end.
+LONGEST = ("test_first_fight_video.py", "test_save_state.py", "test_reference.py", "test_architectural_dispatch.py",
+           "test_valid_cmos_startup.py", "test_valid_host_edges.py", "test_first_fight_ops.py", "test_live_suspend.py",
+           "test_start_release.py", "test_valid_cmos_draw_generator.py")
+SPLIT = {"test_reference.py": 8, "test_architectural_dispatch.py": 6, "test_save_state.py": 5}   # independent tests: this many processes
+SLACK = 4   # the hang guards were measured on an idle machine; side by side a test may take longer
+
+
+def test_groups(script, count):
+    """Every test of a unittest script, as `count` lists of Class.test names for separate processes."""
+    names = [f"{group.name}.{item.name}" for group in ast.parse(script.read_text(encoding="utf-8")).body if isinstance(group, ast.ClassDef)
+             for item in group.body if isinstance(item, ast.FunctionDef) and item.name.startswith("test")]
+    return [names[n::count] for n in range(count)]
+
+
+def in_parallel(jobs):
+    """Run (memory, work) jobs side by side, one per core, while their reservations fit 80% of the free memory; results in
+    the order given. Each job starts in that order: put the longest first."""
+    from concurrent.futures import ThreadPoolExecutor
+    from tools.quality.cpp_build import MemoryGate, available_memory
+    gate = MemoryGate(int(available_memory() * 0.8))
+
+    def held(job):
+        with gate(job[0]):
+            return job[1]()
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        return list(pool.map(held, jobs))
+
+
 def fast(cc, sanitizer, scratch, graphics=False):
     flags = [str(cc), "-std=c++17", "-O1" if sanitizer != "none" else "-O2", "-ffp-contract=off",
              "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "native/include"),
@@ -719,53 +753,83 @@ def fast(cc, sanitizer, scratch, graphics=False):
               or any(not any((ROOT / "roms" / game).glob("*")) for game in generated_games(c[1]) | ROM_FROM_ROOT.get(c[0], set()))]
     rows += [{"name": name, "skipped": "needs the user's ROM"} for name in no_rom]
     cases = [c for c in cases if c[0] not in no_rom]
-    for name, sources, extra, arguments in cases:
-        exe = scratch / (name + ".exe")
-        build = command(flags + [str(ROOT / path) for path in sources] + extra
-                        + ["-o", str(exe)], scratch, timeout=240 if name == "mk2-foundation" else 120, env=env)
-        row = {"name": name, "build": compact(build), "passed": False,
-               "sources": {path: sha(ROOT / path) for path in sources}}
-        if build["passed"]:
-            run = command([exe, *arguments], scratch, timeout={"scalefx-window": 90, "fighter-bicubic-window": 90}.get(name, 30), env=env)   # hang guards, about 2x the runs measured idle on 06/12 (fighter 41 s)
+    def folder(name):   # its own TEMP: no two tests share a file
+        path = scratch / ("run-" + name)
+        path.mkdir(exist_ok=True)
+        return path
+
+    def report(row):
+        print(f"{'PASS' if row['passed'] else 'FAIL'} {row['name']}", flush=True)
+        if not row["passed"]:
+            print((row.get("run") or row["build"])["output_tail"], flush=True)
+        return row
+
+    def build_case(case):
+        name, sources, extra, _ = case
+        extra = sorted(extra, key=lambda flag: flag.startswith("-l"))   # libraries after every source: the parallel route's form
+        build = command(flags + [str(ROOT / path) for path in sources] + extra + ["-o", str(folder(name) / (name + ".exe"))],
+                        folder(name), timeout=SLACK * (240 if name == "mk2-foundation" else 120), env=env)
+        return {"name": name, "build": compact(build), "passed": False,
+                "sources": {path: sha(ROOT / path) for path in sources}}
+
+    def run_case(case, row, slack=1):
+        name, arguments = case[0], case[3]
+        exe = folder(name) / (name + ".exe")
+        if row["build"]["passed"]:
+            run = command([exe, *arguments], folder(name), timeout=slack * {"scalefx-window": 90, "fighter-bicubic-window": 90}.get(name, 30), env=env)   # hang guards, about 2x the runs measured idle on 06/12 (fighter 41 s)
             row.update(run=compact(run), passed=run["passed"])
             if name == "scalefx-window":
                 # Use a fresh process for the remaining DX12 queues.
-                crt = command([exe, "crt"], scratch, timeout=240, env=env)   # 107 s measured idle on 06/12
+                crt = command([exe, "crt"], folder(name), timeout=240, env=env)   # 107 s measured idle on 06/12
                 row.update(crt_run=compact(crt), passed=row["passed"] and crt["passed"])
-        rows.append(row)
-        print(f"{'PASS' if row['passed'] else 'FAIL'} {name}", flush=True)
+        return report(row)
+
+    alone = {c[0] for c in cases if graphics or c[0] in CLOCKED}
+    jobs = [(0, CASE_MEMORY, lambda c=c: build_case(c) if c[0] in alone else run_case(c, build_case(c), SLACK)) for c in cases]
+    scripts = []
     if not graphics and SYSTEM != "windows":
         rows.append({"name": "mk2-python-tests", "skipped": "Windows tools over the user's ROM (Linux: the F1 gate)"})
     if not graphics and SYSTEM == "windows":
         for name in ("test_foundation.py", "test_executor.py", "test_reference.py", "test_adsp.py", "test_dsp_branch_closure.py", "test_attract_dma.py", "test_video_irq.py", "test_dispatcher.py", "test_task_resume.py", "test_task_queue.py", "test_task_palette.py", "test_task_draw.py", "test_task_batch.py", "test_coin_queue.py", "test_coin_accounting.py", "test_coin_pair.py", "test_start_wait.py", "test_next_wait.py", "test_prestart_wait.py", "test_start_input.py", "test_start_release.py", "test_selection.py", "test_first_fight.py", "test_architectural_dispatch.py", "test_replay.py", "test_crash_report.py", "test_coverage.py", "test_replay_state.py", "test_qualification.py", "test_live_suspend.py", "test_save_state.py", "test_first_fight_controls.py", "test_first_fight_ops.py", "test_first_fight_video.py", "test_first_fight_adsp.py", "test_stream_transport.py", "test_native_json.py", "test_native.py", "test_scanout_reference.py", "test_native_settings.py", "test_dac_timeline.py", "test_dac_reference.py", "test_audio.py", "test_batch_cli.py", "test_continuation.py", "test_native_continuation.py", "test_profile.py", "test_valid_cmos_boot.py", "test_host_controls.py", "test_host_runtime.py", "test_native_dependencies.py", "test_compact_dsp.py", "test_offline_decode.py", "test_host_resume.py", "test_profile_session.py", "test_first_boot_sport.py", "test_launcher_lifecycle.py", "test_native_launcher.py", "test_static_cfg.py", "test_valid_cmos_startup.py", "test_valid_cmos_draw.py", "test_valid_cmos_draw_generator.py", "test_valid_host_session.py", "test_host_close.py", "test_valid_host_edges.py", "test_profile_cpp.py", "test_cmos_file_cpp.py", "test_cmos_rename_retry.py"):
             script = ROOT / "tools/mk2" / name
             classes = ["GuardTests"] if name == "test_offline_decode.py" else ["ExternalIrqTests","PairWindowTests"] if name == "test_coin_pair.py" else ["NativeSettingsTests"] if name == "test_native_settings.py" else []
-            result = command([sys.executable, "-B", script, *classes], scratch,
-                             timeout=600 if name == "test_reference.py" else
-                             # These compile the generated whole-program closure (executor from reset).
-                             900 if name in ("test_executor.py", "test_native.py", "test_profile.py", "test_profile_session.py",
-                                             "test_valid_cmos_boot.py", "test_valid_cmos_startup.py") else
-                             480 if name == "test_live_suspend.py" else
-                             900 if name == "test_save_state.py" else
-                             600 if name == "test_host_runtime.py" else
-                             300 if name == "test_valid_cmos_startup.py" else
-                             300 if name == "test_first_fight_video.py" else
-                             240 if name == "test_architectural_dispatch.py" else
-                             180 if name in ("test_host_close.py", "test_profile_cpp.py", "test_native_launcher.py") else
-                             120 if name in ("test_attract_dma.py", "test_valid_cmos_boot.py", "test_profile_session.py",
-                                             "test_first_boot_sport.py", "test_launcher_lifecycle.py",
-                                             "test_continuation.py") else
-                             120 if name in ("test_start_release.py", "test_first_fight_ops.py", "test_valid_cmos_draw_generator.py", "test_valid_host_edges.py",
-                                             "test_first_fight_adsp.py") else 30)
-            row = {"name": "mk2-" + name.removesuffix(".py"), "passed": result["passed"],
-                   "script_sha256": sha(script), "run": compact(result)}
-            rows.append(row)
-            print(f"{'PASS' if row['passed'] else 'FAIL'} {row['name']}", flush=True)
+            limit = (600 if name == "test_reference.py" else
+                       # These compile the generated whole-program closure (executor from reset).
+                       900 if name in ("test_executor.py", "test_native.py", "test_profile.py", "test_profile_session.py",
+                                       "test_valid_cmos_boot.py", "test_valid_cmos_startup.py") else
+                       480 if name == "test_live_suspend.py" else
+                       900 if name == "test_save_state.py" else
+                       600 if name == "test_host_runtime.py" else
+                       300 if name == "test_valid_cmos_startup.py" else
+                       300 if name == "test_first_fight_video.py" else
+                       240 if name == "test_architectural_dispatch.py" else
+                       180 if name in ("test_host_close.py", "test_profile_cpp.py", "test_native_launcher.py") else
+                       120 if name in ("test_attract_dma.py", "test_valid_cmos_boot.py", "test_profile_session.py",
+                                       "test_first_boot_sport.py", "test_launcher_lifecycle.py",
+                                       "test_continuation.py") else
+                       120 if name in ("test_start_release.py", "test_first_fight_ops.py", "test_valid_cmos_draw_generator.py", "test_valid_host_edges.py",
+                                       "test_first_fight_adsp.py") else 30)
+            title = "mk2-" + name.removesuffix(".py")
+            groups = test_groups(script, SPLIT[name]) if name in SPLIT else [classes]
+            scripts += [(title if len(groups) == 1 else f"{title}-{n}", script, group, limit, name in CLOCKED)
+                        for n, group in enumerate(groups, 1)]
     if not graphics:
-        script = ROOT / "tools/setup/test_setup.py"
-        result = command([sys.executable, "-B", script], scratch, timeout=60)
-        rows.append({"name": "setup-cli", "passed": result["passed"], "script_sha256": sha(script), "run": compact(result)})
-        print(f"{'PASS' if result['passed'] else 'FAIL'} setup-cli", flush=True)
+        scripts.append(("setup-cli", ROOT / "tools/setup/test_setup.py", [], 60, False))
+
+    def run_script(name, script, classes, limit, slack=1):
+        memory = CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY
+        result = command([sys.executable, "-B", script, *classes], folder(name), timeout=slack * limit,
+                         env={"TRIUNIT_BUILD_MEMORY": str(memory)})
+        return report({"name": name, "passed": result["passed"], "script_sha256": sha(script), "run": compact(result)})
+
+    jobs += [(9999 - LONGEST.index(script.name) if script.name in LONGEST else limit, CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY,
+              lambda row=(name, script, classes, limit): run_script(*row, SLACK))
+             for name, script, classes, limit, clocked in scripts if not clocked]
+    order = sorted(range(len(jobs)), key=lambda n: -jobs[n][0])   # then the longest hang guards
+    done = dict(zip(order, in_parallel([jobs[n][1:] for n in order])))
+    rows += [run_case(c, done[n]) if c[0] in alone else done[n] for n, c in enumerate(cases)]
+    rows += [done[n] for n in range(len(cases), len(jobs))]
+    rows += [run_script(*row[:4]) for row in scripts if row[4]]
     return rows
 
 

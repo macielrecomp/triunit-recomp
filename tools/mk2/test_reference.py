@@ -114,6 +114,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertTrue(set(range(0x998, 0x99f)) <= set(reference.DSP_PCS))
 
     def test_dispatcher_native_self_read_is_rejected_before_fetch_subtraction(self):
+        len(reference.DISPATCHER_INSTRUCTION_BITS)   # read from the ROM on first use: before the reader is patched
         rows = [[114, 0xff811710, 0xff811740, 0x8222, 818697, 16]]
         with patch.object(reference, "factory_program_image", return_value=b""), patch.object(reference, "factory_opcode_reader", return_value=lambda pc: 0x0d5f):
             proof = reference.validate_dispatcher_native_data({"dispatcher_bus": rows}, None, None)
@@ -123,6 +124,7 @@ class ReferenceTests(unittest.TestCase):
                 reference.validate_dispatcher_native_data({"dispatcher_bus": rows}, None, None)
 
     def test_task_resume_native_data_keeps_every_read_and_rejects_unknown_phase(self):
+        len(reference.DISPATCHER_INSTRUCTION_BITS)   # read from the ROM on first use: before the reader is patched
         rows = [[114, 0xff811710, 0xff811740, 0x8222, 846457, 16]]
         with patch.object(reference, "factory_program_image", return_value=b""), patch.object(reference, "factory_opcode_reader", return_value=lambda pc: 0x0d5f):
             for phase in ("task_resume", "task_queue", "task_palette", "task_draw"):

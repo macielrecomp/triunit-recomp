@@ -145,12 +145,19 @@ intencional da CPU original exige representação C++ bem definida e prova próp
 
 ## Performance e interpretação
 
-### Compilação incremental do núcleo MK2
+### Bateria rápida em paralelo
 
-O runner reconhece as chamadas simples de GCC que compilam o núcleo grande
-`mk2_task_batch.cpp` junto de outros fontes. Compila até duas unidades em
-paralelo, conserva as flags e a ordem dos objetos no link e remove os objetos
-temporários ao sair. Chamadas com opções não reconhecidas seguem o caminho
+`fast` roda os testes independentes ao mesmo tempo, um por núcleo, enquanto as
+reservas de memória couberem em 80% da memória livre; os mais longos começam
+primeiro e três deles são divididos em processos (`SPLIT`). Os que leem o
+relógio ou têm prazo próprio (`CLOCKED`) rodam sozinhos no fim. Medido em
+20/12/2026 (16 threads, 32 GB), com os mesmos testes: de 39 min para 6,7 min.
+
+### Compilação incremental
+
+O runner reconhece as chamadas simples de GCC (bibliotecas depois dos fontes).
+Compila uma unidade por núcleo, dentro da memória livre, conserva as flags e a
+ordem dos objetos no link e remove os objetos temporários ao sair. Chamadas com opções não reconhecidas seguem o caminho
 original. Não altera os fontes gerados nem o nível de otimização.
 
 Para instalar explicitamente a ferramenta portátil e autenticada, sem alterar
@@ -163,9 +170,9 @@ python -B -m unittest tools.quality.test_cpp_build tools.mk2.test_build_identiti
 
 O ccache 4.14.2 fica em `build/toolchain/ccache-4.14.2`. Sem a ferramenta,
 o runner compila em paralelo sem cache. O único cache compartilhado fica em
-`build/native/compiler-cache`, com orçamento interno de 60 MB e verificação
-do limite total de **64.000.000 bytes**, incluindo metadados. Essa retenção
-de objetos foi autorizada pelo usuário em 04/11/2026. ROMs, estados do jogo,
+`build/native/compiler-cache`, com orçamento interno de 1.900 MB e verificação
+do limite total de **2.000.000.000 bytes**, incluindo metadados (decisão do
+usuário em 18/11/2026). A varredura `--cleanup` só roda acima do orçamento. ROMs, estados do jogo,
 áudio e imagens de teste não entram nesse cache.
 
 Cada execução usa configuração isolada, ignora variáveis ambientes `CCACHE_*`,
