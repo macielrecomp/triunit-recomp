@@ -203,7 +203,7 @@ public:
 // The sheets' noise(): octaves of smooth value noise, 0..1, over a table of those numbers. With `wrap` it repeats every
 // `wrap` units of y, for a picture that scrolls (the sheet's own within the first).
 class Noise {
-    std::array<float, 65536> table;
+    std::vector<float> table = std::vector<float>(65536);   // not on the stack: macOS gives a thread 512 KB, and MakeLamp runs on its own
     float At(int x, int y) const { return table[size_t(y & 255) << 8 | size_t(x & 255)]; }
 public:
     explicit Noise(unsigned seed) { Random next(seed); for (float& v : table) v = next(); }
