@@ -17,6 +17,7 @@
 #include "mk3_dma_observer.hpp"
 #include "mk3_profile.hpp"
 #include "mk3_program.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -172,6 +173,31 @@ public:
                 if ((width >> 8) > width_px - endskip_px) width = (width_px - endskip_px) << 8;  // V:496-497
                 const size_t row = size_t(sy) * stride;
                 const auto store = [&](int x, uint16_t value) { store_word(row + size_t(x), value); };
+                // Every read of the row is inside the ROM: the read-only pass has nothing to find in it, and a row that is
+                // neither scaled nor wrapped in x is clipped once instead of at each pixel.
+                if (ix < width && ((o + uint64_t((width >> 8) - (ix >> 8) + 1) * unsigned(bpp)) >> 3) + 1 < gfx.size()) {
+                    const int n = (width - ix) >> 8, last = xflip ? sx - n + 1 : sx + n - 1;
+                    if (!write) ix = width;
+                    else if (!scale && last >= 0 && last <= int(kXMask)) {
+                        const int from = std::max(0, xflip ? sx - right : left - sx), to = std::min(n, (xflip ? sx - left : right - sx) + 1);
+                        const uint8_t* const rom = gfx.data();
+                        const auto read = [&](int k) {
+                            const uint32_t bit = o + uint32_t(k * bpp);
+                            return ((unsigned(rom[bit >> 3]) | unsigned(rom[(bit >> 3) + 1]) << 8) >> (bit & 7)) & mask;
+                        };
+                        const auto at = [&](int k) { return xflip ? sx - k : sx + k; };
+                        if (zero == COLOR_OP && nonzero == COLOR_OP) { for (int k = from; k < to; ++k) store(at(k), color); }
+                        else if (zero == SKIP && nonzero == COPY) {
+                            for (int k = from; k < to; ++k) if (const unsigned pixel = read(k)) store(at(k), uint16_t(pixel | pal));
+                        } else for (int k = from; k < to; ++k) {
+                            const unsigned pixel = read(k);
+                            const Op op = pixel ? nonzero : zero;
+                            if (op == COLOR_OP) store(at(k), color);
+                            else if (op == COPY) store(at(k), uint16_t(pixel | pal));
+                        }
+                        ix = width;
+                    }
+                }
                 while (ix < width) {  // V:507-563
                     if (sx >= left && sx <= right) {
                         if (!write) { if (zero != COLOR_OP || nonzero != COLOR_OP) Extract(o, mask); }  // the write pass's reads
