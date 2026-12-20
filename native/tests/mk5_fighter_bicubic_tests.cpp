@@ -143,7 +143,9 @@ static void check_large(){
         throw std::runtime_error("Two 8x layers lost their order");
     // A trail (MK1's Shadow Kick: up to 9 layers that overlap): every 8x pixel is the chosen layers that cover it, composed
     // in order behind the scenery in front, as one tile per layer gave; no two tiles meet.
-    {uint32_t seed=7;const auto next=[&]{seed=seed*1664525u+1013904223u;return seed>>8;};
+    // The 8x picture the window keeps is this frame's tiles and nothing else, whatever the frames before left, sent or not.
+    {std::vector<uint32_t> buffer(size_t(W)*H*64),texture=buffer;std::vector<LargeBox> shown,copies;size_t sent=0,whole=0;
+     uint32_t seed=7;const auto next=[&]{seed=seed*1664525u+1013904223u;return seed>>8;};
      for(int trial=0;trial<40;++trial){
          FighterFrame f=frame;f.layers.clear();LargeFighters big;
          for(size_t i=0;i<f.opaque_order.size();++i)f.opaque_order[i]=next()%12;
@@ -151,6 +153,7 @@ static void check_large(){
              FighterLayer l{int(next()%28)-4,int(next()%20)-4,2+next()%7,2+next()%6,true,{},2+next()%10};l.pixels.assign(size_t(l.width)*l.height,0xff000000u);
              auto a=std::make_shared<LargeFighter>();a->width=(l.width+4)*8;a->height=(l.height+4)*8;a->pixels.resize(size_t(a->width)*a->height);
              for(auto& p:a->pixels){const uint32_t v=next(),al=v%3==0?0:v%3==1?255:v>>16&255;p=al<<24|((v&0xff)*al/255)<<16|((v>>4&0xff)*al/255)<<8|((v>>2&0xff)*al/255);}
+             if(trial%2)for(size_t k=0;k<a->pixels.size();++k)if((k%a->width/48+k/a->width/48+i)%3)a->pixels[k]=0;   // shards: most of the tile is empty
              f.layers.push_back(std::move(l));big.push_back(a);
          }
          const std::vector<uint8_t> all(f.layers.size(),1);ComposeFighters8x(f,W,H,big,all,tiles);
@@ -170,7 +173,17 @@ static void check_large(){
              }
              if(LargePixel(tiles,x,y)!=want)throw std::runtime_error("An 8x trail's pixel is not its layers in order");
          }
-     }}
+         if(trial%10==9)tiles.clear();   // no fighter at 8x
+         for(auto& t:tiles){DrawnBoxes(t);whole+=t.pixels.size();}
+         WriteLarge(tiles,shown,copies,[&](int x,int y){return buffer.data()+size_t(y)*W*8+x;});
+         for(const auto& b:shown)sent+=size_t(b.right-b.left)*size_t(b.bottom-b.top);
+         if(trial%4==2)continue;   // a frame the window did not draw
+         for(const auto& b:copies)for(int y=b.top;y<b.bottom;++y)for(int x=b.left;x<b.right;++x)texture[size_t(y)*W*8+unsigned(x)]=buffer[size_t(y)*W*8+unsigned(x)];
+         copies.clear();
+         for(int y=0;y<int(H)*8;++y)for(int x=0;x<int(W)*8;++x)
+             if(texture[size_t(y)*W*8+unsigned(x)]!=LargePixel(tiles,x,y))throw std::runtime_error("The kept 8x picture is not the frame's tiles");
+     }
+     if(sent>=whole)throw std::runtime_error("The empty parts of an 8x tile were sent");}
     frame.layers[0].x=-2;frame.layers[0].y=0;
     compose({back,front},tiles);
     if(tiles[0].x||tiles[0].y||tiles[0].width!=48||tiles[0].height!=56)throw std::runtime_error("An 8x tile left the frame");

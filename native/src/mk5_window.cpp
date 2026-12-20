@@ -431,13 +431,13 @@ struct Mk5Window::Impl {
     std::vector<uint32_t> bezel_pixels;mk5bezel::Tv tv;bool bezel_dirty=false;std::wstring bezel_image;
     ComPtr<ID3D12Resource> overlay_texture,overlay_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT overlay_layout{};
     bool overlay_ready=false,overlay_pending=false,overlay_shown=false;mk5training::History history;
-    // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' tiles. large_boxes: the tiles in
-    // the upload buffer; large_copies: the boxes the texture has not received yet (emptied tiles and new ones).
+    // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' drawn parts. large_boxes: those in
+    // the upload buffer; large_copies: the boxes the texture has not received yet (emptied parts and new ones).
     std::unique_ptr<LargeStore> large_store;
     mk5presentation::HudPictures hud_pictures,screen_text;   // F3: the HUD's 8x pictures by content (the composing thread's)
     mk5presentation::ScreenPictures screen_pictures;   // F5: pictures on screens outside a fight (the composing thread's)
     ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
-    std::vector<D3D12_BOX> large_boxes,large_copies;bool large_ready=false,large_shown=false;
+    std::vector<mk5presentation::LargeBox> large_boxes,large_copies;bool large_ready=false,large_shown=false;
     std::vector<mk5presentation::LargeTile> validation_large;
     // The scenery at 8x (mk5_pieces_8x.hpp; MK1_SCENERY_8X=1 with MK1_FIGHTERS_8X): the blocks' pictures in an atlas kept on
     // the GPU, filled as blocks show and started over when full; per frame the writers' map and the placements.
@@ -1145,6 +1145,7 @@ struct Mk5Window::Impl {
         if(std::find(chosen.begin(),chosen.end(),1)!=chosen.end())
             mk5presentation::ComposeFighters8x(frame.fighters,frame.width,frame.height,large,chosen,frame.tiles);
         else frame.tiles.clear();
+        for(auto& tile:frame.tiles)mk5presentation::DrawnBoxes(tile);
         LARGE_INTEGER after{};QueryPerformanceCounter(&after);
         std::lock_guard<std::mutex> lock(stats_mutex);
         if(frames>=60)prepare_timing.duration(after.QuadPart-before.QuadPart,frequency);
@@ -1231,7 +1232,7 @@ struct Mk5Window::Impl {
             }
             write_upload(stage_upload.Get(),stage_layout,staged.scaled,stage_w,stage_h);
         }
-        // The 8x fighters: last frame's tiles are emptied in the upload buffer and this frame's written; draw() copies both.
+        // The 8x fighters: this frame's drawn parts are written in the upload buffer and what last frame's leave is emptied; draw() copies both.
         large_shown=!staged.tiles.empty();
         if(large_shown||!large_boxes.empty()){
             const UINT large_w=w*mk5presentation::large_scale,large_h=h*mk5presentation::large_scale;
@@ -1245,18 +1246,9 @@ struct Mk5Window::Impl {
             }
             void* mapped=nullptr;D3D12_RANGE none{0,0};checked(large_upload->Map(0,&none,&mapped),"D3D12 8x fighter upload map");
             const auto row=[&](UINT x,UINT y){return static_cast<unsigned char*>(mapped)+large_layout.Offset+size_t(y)*large_layout.Footprint.RowPitch+size_t(x)*4;};
-            if(created||large_copies.size()>64)large_copies.assign(1,D3D12_BOX{0,0,0,large_w,large_h,1});   // the whole texture, once
+            if(created||large_copies.size()>1024)large_copies.assign(1,{0,0,int(large_w),int(large_h)});   // the whole texture, once
             if(created)for(UINT y=0;y<large_h;++y)std::memset(row(0,y),0,size_t(large_w)*4);
-            for(const auto& box:large_boxes){
-                for(UINT y=box.top;y<box.bottom;++y)std::memset(row(box.left,y),0,size_t(box.right-box.left)*4);
-                large_copies.push_back(box);
-            }
-            large_boxes.clear();
-            for(const auto& tile:staged.tiles){
-                for(unsigned y=0;y<tile.height;++y)std::memcpy(row(UINT(tile.x),UINT(tile.y)+y),tile.pixels.data()+size_t(y)*tile.width,size_t(tile.width)*4);
-                large_boxes.push_back({UINT(tile.x),UINT(tile.y),0,UINT(tile.x)+tile.width,UINT(tile.y)+tile.height,1});
-                large_copies.push_back(large_boxes.back());
-            }
+            mk5presentation::WriteLarge(staged.tiles,large_boxes,large_copies,[&](int x,int y){return row(UINT(x),UINT(y));});
             large_upload->Unmap(0,nullptr);
         }
         pieces_shown=!staged.pieces.places.empty();pieces_unscaled+=pieces_shown&&!stage_scaled;
@@ -1741,7 +1733,7 @@ struct Mk5Window::Impl {
                 if(large_ready)barrier(large_texture.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
                 D3D12_TEXTURE_COPY_LOCATION dest{};dest.pResource=large_texture.Get();dest.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
                 D3D12_TEXTURE_COPY_LOCATION source{};source.pResource=large_upload.Get();source.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;source.PlacedFootprint=large_layout;
-                for(const auto& box:large_copies)commands->CopyTextureRegion(&dest,box.left,box.top,0,&source,&box);
+                for(const auto& b:large_copies){const D3D12_BOX box{UINT(b.left),UINT(b.top),0,UINT(b.right),UINT(b.bottom),1};commands->CopyTextureRegion(&dest,box.left,box.top,0,&source,&box);}
                 barrier(large_texture.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);large_ready=true;large_copies.clear();
             }
             if(pieces_shown){

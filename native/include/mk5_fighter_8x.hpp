@@ -2,6 +2,7 @@
 // The Remastered fighters at 8x. A fighter layer whose upscaled version exists is drawn from it, over the 4x picture; the
 // others stay 4x bicubic. The versions are made outside the game (tools/remaster/sprites.py), never by the game.
 #include "mk5_fighter_bicubic.hpp"
+#include <cstring>
 #include <memory>
 
 namespace mk5presentation {
@@ -9,7 +10,8 @@ inline constexpr unsigned large_scale=8;
 // A layer's 8x version: colour times coverage and coverage (BGRA), fighter_margin pixels of border on every side.
 struct LargeFighter {unsigned width=0,height=0;std::vector<uint32_t> pixels;};
 using LargeFighters=std::vector<std::shared_ptr<const LargeFighter>>;   // one per layer of a frame; empty: none
-struct LargeTile {int x=0,y=0;unsigned width=0,height=0;std::vector<uint32_t> pixels;};   // a rectangle of the 8x frame
+struct LargeBox {int left,top,right,bottom;};   // of the 8x frame
+struct LargeTile {int x=0,y=0;unsigned width=0,height=0;std::vector<uint32_t> pixels;std::vector<LargeBox> drawn;};   // a rectangle of the 8x frame; drawn: the boxes that hold all its pixels (DrawnBoxes)
 
 // What names a layer's 8x version: its size and pixels (FNV-1a), wherever it is on the screen.
 // shortcut: 64 bits and the pixels are not compared; a clash would draw another pose's picture, take a longer key if one is ever seen.
@@ -97,6 +99,54 @@ inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned 
                 }
             });
         }
+    }
+}
+
+// The parts of a tile with a pixel: runs of cells of 64, a run the row above has too made one box with it. An ice burst's
+// tile is 4 million pixels, nearly all empty; sent whole it took the memory from the game's thread (20/12/2026: 18.4 ms a
+// frame against 15.3 without the 8x fighters).
+inline void DrawnBoxes(LargeTile& tile){
+    constexpr unsigned cell=64;
+    tile.drawn.clear();
+    for(unsigned top=0;top<tile.height;top+=cell){
+        const unsigned bottom=std::min(top+cell,tile.height);
+        const auto before=tile.drawn.size();int from=-1;
+        for(unsigned left=0;left<tile.width+cell;left+=cell){
+            uint32_t any=0;
+            if(left<tile.width)for(unsigned y=top;y<bottom&&!any;++y){
+                const auto* p=tile.pixels.data()+size_t(y)*tile.width;
+                for(unsigned x=left,end=std::min(left+cell,tile.width);x<end;++x)any|=p[x];
+            }
+            if(any){if(from<0)from=int(left);continue;}
+            if(from<0)continue;
+            const LargeBox run{tile.x+from,tile.y+int(top),tile.x+int(std::min(left,tile.width)),tile.y+int(bottom)};from=-1;
+            const auto above=std::find_if(tile.drawn.begin(),tile.drawn.begin()+ptrdiff_t(before),[&](const LargeBox& b){return b.left==run.left&&b.right==run.right&&b.bottom==run.top;});
+            if(above!=tile.drawn.begin()+ptrdiff_t(before))above->bottom=run.bottom;else tile.drawn.push_back(run);
+        }
+    }
+}
+
+// Brings a picture of the 8x frame that holds the boxes `shown` and nothing else to these tiles. row(x,y): its pixel's
+// address. copies: gains every box written.
+template<class Row> void WriteLarge(const std::vector<LargeTile>& tiles,std::vector<LargeBox>& shown,std::vector<LargeBox>& copies,Row&& row){
+    std::vector<LargeBox> stale=std::move(shown),rest;shown.clear();
+    for(const auto& tile:tiles)for(const auto& b:tile.drawn){
+        for(int y=b.top;y<b.bottom;++y)std::memcpy(row(b.left,y),tile.pixels.data()+size_t(y-tile.y)*tile.width+(b.left-tile.x),size_t(b.right-b.left)*4);
+        shown.push_back(b);copies.push_back(b);
+        rest.clear();   // what was shown, less this box
+        for(const auto& s:stale){
+            const LargeBox in{std::max(s.left,b.left),std::max(s.top,b.top),std::min(s.right,b.right),std::min(s.bottom,b.bottom)};
+            if(in.left>=in.right||in.top>=in.bottom){rest.push_back(s);continue;}
+            if(s.top<in.top)rest.push_back({s.left,s.top,s.right,in.top});
+            if(in.bottom<s.bottom)rest.push_back({s.left,in.bottom,s.right,s.bottom});
+            if(s.left<in.left)rest.push_back({s.left,in.top,in.left,in.bottom});
+            if(in.right<s.right)rest.push_back({in.right,in.top,s.right,in.bottom});
+        }
+        stale.swap(rest);
+    }
+    for(const auto& s:stale){
+        for(int y=s.top;y<s.bottom;++y)std::memset(row(s.left,y),0,size_t(s.right-s.left)*4);
+        copies.push_back(s);
     }
 }
 
