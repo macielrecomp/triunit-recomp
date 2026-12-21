@@ -57,6 +57,8 @@ public:
     DrawToken Draw(uint64_t owner) const {return {owner};}
     // The floor blood an actor draw covered at `pixel` (its underlay where a texel covers it), 0 = none.
     uint32_t Blood(size_t pixel) const {return enabled()?opaque_blood_[pixel]:0;}
+    // The pen an actor draw covered at `pixel` (bit 15: scenery).
+    uint16_t Under(size_t pixel) const {return enabled()?opaque_pen_[pixel]:0;}
 
     // Opaque pens use bit 15 for scenery; actor pens use the native palette index.
     void Write(DrawToken& draw,size_t pixel,uint16_t pen,uint32_t covered_blood=0){

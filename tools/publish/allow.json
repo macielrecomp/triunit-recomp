@@ -355,7 +355,7 @@
       },
       {
         "path": "native/mk2/mk2_art.hpp",
-        "max": 34,
+        "max": 39,
         "reason": "MK2's nine stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, light source), no code, colours or ROM bytes. Approved by the user on 21/12/2026."
       },
       {

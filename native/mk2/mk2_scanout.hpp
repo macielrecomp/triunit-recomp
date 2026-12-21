@@ -7,6 +7,7 @@
 #include <bitset>
 #include <climits>
 #include <optional>
+#include <utility>
 
 namespace mk2 {
 class Scanout {
@@ -53,7 +54,7 @@ class Scanout {
     mk5draw::Sampler draw_sampler_;mutable mk5draw::Frame draw_frame_;
     // The stage looks (mk5_look23.hpp, Remastered): the frame's, read at its first line (and again after a load); the arena
     // of the last frame read and its flat sky's brightest pen since it came (state, as MK1's).
-    mk5look23::Frame look_;mutable mk5look23::Memo look_memo_;bool look_read_=false;uint8_t look_arena_=0;uint16_t look_sky_=0;
+    mk5look23::Frame look_;mutable mk5look23::Memo look_memo_;bool look_read_=false;mk5look23::Look look_was_=mk5look23::Look::none;uint8_t look_arena_=0;uint16_t look_sky_=0;
     // The moons' pictures from the user's ROM (made once, when their arena first shows: a cache, not state) and the frame's
     // sky colour under Pit II's old moon.
     std::array<mk5look23::Reduced,std::size(mk5look23::kMoonArts)> moon_pictures_;uint32_t moon_sky_=0;
@@ -106,19 +107,22 @@ class Scanout {
     std::vector<uint32_t> raw_work_,raw_complete_,wide_raw_work_,wide_raw_,wide_under_;mk2art::Work art_cache_;
     mk2art::Shapes shapes_;mk2art::ShapePages art_boxes_,wide_art_boxes_;   // the nearer planes' pixels (made when their arena first shows) and the draws on the pages shown
     template<class Slot,class Word> void ReadArt(const BootVideo& video,Slot&& slot,Word&& word,unsigned page,unsigned column){
-        using S=mk2art::Stage;S stage=mk2art::Of(look_.look);
+        using S=mk2art::Stage;S stage=mk2art::Of(look_.look);if(stages)mk2art::Making();
         if(stage==S::none)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)for(const auto& k:mk2art::kKeys)if(slot(s)==k.palette)stage=k.stage;
         if(stage==S::none||!(stages>>(unsigned(stage)-1)&1))return;
         const auto& ram=*video.slot_ram;const auto inside=[&](uint32_t p){return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=video.wide_rom->size();};
         mk2art::Read(art_,stage,[&](unsigned s){const uint32_t p=slot(s);return inside(p)?p:0u;},word,[&](unsigned pen){return video.palette_ram[pen];},int(int16_t(ram[(mk2::wide::kCameraX-0x01000000)/16])));
         if(stage==S::tower)for(const auto& box:(wide_present_?wide_moons_:moons_)[page&1])if(mk5look23::kMoonArts[box.art].look==look_.look){
             const int centre=wide_present_?TowerCentre(box):((TowerCentre(box)-int(column)+56)&511)-56;art_.from=centre-98;art_.to=centre+97;break;}
-        if(video.look_graphics)for(size_t k=0;k<shapes_.size();++k)if(const auto& s=mk2art::kShapes[k];s.stage==stage&&shapes_[k][0].empty())
+        if(stage==S::forest)mk2art::Moor(art_,(wide_present_?video.wide_shapes:video.shapes)[page&1],!wide_present_,[&](const mk2art::ShapeBox& b){return wide_present_?int(b.left):((int(b.left)-int(column)+100)&511)-100;});
+        if(video.look_graphics)for(size_t k=0;k<shapes_.size();++k)if(const auto& s=mk2art::kShapes[k];s.stage==stage&&s.part!=mk2art::kOut&&shapes_[k][0].empty())
             mk2art::Keep(shapes_[k],s,mk5draw::Decode({s.source,0,s.width,s.height,s.command},*video.look_graphics).pixels);
         art_boxes_=video.shapes;wide_art_boxes_=video.wide_shapes;art_on_=true;
+        // These two start from the arcade's colours alone and every pen of their old look is scenery: that look would be drawn over.
+        if(stage==S::forest||(stage==S::tower&&art_.from!=INT_MIN)){look_={};moon_look_=false;}
     }
     void ReadLook(const BootVideo& video,unsigned page,unsigned column){
-        const auto was=look_.look;moons_=video.moons;wide_moons_=video.wide_moons;
+        const auto was=std::exchange(look_was_,mk5look23::Look::none);moons_=video.moons;wide_moons_=video.wide_moons;
         look_read_=true;art_on_=false;look_={};emit_={};hud_={};screen_={};look_memo_.Begin();moon_look_=false;tower_pan_=0;tower_line_={};kahn_line_={};
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
@@ -146,7 +150,7 @@ class Scanout {
                 return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=rom.size()?p:0;},
             word,
             [&](unsigned pen){return video.palette_ram[pen];},height_);
-        const uint16_t sky=video.palette_ram[0x003f];
+        look_was_=look_.look;const uint16_t sky=video.palette_ram[0x003f];
         if(uint8_t(look_.look)!=look_arena_||mk5look::Sum(sky)>mk5look::Sum(look_sky_)){look_arena_=uint8_t(look_.look);look_sky_=sky;}
         look_.Sky(sky,look_sky_);
         if(look_.look!=was)held_={};
@@ -617,7 +621,7 @@ public:
                     const auto start=size_t(y)*width_;
                     fighter_work_.Line(surface,y,base,x,blood_work_.data()+start,
                                        backdrop_work_.empty()?nullptr:backdrop_work_.data()+start,
-                                       [&](uint16_t pen){const uint32_t rgb=ExpandRgb555(video.palette_ram[pen]);return look_?look_memo_.Pen(look_,pen,rgb,y)|0xff000000u:rgb;},on);
+                                       [&](uint16_t pen){const uint32_t rgb=ExpandRgb555(video.palette_ram[pen]);return look_?look_memo_.Pen(look_,pen,rgb,y)|0xff000000u:art_on_&&look_was_!=mk5look23::Look::none&&art_.Of(pen)?rgb^1:rgb;},on);   // ^1: no fighter's colour, so the look that took an older one's place (ReadArt) goes under him everywhere
                 };
                 if(!fighter_capture_started_){
                     fighter_work_.Begin(width_,height_);
@@ -637,9 +641,10 @@ public:
                         under=Placed(moons_,pen,ExpandRgb555(video.palette_ram[pen]),page_line,int(at))&0xffffff;behind=under|mk5stage::scenery;});
                 for(unsigned x=0;x<width_;++x)
                     if(video.FighterVideo().Blood(row+((column+x)&511)))fighter_blood_.push_back(size_t(rows_)*width_+x);
-                if(art_on_)fighter_work_.Covered(rows_,[&](unsigned x,uint32_t&,uint32_t& behind){   // the scenery under a fighter: his draw took its mark off the backdrop
-                    if(!(behind&mk5stage::scenery))return;
-                    const uint16_t pen=video.BackdropPixel(row+((column+x)&511))&0x7fff;const size_t i=size_t(rows_)*width_+x;
+                if(art_on_)fighter_work_.Covered(rows_,[&](unsigned x,uint32_t& under,uint32_t& behind){   // the scenery under a fighter: his draw took its mark off the backdrop
+                    const size_t at=row+((column+x)&511),i=size_t(rows_)*width_+x;const bool marked=behind&mk5stage::scenery;
+                    const uint16_t pen=(marked?video.BackdropPixel(at):video.FighterVideo().Under(at))&0x7fff;
+                    if(!marked&&(look_||((under^ExpandRgb555(video.palette_ram[pen]))&0xffffff)!=1))return;   // or its pen itself lies under him, by the ^1 above
                     art_work_[i]=uint8_t((art_work_[i]&15)|art_.Of(pen)<<4);raw_work_[i]=ExpandRgb555(video.palette_ram[pen])&0xffffff;});
             }else display_enabled_[rows_]=enabled;
         }
