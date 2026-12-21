@@ -242,6 +242,20 @@ void round3_pens() {
           "Kahn's sky under the moon's light, by its place");
     arena.video.moons[0].clear(); arena.Frame(night);
     check(night.presentation()[0] == Opaque(Glowed(mk5look::Gradient(kBloodNight, 0, 1, 1), sky_glow, 1024)), "Kahn's anchor not drawn (the fight's end): the moon holds its last place");
+    std::vector<float> moon{0, 0, 0, 255, 60, 0, 0, 127.5f, 200, 100, 100, 255, 0, 0, 0, 0}; BloodMoon(moon);
+    check(moon[0] == 120 && moon[4] == 75 && moon[8] == 200 && moon[9] == 40 && moon[12] == 0, "Kahn's moon has no black part, its light part and what is outside it stay");
+    Board cloudy;   // a cloud (white, on kBloodCloud): 47 columns from the moon's centre (5 off its disc) it is gone, the lit sky there; 100 away, whole
+    cloudy.Palette(0, kClear2, {0});
+    cloudy.Palette(5, 0xffac5160, {0x7fff, 0x3def, 0x2d6b}); cloudy.Palette(6, 0xffac2df0, {0x7fff, 0x7fff});
+    cloudy.video.palette_ram[0x003f] = 0; cloudy.video.vram[512 + 510] = 0x0601;
+    for (const int off : {47, 100}) {
+        cloudy.video.moons[0].clear();
+        mk2::BootVideo::Moon(cloudy.video.moons, far_art, Anchor(far_art, 510 - off - int(kMoonArts[far_art].clear_x), 1 - int(kMoonArts[far_art].clear_y)), 0x8002, 0);
+        const MoonBox& at = cloudy.video.moons[0].at(0); const int rows = at.At(0, 1).second - int(kMoonArts[far_art].clear_y);
+        mk2::Scanout s(true); cloudy.Frame(s);
+        const uint32_t sky = Glowed(mk5look::Gradient(kBloodNight, 0, 1, KahnHaze(rows)), KahnGlow().Row(rows)[off], unsigned(KahnHaze(rows) * 1024 + .5f));
+        check(s.presentation()[0] == Opaque(off == 47 ? sky : Ramp(kBloodCloud, 0xffffff, 1)) && s.pixels()[0] == 0xffffffffu, "Kahn's clouds: none touches the moon, whole away from it");
+    }
     Board tower;   // the Tower A: a wall pen under the window's light, by its place from the arch's anchor; without it, no light
     tower.Palette(0, kClear2, {0});
     tower.Palette(4, 0xffafe9b0, {0x7fff, 0x7fff});
@@ -261,10 +275,117 @@ void round3_pens() {
     tower.Palette(4, 0xffafe9b8, {0x7fff, 0x7fff}); tower.Frame(lit); tower.Palette(4, 0xffafe9b0, {0x7fff, 0x7fff}); tower.Frame(lit);
     check(lit.presentation()[0] == Opaque(Shine(wall, Moonlight::kDark[0])), "the tower's look gone and back: the held place is dropped");
 }
+// The looks of 20/12 by place (mk2_art.hpp), every arena, wide and 4:3: a fighter and a shadow stay, the scenery changes, the
+// game's black (its fades) stays black, and neither the threads nor what a pass kept from another arena change a pixel.
+void art_scenes() {
+    mk2art::Work kept;
+    for (const unsigned w : {534u, 400u}) for (unsigned stage = 1; stage < unsigned(mk2art::Stage::count); ++stage) {
+        constexpr unsigned h = 254; const std::string name = "art: arena " + std::to_string(stage) + " at " + std::to_string(w) + ": ";
+        std::vector<uint8_t> mask(w * h);
+        for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(17 * (y >= 190 ? unsigned(mk2art::kFloor) : 1 + (x / 9 + y / 7) % 8));
+        const size_t shadow = 200 * w + 5, man = 235 * w + 209; mask[shadow] &= 0xf0; mask[man] &= 0xf0;
+        const auto run = [&](mk2art::Work& work, uint32_t rgb, float light) {
+            mk2art::Frame f; f.stage = mk2art::Stage(stage); f.light = light; f.from = 180; f.to = 375;
+            std::vector<uint32_t> raw(w * h), shown, back(w * h), under; for (size_t i = 0; i < raw.size(); ++i) { raw[i] = rgb ? rgb + uint32_t(i % 7) * 0x080808u : 0; back[i] = raw[i] | mk5stage::scenery; }
+            shown = under = raw; shown[shadow] = 0; shown[man] = 0x00ff0000u;
+            mk2art::Apply(f, {shown.data(), back.data(), under.data(), nullptr, mask.data(), w, h, 0}, raw.data(), work);
+            return std::array<std::vector<uint32_t>, 3>{shown, back, under};
+        };
+        const auto lit = run(kept, 0x00605048u, 1), dark = run(kept, 0, 0); mk2art::Work fresh;
+        check(lit[0][shadow] == 0 && lit[0][man] == 0x00ff0000u && lit[2][man] == (lit[1][man] & 0xffffff), (name + "a shadow and a fighter stay, the scenery under them is the look's").c_str());
+        size_t changed = 0, bright = 0; for (size_t i = 0; i < lit[0].size(); ++i) { changed += lit[0][i] != 0x00605048u + uint32_t(i % 7) * 0x080808u; bright += i != man && dark[0][i]; }
+        check(changed > lit[0].size() / 50, (name + "the scenery takes the look").c_str()); check(!bright, (name + "a black frame stays black").c_str());
+        check(run(fresh, 0x00605048u, 1) == lit, (name + "the same frame, whatever the pass kept").c_str());
+        mk2art::Work one; mk5stage::RowWorkers::inside() = true; const auto alone = run(one, 0x00605048u, 1); mk5stage::RowWorkers::inside() = false;
+        check(alone == lit, (name + "one thread or the row workers, the same frame").c_str());
+    }
+}
+// The nearer plane of two that share a palette: its draw's own pixels (here every graphics byte is 0xff: all but the rows'
+// skipped ends) take the shape's kind, flipped or not, on their page and lines only; other kinds stay.
+void art_shapes() {
+    {   // the Portal: a pillar's edge is the same against the vortex, the black sky and the moon; none against a figure
+        const unsigned w = 64, h = 40; std::vector<uint32_t> shown(w * h), raw(w * h); std::vector<uint8_t> mask(w * h);
+        const uint8_t behind[] = {mk2art::kSource, mk2art::kClear, mk2art::kDisc, mk2art::kOut};
+        for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(17 * (x >= 20 && x < 40 ? unsigned(mk2art::kStone) : behind[y / 10]));
+        mk2art::Frame f; f.stage = mk2art::Stage::portal; mk2art::Work work;
+        mk2art::Apply(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, raw.data(), work);
+        const auto at = [&](unsigned x, unsigned y) { return shown[y * w + x] & 0xffffff; };
+        check(at(20, 5) && at(20, 5) == at(39, 5) && at(20, 15) == at(20, 5) && at(39, 15) == at(20, 5) && at(20, 25) == at(20, 5) && !at(20, 35) && !at(39, 35) && !at(30, 15) && !at(19, 15),
+              "art: the Portal's pillar edge goes up past the vortex");
+    }
+    check(mk2art::OfPalette(mk2art::Stage::tomb, 0xffad2640, 1) == mk2art::kStone && mk2art::OfPalette(mk2art::Stage::tomb, 0xffade110, 1) == mk2art::kOut, "art: a figure's palette beside the arenas' is no scenery");
+    const auto& s = mk2art::kShapes[0]; std::array<uint16_t, 18> r{}; r[2] = uint16_t(s.source); r[3] = uint16_t(s.source >> 16); r[4] = 10; r[5] = 256 + 20; r[6] = s.width; r[7] = s.height; r[12] = 256;
+    mk2art::ShapePages pages; mk2art::Note(pages, r, 0x8002, 3); mk2art::Note(pages, r, 0x8002, 3); r[7] ^= 1; mk2art::Note(pages, r, 0x8002, 3);
+    check(pages[0].empty() && pages[1].size() == 1 && pages[1][0].left == 13 && pages[1][0].top == 276, "art: a shape's draw is one box on its clip's page; another size is another art");
+    mk2art::Shapes shapes; std::vector<uint16_t> art(size_t(s.width) * s.height, mk5draw::kAbsent); art[s.width + 2] = 7; mk2art::Keep(shapes[0], s, art);   // one pixel: row 1, column 2
+    std::vector<uint8_t> row(40, uint8_t(mk2art::kFar * 17)); row[14] = uint8_t(mk2art::kFar << 4);
+    auto want = row; mk2art::Carve(pages[1], shapes, 276, row.data(), 40, 0, 40, false); check(row == want, "art: a row the art leaves empty stays");
+    want[15] = uint8_t(s.part * 17); mk2art::Carve(pages[1], shapes, 277, row.data(), 40, 0, 40, false); check(row == want, "art: the shape's own pixel takes its kind, the rest stays");
+    pages[1][0].flip_x = true; pages[1][0].left = int16_t(14 - (s.width - 3)); want[14] = uint8_t(s.part << 4); mk2art::Carve(pages[1], shapes, 277, row.data(), 40, 0, 40, false);
+    check(row == want, "art: flipped, and under a fighter only the kind below changes");
+    // Sixteen at a time and one by one, on a page's row whose columns go round: every place of the box, against the rule itself.
+    for (size_t i = 0; i < art.size(); ++i) art[i] = i * 7 % 11 < 6 ? uint16_t(1) : i % 3 ? uint16_t(0) : mk5draw::kAbsent;
+    mk2art::Keep(shapes[0], s, art); bool same = true;
+    for (int left = -200; left < 520; left += 9) for (const bool flip : {false, true}) {
+        const int first = (left * 5) & 511; pages[1][0].left = int16_t(left); pages[1][0].flip_x = flip; row.resize(400); for (size_t i = 0; i < row.size(); ++i) row[i] = uint8_t(i * 37 % 9 | (i * 5 % 9) << 4); want = row;
+        for (int i = 0; i < s.width; ++i) { const uint16_t v = art[size_t(s.width) + (flip ? s.width - 1 - i : i)]; const int at = left + i, x = (at - first) & 511; if (!v || v == mk5draw::kAbsent || at < 0 || at > 511 || x > 399) continue;
+            uint8_t& k = want[size_t(x)]; if ((k & 15) == mk2art::kFar) k = uint8_t((k & 0xf0) | s.part); if (k >> 4 == mk2art::kFar) k = uint8_t((k & 15) | s.part << 4); }
+        mk2art::Carve(pages[1], shapes, 277, row.data(), 400, first, 512, true); same &= row == want;
+    }
+    check(same, "art: a shape's row by blocks is the one by pixels");
+}
+// The Pit II's bottom: the fall drops the arena's palettes, and the spikes' own is its key.
+void art_at_the_pits_bottom() {
+    Board b; b.Mode(9); b.Palette(3, 0xffafc270, {0, 0x2108, 0x4210});
+    for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = i < 900 ? 0x0302 : 0x0301;
+    mk2::Scanout off(true), on(true); on.stages = 1u << (unsigned(mk2art::Stage::pit2) - 1); b.Frame(off); b.Frame(on);
+    check(on.presentation() != off.presentation() && on.pixels() == off.pixels(), "art: the Pit II's bottom takes its look by the spikes' palette");
+}
+// The scenery under a fighter (underlay and backdrop) is what the look gives there without him; he keeps his own colour. The
+// Wasteland's floor starts from today's colour, a mountain's kind comes from its art's box; slot 0x20 is the arena's key.
+void art_under_a_fighter() {
+    for (const bool wide : {false, true}) for (const uint32_t palette : {0xffaba700u, 0xffaba3c0u}) {
+        std::array<std::vector<uint32_t>, 2> plain; std::array<uint32_t, 2> shown{}, under{}, behind{};
+        for (const bool fighter : {false, true}) for (const bool on : {false, true}) {
+            Board b(wide ? 250 : 52); b.video.look_graphics = &kGraphics; b.video.EnableFighters();
+            b.Palette(0x20, 0xffaba3c0, {0, 0x2108}); b.Palette(0x21, palette, {0, 0x2108, 0x4210}); b.video.palette_ram[0x103] = 0x7c00;
+            for (size_t i = 1024; i < 1536; ++i) b.video.vram[i] = 0x2102;
+            b.video.CopyBackdrop(1024, 512, true); b.video.shapes[0].push_back({int16_t(480), uint16_t(0), uint8_t(5), false, false});
+            constexpr uint32_t slot = 0x0102d6f0; b.video.BindFighter(slot); auto& dma = b.video.dma_registers;
+            dma[4] = dma[17] = 510; dma[5] = dma[12] = dma[13] = 2; dma[6] = dma[7] = 1; dma[9] = 3; b.video.dma_palette = 0x0100;
+            if (fighter) b.video.StartDma(0x800c, b.board, {}, false, b.video.FighterGeneration(slot));
+            mk2::Scanout s(true); if (wide) s.EnableWidePresentation(); if (on) s.stages = mk2art::kAll; b.Frame(s, 0x20);
+            const auto& f = wide ? s.wide_fighter_frame() : s.fighter_frame(); const auto& p = wide ? s.wide_presentation() : s.presentation();
+            if (!fighter) { plain[on] = p; continue; }
+            const size_t at = size_t(std::find(f.covered.begin(), f.covered.end(), 1) - f.covered.begin());
+            check(f.serial && at < p.size() && (p[at] & 0xffffff) == (mk2::ExpandRgb555(0x7c00) & 0xffffff), "art: a fighter keeps his own colour");
+            if (at >= p.size()) return;
+            shown[on] = plain[on][at] & 0xffffff; under[on] = f.underlay[at]; behind[on] = f.backdrop.at(at);
+        }
+        check(shown[1] != shown[0] && under == shown && behind[1] == (mk5stage::scenery | shown[1]), "art: the scenery under a fighter takes the look");
+    }
+}
+// In the scanout: off, not a pixel differs; on, the arena's scenery takes it over the presentation alone.
+void art_in_the_scanout() {
+    for (const bool wide : {false, true}) {
+        Board b(wide ? 250 : 52); b.video.look_graphics = &kGraphics;
+        b.Palette(0x21, 0xffaba3c0, {0, 0x2108, 0x4210}); for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = 0x2102;
+        if (wide) {   // the whole line drawn in the layer too: its margins are the layer's
+            constexpr size_t W = mk5wide::kLayerWidth; b.video.EnableWide(); std::fill_n(b.video.wide.pens.begin() + W, W, uint16_t(0x2102));
+            b.video.wide.Draw(mk5wide::Kind::shadow, 0, int(W)); for (size_t c = 0; c < W; ++c) b.video.wide.Stamp(W + c);
+        }
+        mk2::Scanout off(true), on(true), none(true); on.stages = mk2art::kAll; none.stages = mk2art::kAll & ~(1u << (unsigned(mk2art::Stage::wasteland) - 1));
+        for (auto* s : {&off, &on, &none}) { if (wide) s->EnableWidePresentation(); b.Frame(*s); }
+        const auto shown = [&](const mk2::Scanout& s) { return wide ? s.wide_presentation() : s.presentation(); };
+        check(shown(none) == shown(off) && on.pixels() == off.pixels(), "art: another arena's bit, and the arcade's own frame, change nothing");
+        check(shown(on).front() != shown(off).front() && shown(on).back() != shown(off).back() && shown(on)[shown(on).size() / 2] != shown(off)[shown(off).size() / 2],
+              "art: the Wasteland's bit gives its look, the margins too");
+    }
+}
 }
 
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); }
+    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_shapes(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

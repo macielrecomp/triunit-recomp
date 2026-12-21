@@ -219,6 +219,17 @@ struct BloodGlow {
     const uint16_t* Row(int rows) const { return light.data() + size_t(std::min(std::abs(rows), kHeight - 1)) * kWidth; }   // rows: under the centre
 };
 inline const BloodGlow& KahnGlow() { static const BloodGlow g; return g; }
+// Its moon's picture (premultiplied) on kBloodTint, no part of the disc near black: a red under 160 rises towards 120 (the user, 21/12).
+inline void BloodMoon(std::vector<float>& rgba) {
+    for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        for (size_t c = 0; c < 3; ++c) rgba[i + c] *= kBloodTint[c];
+        if (const float a = rgba[i + 3] / 255; rgba[i] < 160 * a) rgba[i] = 120 * a + rgba[i] * .25f;
+    }
+}
+// Where Kahn's clouds are whole again and where they are gone, by that light (45 and 10 px off the disc); and the haze's
+// light at a row under the moon's centre, against the flat sky's (fitted to the arena's haze pens).
+inline constexpr unsigned kCloudWhole = 416, kCloudGone = 838;
+inline float KahnHaze(int rows) { const float r = float(std::clamp(rows, 0, 32)) / 32; return 1 + .345f * r * r; }
 inline uint32_t Glowed(uint32_t rgb, unsigned glow, unsigned light) {
     const auto m = [&](unsigned s, unsigned k) { return std::min((rgb >> s & 255) + ((k * glow * light + (1u << 19)) >> 20), 255u) << s; };
     return m(16, 96) | m(8, 14) | m(0, 16);

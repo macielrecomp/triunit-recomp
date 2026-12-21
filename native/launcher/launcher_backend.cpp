@@ -295,7 +295,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  std::map<std::wstring,std::wstring,EnvironmentLess> values;auto* original=GetEnvironmentStringsW();if(!original)throw std::runtime_error("native process environment");
  for(const auto* cursor=original;*cursor;cursor+=wcslen(cursor)+1){
   const std::wstring row=cursor;const auto eq=row.find(L'=',row[0]==L'='?1:0);
-  if(eq!=std::wstring::npos&&_wcsnicmp(row.c_str(),L"MK1_",4)!=0&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_DARK_STAGES=",16)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
+  if(eq!=std::wstring::npos&&_wcsnicmp(row.c_str(),L"MK1_",4)!=0&&_wcsnicmp(row.c_str(),L"MK2_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK3_WIDESCREEN=",15)!=0&&_wcsnicmp(row.c_str(),L"MK2_DARK_STAGES=",16)!=0&&_wcsnicmp(row.c_str(),L"MK3_DARK_STAGES=",16)!=0)values[row.substr(0,eq)]=row.substr(eq+1);
  }FreeEnvironmentStringsW(original);
  const auto& preset=mk5video::presets[size_t(v.scanlines)];
  values[L"MK1_CRT_PRESET"]=preset.crt;
@@ -318,7 +318,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
  values[L"MK1_FILL"]=widescreen&&v.fill?L"1":L"0";
  if(widescreen)values[widescreen]=L"1";   // MK1_WIDESCREEN, MK2_WIDESCREEN or MK3_WIDESCREEN: the game's Remastered launch only
  if(!fighters.empty())values[L"MK1_FIGHTERS_8X"]=fighters.wstring();
- if(darkStages>=0)values[stages]=std::to_wstring(darkStages);   // MK1_ or MK3_DARK_STAGES: the game's Remastered launch only
+ if(darkStages>=0)values[stages]=std::to_wstring(darkStages);   // MK1_, MK2_ or MK3_DARK_STAGES: the game's Remastered launch only
  std::vector<wchar_t> block;for(const auto& value:values){const auto row=value.first+L"="+value.second;block.insert(block.end(),row.begin(),row.end());block.push_back(0);}block.push_back(0);return block;
 }
 std::wstring nativeError(const char* error){
@@ -1067,7 +1067,7 @@ bool Backend::launchNative(const fs::path& manifest,const fs::path& settings,boo
   if(selected.remastered&&!spec.playable)throw std::runtime_error("native experiment supports original audio only");
   fighters_=selected.remastered&&selected.video().fighters8x?fightersFolder(root_)/L"mk2":fs::path{};
   auto environment=nativeEnvironment(selected,selected.video(),music,spec.modernVideo,diagnostics||!spec.liveWithoutPixelCheck,customBezel(root_,1),loadControls(),
-                                     selected.remastered&&selected.video().widescreen?L"MK2_WIDESCREEN":nullptr,fighters_);auto expectedPath=spec.executable;expectedPath.make_preferred();
+                                     selected.remastered&&selected.video().widescreen?L"MK2_WIDESCREEN":nullptr,fighters_,selected.remastered?selected.video().darkStages:-1,L"MK2_DARK_STAGES");auto expectedPath=spec.executable;expectedPath.make_preferred();
   mk2::PrepareCmosProfile(spec.profile,spec.seed);
   const auto log=spec.root/L"logs/native-experiment-latest.log";unlinked(log);fs::create_directories(log.parent_path());unlinked(log);mk2Log_=log;
   SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};Handle output,input;

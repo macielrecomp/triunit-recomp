@@ -1,5 +1,6 @@
 #pragma once
 #include "mk2_video.hpp"
+#include "mk2_art.hpp"
 #include "../include/mk5_stage_bicubic.hpp"
 #include "../include/mk5_projectiles.hpp"
 #include "../include/mk5_hud_pens.hpp"
@@ -80,7 +81,7 @@ class Scanout {
     }
     // Kahn's moon (round 3): this line's light and picture row by the anchor's box, the arcade page's and the layer's (glow
     // null: no anchor), placed once a Line call as the Tower's: the light reaches the whole sky.
-    struct KahnLine{const mk5look23::MoonPages* boxes=nullptr;struct Side{const uint16_t* glow=nullptr;const float* picture=nullptr;int centre=0,left=0;unsigned side=0;}arcade,layer;};
+    struct KahnLine{const mk5look23::MoonPages* boxes=nullptr;struct Side{const uint16_t* glow=nullptr;const float* picture=nullptr;int centre=0,left=0;unsigned side=0,light=0;uint32_t night=0;}arcade,layer;};
     mutable KahnLine kahn_line_;
     void PlaceKahn(unsigned line)const{
         kahn_line_={};kahn_line_.boxes=&moons_;
@@ -88,6 +89,8 @@ class Scanout {
             const auto& m=mk5look23::kMoonArts[box.art];if(m.look!=mk5look23::Look::coliseum)continue;
             const auto& picture=moon_pictures_[box.art];const int y=box.At(0,line).second;
             side->glow=mk5look23::KahnGlow().Row(y-int(m.clear_y));side->centre=box.left+int(m.clear_x);side->left=box.left+m.ox;side->side=picture.side;
+            const float under=mk5look23::KahnHaze(y-int(m.clear_y))*look_.Fade(mk5look23::kPit2Sky);   // the sky a cloud there gives way to
+            side->light=unsigned(under*1024+.5f);side->night=mk5look::Gradient(mk5look23::kBloodNight,rows_,height_,under);
             if(y>=m.oy&&y<m.oy+int(picture.side))side->picture=&picture.rgba[size_t(y-m.oy)*picture.side*4];
             break;}
     }
@@ -97,9 +100,26 @@ class Scanout {
     mk5look23::Emits emit_;std::vector<uint8_t> emissive_work_,emissive_,wide_emit_work_,wide_emit_,wide_emissive_;bool emissive_seen_=false;
     mk5look23::HudFrame hud_;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
     mk5look23::HudFrame screen_;   // a chosen screen's text pens (Remastered; mk5look23::kScreens2): bits 4..7 of the mask
+    // The looks of 20/12 by place (mk2_art.hpp): the frame's facts, each pixel's kind and its scenery's arcade colour (the
+    // arcade frame's, and the layer's own in the margins). Presentation only, not state: a load shows one frame without them.
+    mk2art::Frame art_,art_done_;bool art_on_=false;std::vector<uint8_t> art_work_,art_complete_,wide_art_work_,wide_art_,wide_mask_;
+    std::vector<uint32_t> raw_work_,raw_complete_,wide_raw_work_,wide_raw_,wide_under_;mk2art::Work art_cache_;
+    mk2art::Shapes shapes_;mk2art::ShapePages art_boxes_,wide_art_boxes_;   // the nearer planes' pixels (made when their arena first shows) and the draws on the pages shown
+    template<class Slot,class Word> void ReadArt(const BootVideo& video,Slot&& slot,Word&& word,unsigned page,unsigned column){
+        using S=mk2art::Stage;S stage=mk2art::Of(look_.look);
+        if(stage==S::none)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)for(const auto& k:mk2art::kKeys)if(slot(s)==k.palette)stage=k.stage;
+        if(stage==S::none||!(stages>>(unsigned(stage)-1)&1))return;
+        const auto& ram=*video.slot_ram;const auto inside=[&](uint32_t p){return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=video.wide_rom->size();};
+        mk2art::Read(art_,stage,[&](unsigned s){const uint32_t p=slot(s);return inside(p)?p:0u;},word,[&](unsigned pen){return video.palette_ram[pen];},int(int16_t(ram[(mk2::wide::kCameraX-0x01000000)/16])));
+        if(stage==S::tower)for(const auto& box:(wide_present_?wide_moons_:moons_)[page&1])if(mk5look23::kMoonArts[box.art].look==look_.look){
+            const int centre=wide_present_?TowerCentre(box):((TowerCentre(box)-int(column)+56)&511)-56;art_.from=centre-98;art_.to=centre+97;break;}
+        if(video.look_graphics)for(size_t k=0;k<shapes_.size();++k)if(const auto& s=mk2art::kShapes[k];s.stage==stage&&shapes_[k][0].empty())
+            mk2art::Keep(shapes_[k],s,mk5draw::Decode({s.source,0,s.width,s.height,s.command},*video.look_graphics).pixels);
+        art_boxes_=video.shapes;wide_art_boxes_=video.wide_shapes;art_on_=true;
+    }
     void ReadLook(const BootVideo& video,unsigned page,unsigned column){
         const auto was=look_.look;moons_=video.moons;wide_moons_=video.wide_moons;
-        look_read_=true;look_={};emit_={};hud_={};screen_={};look_memo_.Begin();moon_look_=false;tower_pan_=0;tower_line_={};kahn_line_={};
+        look_read_=true;art_on_=false;look_={};emit_={};hud_={};screen_={};look_memo_.Begin();moon_look_=false;tower_pan_=0;tower_line_={};kahn_line_={};
         if(!video.slot_ram)return;
         const auto& ram=*video.slot_ram;
         const auto slot=[&](unsigned s)->uint32_t{const size_t i=(mk2::wide::kPaletteTable+s*mk2::wide::kPaletteEntry-0x01000000)/16;
@@ -137,7 +157,7 @@ class Scanout {
         if(video.look_graphics)for(size_t k=0;k<moon_pictures_.size();++k)
             if(mk5look23::kMoonArts[k].look==look_.look&&mk5look23::kMoonArts[k].picture.side){
                 if(!moon_pictures_[k].side){moon_pictures_[k]=mk5look23::Reduce(mk5look23::kMoonArts[k].picture,*video.look_graphics,word);
-                    if(look_.look==mk5look23::Look::coliseum)for(size_t i=0;i<moon_pictures_[k].rgba.size();++i)if((i&3)<3)moon_pictures_[k].rgba[i]*=mk5look23::kBloodTint[i&3];}
+                    if(look_.look==mk5look23::Look::coliseum)mk5look23::BloodMoon(moon_pictures_[k].rgba);}
                 moon_look_=true;}
         // The Tomb's light stands on its scenery: the rows its anchor's draw on the page shown stands under its rest place.
         if(look_.look==mk5look23::Look::ember)for(const auto& box:moons_[page&1])if(mk5look23::kMoonArts[box.art].look==look_.look)
@@ -148,6 +168,7 @@ class Scanout {
             for(const auto& box:moons_[page&1])if(mk5look23::kMoonArts[box.art].look==look_.look){
                 tower_pan_=((TowerCentre(box)-int(column)+56)&511)-56-mk5look23::kTowerCentre;break;}}
         moon_sky_=ExpandRgb555(video.palette_ram[mk5look23::kPit2Sky])&0xffffff;
+        if(stages)ReadArt(video,slot,word,page,column);
     }
     // A pen's look at this frame row (rgb: its live colour), 0xffRRGGBB; a moon over it by its anchor's box on the page at a
     // page line and column (the boxes' own columns). moon: set to 1 where a moon's box draws the pixel, 2 where its picture
@@ -158,7 +179,7 @@ class Scanout {
         auto& x=look_memo_.At(look_,pen);const auto cls=x.cls;
         if(tower_line_.rim&&cls>=mk5look23::kStone)return TowerLit(x,moons,pen,rgb,column);
         if(kahn_line_.boxes&&(cls==mk5look23::kSky||cls==mk5look23::kHaze))return KahnLit(moons,pen,rgb,column);
-        if(kahn_line_.boxes&&cls==mk5look23::kRamp&&KahnCovers(moons,column))return KahnLit(moons,mk5look23::kPit2Sky,moon_sky_|0xff000000u,column);
+        if(kahn_line_.boxes&&cls==mk5look23::kRamp)return KahnCloud(moons,pen,rgb,column);
         if(!moon_look_||cls==mk5look23::kPlain||look_.look==mk5look23::Look::tower||
            (look_.look==mk5look23::Look::coliseum&&cls!=mk5look23::kSky&&cls!=mk5look23::kHaze))return look_memo_.Pen(look_,pen,rgb,rows_)|0xff000000u;
         return Placed(moons,pen,rgb,line,column,moon);
@@ -181,16 +202,25 @@ class Scanout {
             if(const unsigned x=unsigned(column-s.left);s.picture&&x<s.side&&s.picture[size_t(x)*4+3]>0)c=KahnMoon(c,s.picture+size_t(x)*4,light);}
         return c|0xff000000u;
     }
-    // A cloud under the moon's picture shows the moon, as the flat sky's pen there (19/12: the dark cloud on the disc read as a defect).
-    bool KahnCovers(const mk5look23::MoonPages& moons,int column)const{const auto& s=&moons!=kahn_line_.boxes?kahn_line_.layer:kahn_line_.arcade;
-        const unsigned x=unsigned(column-s.left);return s.picture&&x<s.side&&s.picture[size_t(x)*4+3]>0;}
+    // A cloud under the moon's picture shows the moon, and around it the clouds give way to the lit sky, back whole some 45 px
+    // out (19/12 and 21/12: a dark cloud on the disc, then one touching it, read as defects).
+    __attribute__((always_inline)) inline uint32_t KahnCloud(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,int column)const{
+        const uint32_t c=look_memo_.Pen(look_,pen,rgb,rows_)|0xff000000u;const auto& s=&moons!=kahn_line_.boxes?kahn_line_.layer:kahn_line_.arcade;
+        const unsigned glow=s.glow?s.glow[std::min(std::abs(column-s.centre),mk5look23::BloodGlow::kWidth-1)]:0;
+        return glow>mk5look23::kCloudWhole?KahnClear(c,s,glow,column)|0xff000000u:c;
+    }
+    __attribute__((noinline)) static uint32_t KahnClear(uint32_t c,const KahnLine::Side& s,unsigned glow,int column){
+        const uint32_t sky=mk5look23::Glowed(s.night,glow,s.light);
+        if(const unsigned x=unsigned(column-s.left);s.picture&&x<s.side&&s.picture[size_t(x)*4+3]>0)return KahnMoon(sky,s.picture+size_t(x)*4,s.light);
+        const float t=std::min(float(glow-mk5look23::kCloudWhole)/float(mk5look23::kCloudGone-mk5look23::kCloudWhole),1.f);
+        const auto mix=[&](unsigned at){const float a=float(c>>at&255);return a+(float(sky>>at&255)-a)*t;};return mk5look23::Pack(mix(16),mix(8),mix(0));}
     __attribute__((noinline)) static uint32_t KahnMoon(uint32_t c,const float* q,unsigned light){const float a=q[3]/255,l=float(light)/1024;
         return mk5look23::Pack(float(c>>16&255)*(1-a)+q[0]*l,float(c>>8&255)*(1-a)+q[1]*l,float(c&255)*(1-a)+q[2]*l);}
     __attribute__((noinline)) uint32_t Placed(const mk5look23::MoonPages& moons,uint16_t pen,uint32_t rgb,unsigned line,int column,uint8_t* moon=nullptr)const{
         if(tower_line_.rim&&!(pen&0x8000))if(auto& x=look_memo_.At(look_,pen);x.cls>=mk5look23::kStone)return TowerLit(x,moons,pen,rgb,column);
         if(kahn_line_.boxes&&!(pen&0x8000)){const auto cls=look_memo_.Of(look_,pen);
             if(cls==mk5look23::kSky||cls==mk5look23::kHaze)return KahnLit(moons,pen,rgb,column);
-            if(cls==mk5look23::kRamp&&KahnCovers(moons,column))return KahnLit(moons,mk5look23::kPit2Sky,moon_sky_|0xff000000u,column);}
+            if(cls==mk5look23::kRamp)return KahnCloud(moons,pen,rgb,column);}
         uint32_t c=look_memo_.Pen(look_,pen,rgb,rows_);
         if(!moon_look_||look_.look==mk5look23::Look::tower||look_.look==mk5look23::Look::coliseum)return c|0xff000000u;   // no moon in this arena (the Tower's window, its room with no anchor on the page): the pen's look alone
         const mk5look23::Class cls=look_memo_.Of(look_,pen);
@@ -252,6 +282,18 @@ class Scanout {
         if(backdrop)mk5wide::SeamBackdrop(sources,shown_to,backdrop_to,kWideWidth,height_);
         if(fighter_backdrop)mk5wide::SeamBackdrop(sources,underlay_to,fighter_backdrop_to,kWideWidth,height_);
         if(fighters)for(auto layer:fighters_.layers){layer.x+=move;f.layers.push_back(std::move(layer));}   // the fighters are world
+        if(art_done_&&art_complete_.size()==size_t(width_)*height_&&wide_art_.size()==n){   // the looks by place: the kinds as the pixels came
+            wide_mask_.resize(n);wide_under_.resize(n);
+            for(size_t y=0;y<height_;++y)for(size_t x=0,line=y*width_;x<kWideWidth;){
+                const size_t i=y*kWideWidth+x;const int source=sources[i];size_t run=1;
+                const bool arcade=source>=0||source<=kUnder;   // copied by runs, as above: arcade columns in a row, or the layer's own pixels
+                if(source>=0)while(x+run<kWideWidth&&sources[i+run]==source+int(run))++run;else if(!arcade)while(x+run<kWideWidth&&sources[i+run]<0&&sources[i+run]>kUnder)++run;
+                const size_t a=arcade?line+size_t(source>=0?source:kUnder-source):i;
+                std::copy_n((arcade?art_complete_:wide_art_).data()+a,run,wide_mask_.data()+i);std::copy_n((arcade?raw_complete_:wide_raw_).data()+a,run,wide_under_.data()+i);x+=run;
+            }
+            mk2art::Apply(art_done_,{wide_presentation_.data(),backdrop?wide_backdrop_.data():nullptr,fighters?f.underlay.data():nullptr,fighter_backdrop?f.backdrop.data():nullptr,
+                wide_mask_.data(),kWideWidth,height_,art_done_.cam},wide_under_.data(),art_cache_);
+        }
     }
     // Save-state value fields; remastered_ is the edition, checked by the file header.
     template<class A> friend void Fields(A& a,Scanout& s){
@@ -283,6 +325,7 @@ class Scanout {
 public:
     explicit Scanout(bool remastered=false):remastered_(remastered){}
     bool remastered() const { return remastered_; }
+    uint32_t stages=0;   // the stage looks of 20/12 shown, one bit an arena (mk2art::Stage - 1; MK2_DARK_STAGES, the launcher's darkstages; absent: none)
     unsigned width() const { return width_; }
     unsigned height() const { return height_; }
     uint64_t frames() const { return frames_; }
@@ -376,7 +419,12 @@ public:
                         if(!fighters_.backdrop.empty())fighters_.backdrop[pixel]&=~mk5stage::scenery;
                     }
                 }
-                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;ComposeWide();}
+                if(art_on_&&art_work_.size()==complete_.size()){art_done_=art_;art_complete_.swap(art_work_);raw_complete_.swap(raw_work_);}
+                else art_done_.stage=mk2art::Stage::none;
+                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;wide_art_.swap(wide_art_work_);wide_raw_.swap(wide_raw_work_);ComposeWide();}
+                else if(art_done_){const bool fighters=fighters_.serial!=0;   // 4:3: over the arcade frame itself
+                    mk2art::Apply(art_done_,{presentation_.data(),backdrop_.empty()?nullptr:backdrop_.data(),fighters?fighters_.underlay.data():nullptr,fighters&&!fighters_.backdrop.empty()?fighters_.backdrop.data():nullptr,
+                        art_complete_.data(),width_,height_,art_done_.cam},raw_complete_.data(),art_cache_);}
             }
             collecting_=false;return;
         }
@@ -402,7 +450,7 @@ public:
             const uint16_t* pens=video.vram.data()+row;const uint16_t* palette=video.palette_ram.data();
             uint32_t* out=work_.data()+first;uint32_t* shown=remastered_?blood_work_.data()+first:nullptr;
             uint32_t* behind=remastered_&&!backdrop_work_.empty()?backdrop_work_.data()+first:nullptr;
-            bool scenery_seen=false;
+            bool scenery_seen=false;const size_t covers=blood_cover_.size();
             uint8_t* glow=nullptr;   // the line's emissive pens (not under the blood); a moon's box overrides below
             if(emit_||hud_||screen_){   // the HUD's kind and fade, a screen's text, above the emissive bit
                 if(!emissive_seen_){emissive_work_.assign(work_.size(),0);emissive_seen_=true;}
@@ -429,6 +477,16 @@ public:
                 }
             }
             scenery_visible_|=scenery_seen;
+            if(art_on_){   // the kinds and the arcade's colours, in a loop of their own (mk5_scanout.cpp)
+                art_work_.resize(work_.size());raw_work_.resize(work_.size());
+                uint8_t* art=art_work_.data()+first;uint32_t* raw=raw_work_.data()+first;const uint8_t* parts=art_.parts.data();const bool bled=blood_cover_.size()!=covers;
+                std::copy_n(out,width_,raw);   // the high byte is never read
+                if(!enabled)std::fill_n(art,width_,uint8_t(0));
+                else for(unsigned x=0;x<width_;++x){const unsigned at=(column+x)&511;
+                    if(bled&&video.BloodPixel(row+at)){art[x]=0;continue;}
+                    const unsigned pen=pens[at]&0x7fff,back=behind?video.BackdropPixel(row+at):pen,own=back&0x7fff;const uint8_t kind=parts[pen];art[x]=uint8_t(kind*17);   // the scenery's pen is most often the pixel's own
+                    if(own!=pen&&(back&BootVideo::backdrop_owner)){art[x]=uint8_t(kind|parts[own]<<4);raw[x]=ExpandRgb555(palette[own]);}}
+            }
             // The vents: a pixel inside a grate's box whose pen is its page clear's (a hole of the grate, the wall behind it
             // cleared) shows the light of its art row; so does the backdrop under whatever is drawn over a hole.
             bool lit=false;
@@ -541,6 +599,15 @@ public:
                     }
                 }
             }
+            if(art_on_&&sources){   // the margins' kinds: the pixel is its own scenery (an arcade column's come from the arcade frame's)
+                wide_art_work_.resize(size_t(kWideWidth)*height_);wide_raw_work_.resize(wide_art_work_.size());
+                for(unsigned x=0;x<kWideWidth;++x){if(sources[x]>=0)continue;
+                    const uint16_t pen=layer?pens[x]:vram[(column+x-margin)&511];
+                    const bool open=enabled&&(!layer||(written[x]&&!(marks[x]&mk5wide::Layer<uint16_t>::kMask)))&&!(stains&&stains[x]);
+                    const uint8_t kind=!open?uint8_t(0):pen&0x8000?art_.Booked(video.wide.booked_pointer[pen>>8&0x7f],pen&0xff):art_.Of(pen);
+                    wide_art_work_[line+x]=uint8_t(kind|kind<<4);wide_raw_work_[line+x]=out[x]&0xffffff;}
+                mk2art::Carve(wide_art_boxes_[(row>>17)&1],shapes_,page_line,wide_art_work_.data()+line,int(kWideWidth),0,int(kWideWidth),false);
+            }
             wide_added_work_+=added;wide_centre_work_+=centre;
             if(layer)video.wide.AuditRow(wide_audit_work_,row>>9);
         }
@@ -570,8 +637,13 @@ public:
                         under=Placed(moons_,pen,ExpandRgb555(video.palette_ram[pen]),page_line,int(at))&0xffffff;behind=under|mk5stage::scenery;});
                 for(unsigned x=0;x<width_;++x)
                     if(video.FighterVideo().Blood(row+((column+x)&511)))fighter_blood_.push_back(size_t(rows_)*width_+x);
+                if(art_on_)fighter_work_.Covered(rows_,[&](unsigned x,uint32_t&,uint32_t& behind){   // the scenery under a fighter: his draw took its mark off the backdrop
+                    if(!(behind&mk5stage::scenery))return;
+                    const uint16_t pen=video.BackdropPixel(row+((column+x)&511))&0x7fff;const size_t i=size_t(rows_)*width_+x;
+                    art_work_[i]=uint8_t((art_work_[i]&15)|art_.Of(pen)<<4);raw_work_[i]=ExpandRgb555(video.palette_ram[pen])&0xffffff;});
             }else display_enabled_[rows_]=enabled;
         }
+        if(art_on_)mk2art::Carve(art_boxes_[(row>>17)&1],shapes_,page_line,art_work_.data()+size_t(rows_)*width_,int(width_),int(column&511),512,true);
         ++rows_;
     }
 };

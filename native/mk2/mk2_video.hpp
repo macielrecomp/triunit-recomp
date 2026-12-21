@@ -1,4 +1,5 @@
 #pragma once
+#include "mk2_art.hpp"
 #include "mk2_board.hpp"
 #include "mk2_program.hpp"
 #include "mk2_widescreen.hpp"
@@ -408,6 +409,7 @@ struct BootVideo {
             if(wide_mirror)Vent(wide_vents,art,dma_registers,command,mirror_extra,slot,palette);
         }
         if(BackdropEnabled())if(const int art=MoonArt(dma_registers,command);art>=0){Moon(moons,art,dma_registers,command,0);if(wide_mirror)Moon(wide_moons,art,dma_registers,command,mirror_extra);}
+        if(BackdropEnabled()&&(command&15)!=12){mk2art::Note(shapes,dma_registers,command,0);if(wide_mirror)mk2art::Note(wide_shapes,dma_registers,command,mirror_extra);}
         // The draw record: VRAM's writer, and the layer's when mirrored (at its own column offset; ROM colours when booked).
         uint32_t vram_author=mk5draw::kUnknown;
         if(wide.book.On()){
@@ -490,9 +492,10 @@ struct BootVideo {
     // and the pen of each VRAM page's last clear (the layer keeps its own, line by line). Recorded with the backdrop (the
     // Remastered presentation).
     mk2::vents::Pages vents,wide_vents;std::array<uint16_t,2> vent_pen{};
-    void StartVents(unsigned page_row){const unsigned page=(page_row>>8)&1;vents[page].clear();wide_vents[page].clear();moons[page].clear();wide_moons[page].clear();}
+    void StartVents(unsigned page_row){const unsigned page=(page_row>>8)&1;vents[page].clear();wide_vents[page].clear();moons[page].clear();wide_moons[page].clear();shapes[page].clear();wide_shapes[page].clear();}
     // The moons' anchors (mk5_look23.hpp, Remastered): their boxes on each page of VRAM and of the layer, kept as the vents'.
     mk5look23::MoonPages moons,wide_moons;
+    mk2art::ShapePages shapes,wide_shapes;   // the nearer planes of the looks of 20/12 (mk2_art.hpp), kept as the moons'; not state: a load shows one build without them
     static int MoonArt(const std::array<uint16_t,18>& r,uint16_t command){
         if((command&15)==12)return -1;
         uint32_t source=r[2]|(uint32_t(r[3])<<16);if(source>=0xf8000000)source-=0xf8000000;
@@ -775,6 +778,7 @@ struct BootVideo {
         if(BackdropEnabled())if(const int art=VentArt(r,r[1]);art>=0){const unsigned slot=(r[8]>>8)&0x7f;   // a grate (mk2_vents.hpp): its box in the layer
             Vent(wide_vents,art,r,r[1],0,slot,slot<wide_palettes.size()&&!wide.booked[slot]?wide_palettes[slot]:0);}
         if(BackdropEnabled())if(const int art=MoonArt(r,r[1]);art>=0)Moon(wide_moons,art,r,r[1],0);
+        if(BackdropEnabled()&&(r[1]&15)!=12)mk2art::Note(wide_shapes,r,r[1],0);
         if(wide.book.On()){
             const unsigned slot=(r[8]>>8)&0x7f;const bool held=draw&&draw->fixed;
             const auto cls=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5draw::Class::shadow:held?mk5draw::Class::fixed:draw&&draw->layer>=0?mk5draw::Class::scenery:mk5draw::Class::none;

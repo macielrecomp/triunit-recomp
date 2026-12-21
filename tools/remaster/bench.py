@@ -428,7 +428,7 @@ def play(game, pictures, data, frames, scenery, tape=None, beside=None, weights=
     a second: mode 2 is a played fight) and by whether the fighters were on screen (the attract mode's own fights are mode 1)."""
     import os, re, subprocess
     data = Path(data); data.mkdir(parents=True, exist_ok=True); product = Path(product) if product else ROOT / STAGES[game] / 'product'; settings = video(game)
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('MK1_', 'MK2_WIDESCREEN', 'MK3_WIDESCREEN', 'MK3_DARK_STAGES'))}
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('MK1_', 'MK2_WIDESCREEN', 'MK3_WIDESCREEN', 'MK2_DARK_STAGES', 'MK3_DARK_STAGES'))}
     env.update(settings, **({'MK1_FIGHTERS_8X': str(pictures)} if pictures else {}), **({'MK1_SCENERY_8X': '1'} if scenery else {}))
     if game == 'mk1':
         s = settings; command = ['powershell', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(product / 'session.ps1'), '-ProjectRoot', str(ROOT),

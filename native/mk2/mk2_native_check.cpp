@@ -179,6 +179,8 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
     // MK2_WIDE_DUMP=<frame,...> adds those frames' 512 columns as hex RGB.
     const bool wide_debug=std::getenv("MK2_WIDE")!=nullptr,wide=wide_debug||widescreen;std::set<uint64_t> wide_dump;
     if(widescreen)scanout.EnableWidePresentation();
+    // The stage looks of 20/12 (mk2_art.hpp; MK2_DARK_STAGES, one bit an arena, from the launcher; absent: none).
+    if(const char* stages=std::getenv("MK2_DARK_STAGES");stages&&scanout.remastered())scanout.stages=uint32_t(std::strtoul(stages,nullptr,10));
     if(wide_debug){
         scanout.EnableWide();
         if(const char* list=std::getenv("MK2_WIDE_DUMP"))for(const char* c=list;*c;){char* end=nullptr;wide_dump.insert(std::strtoull(c,&end,10));c=*end?end+1:end;}

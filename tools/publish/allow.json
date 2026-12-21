@@ -354,6 +354,11 @@
         "reason": "MK1's seven stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, sky), no code, colours or ROM bytes. Approved by the user on 21/12/2026."
       },
       {
+        "path": "native/mk2/mk2_art.hpp",
+        "max": 34,
+        "reason": "MK2's nine stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, light source), no code, colours or ROM bytes. Approved by the user on 21/12/2026."
+      },
+      {
         "path": "native/mk3/mk3_dark.hpp",
         "max": 159,
         "reason": "MK3's eleven darker stages: palette pointers that pick a pen's palette and pen numbers, no code, colours or ROM bytes. 159 is every scenery palette of the eleven arenas, approved by the user on 19/12/2026 once all eleven were in."
