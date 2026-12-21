@@ -90,9 +90,11 @@ estéreo Remasterizado de MK1/MK2) e, após 5 s de som, passa a ter 60 ms como
 alvo, com pacotes de 10 ms nos três jogos; o regulador de cadência pelo nível
 da fila (`mk5_timing.hpp`, agora também em MK2 e MK3) escoa o excedente sem
 descartar amostras. Um underrun mantém ou devolve a reserva anterior até o fim
-da sessão. Os 5 s cobrem a partida do DCS do MK3, que entrega o primeiro som
-62 ms atrasado aos 3,0 s (amostra 144480): com 60 ms desde o início havia um
-underrun nesse ponto em toda sessão. Medição desta máquina com a sonda
+da sessão. Aos 3,1 s o MK3 reinicia o DCS e o DAC fica 41 ms desligado: a
+emulação não entrega amostra e a fila passava 47 a 63 ms sem receber nada, com
+underrun na amostra 144480 em toda sessão com 60 ms e em parte delas com 80 ms.
+Desde 21/12/2026 `mk3_preview_main.cpp` manda à fila o silêncio desse intervalo
+(`dac_off_samples` no resumo); as amostras do jogo não mudam. Medição desta máquina com a sonda
 (produtor sintético, dispositivo real, um quadro 15 ms atrasado a cada 3 s):
 mediana de 51 ms com 60 ms contra 84 ms (80 ms) e 146 ms (140 ms), sem
 underrun; com pacotes de 20 ms os mesmos 60 ms tiveram underrun.

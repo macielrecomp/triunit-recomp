@@ -28,6 +28,7 @@ from tools.mk3 import preview_install as install
 
 ROOT=preview.ROOT
 FRAMES=300
+DAC_OFF=1976   # 48 kHz samples (41.17 ms)
 HORIZON=20000   # ~6 min of machine time
 STRICT_FRONTIER='unobserved branch; PC 4287779776'   # 0xff9253c0, docs/MK3_DEVELOPMENT.md (J1)
 TAPE_FILE=ROOT/'tools/mk3/fight_route.tape'
@@ -109,6 +110,8 @@ class PreviewTest(unittest.TestCase):
             self.assertEqual([f['prev'] for f in a['frames']],[f['prev'] for f in b['frames']])
             sa,sb=a['summary'],b['summary']
             self.assertEqual((sa['last_frame'],sa['cycles'],sa['audio']),(sb['last_frame'],sb['cycles'],sb['audio']))
+            # The DCS restarted 3 s into the session: the device gets silence for the time its DAC is off, the game's samples do not.
+            self.assertEqual(sa['audio']['dac_off_samples'],DAC_OFF)
             self.assertGreater(sa['audio']['source_samples'],0);self.assertFalse(sa['cmos']['profile'])
             t0=time.perf_counter();full=p.run('--frames',HORIZON,timeout=1800)['summary'];t['full']=time.perf_counter()-t0
             self.assertTrue('; PC ' in full['frontier'] or (full['frontier']=='none' and full['frames']==HORIZON),full['frontier'])
@@ -167,7 +170,7 @@ class PreviewTest(unittest.TestCase):
         self.assertEqual((w['original']['scalefx_amount'],w['remastered']['scalefx_amount']),(0,100))
         for e,s in shown.items():
             x=s['summary'];self.assertEqual(x['frames'],FRAMES);self.assertEqual(x['edition'],e)
-            self.assertTrue(x['audio']['device']);self.assertEqual(x['audio']['underruns'],0,x['audio']);self.assertEqual(x['audio']['submitted'],x['audio']['output_samples'])
+            self.assertTrue(x['audio']['device']);self.assertEqual(x['audio']['underruns'],0,x['audio']);self.assertEqual(x['audio']['submitted'],x['audio']['output_samples']+x['audio']['dac_off_samples'])
             v=w[e];self.assertGreater(v['displayed_frames'],0);self.assertEqual((v['source_width'],v['source_height']),(400,254))
             self.assertEqual(v['last_present_hresult'],0);self.assertGreater(v['gpu_validation_frames'],0);self.assertEqual(v['gpu_validation_mismatches'],0)
         def perf(s):return {k:s[k] for k in ('frames','cycles','emulated_seconds','wall_seconds','fps','realtime_factor')}

@@ -38,7 +38,7 @@ struct WaveOutSink::Impl {
    // original policy intact, with a bounded 140ms floor for its stereo mixer.
    if(channels!=2||!music||std::strcmp(music,"remastered")!=0)reserve_ms=80;
    // The reserve is the latency (audio_latency_probe: push to the Windows mix = reserve + 4..10 ms). The reserve above
-   // covers power-on, where the DCS delivers its first sound 62 ms late; after it the target is 60 ms and the frame
+   // covers power-on; after it the target is 60 ms and the frame
    // pacer (mk5_timing.hpp) bleeds the excess, no sample dropped. Any underrun keeps or restores the reserve above.
    short_target=60/packet_ms;
   }

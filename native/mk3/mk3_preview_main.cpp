@@ -403,6 +403,17 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
         // The Arcade Original keeps the reference kernel; Remastered plays the same DCS samples through the band-limited one.
         mk2::DcsFloatAudio audio(play);
         mk2::DcsCleanAudio clean(play);
+        // The game restarts the DCS 3 s into every session and its DAC is off for 41 ms: the emulation gives no sample then,
+        // which could drain the sink's queue (an underrun). The board is silent there, so the sink alone gets that silence;
+        // the samples of the game, their processing and their hash do not have it.
+        uint64_t dac_until = 0, dac_off_samples = 0;   // DCS time the sink is supplied up to (0: not known: power-on, a loaded state)
+        const auto dac_off = [&](uint64_t ns) {
+            if (!dac_until || ns < dac_until + 32000) return;   // under one DAC sample: running
+            const uint64_t n = (ns - dac_until) * 48 / 1000000;
+            dac_until = ns;
+            dac_off_samples += n;
+            if (sink) sink->Push(std::vector<int16_t>(size_t(n) * (remastered ? 2 : 1)).data(), size_t(n) * (remastered ? 2 : 1));
+        };
         std::set<uint32_t> sample_ns;
         size_t consumed = 0, blocks_seen = 0;
         uint64_t source_nonzero = 0, trimmed_samples = 0, input_changes = 0, dcs_commands = 0, watch_cycle = 0;
@@ -473,6 +484,7 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                 return;
             }
             host_state([&](auto&... host) { mk3::LoadLiveState(program, bytes, b, scanout, state_layers, state_wide, host...); return 0; });
+            dac_until = 0;   // another DCS time
             if (tape.empty()) b.o.ports[2] = dsw;   // the cabinet's switches, not the saved session's
             std::printf("{\"save_state\":\"loaded\",\"frame\":%llu,\"from\":\"%s\"}\n", (unsigned long long)scanout.frames,
                         from_file ? "file" : "memory");
@@ -536,21 +548,32 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
             }
             if (run_ahead && window && !window->RunAhead()) run_ahead = false;   // the window stops it when the frame does not fit
             // Audio: every DAC sample delivered so far, through the shared DCS 31250 Hz -> 48 kHz resampler.
+            size_t next_block = blocks_seen;
             for (; blocks_seen < b.dcs.dac_blocks.size(); ++blocks_seen) sample_ns.insert(b.dcs.dac_blocks[blocks_seen].sample_ns);
             if (consumed < b.dcs.pcm.size() && (sample_ns.size() != 1 || *sample_ns.begin() != 32000))
                 throw std::runtime_error("MK3: DCS sample period is not 32000 ns (31250 Hz), which the shared resampler requires");
-            float block[512];
-            while (consumed < b.dcs.pcm.size()) {
-                size_t n = 0;
-                for (; n < 512 && consumed + n < b.dcs.pcm.size(); ++n) {
-                    const int16_t v = b.dcs.pcm[consumed + n];
-                    source_nonzero += v != 0;
-                    block[n] = float(v) * (1.0f / 32767.0f);
+            const auto feed = [&](size_t end) {
+                float block[512];
+                while (consumed < end) {
+                    size_t n = 0;
+                    for (; n < 512 && consumed + n < end; ++n) {
+                        const int16_t v = b.dcs.pcm[consumed + n];
+                        source_nonzero += v != 0;
+                        block[n] = float(v) * (1.0f / 32767.0f);
+                    }
+                    if (remastered) clean.Feed(clean.SourceSamples(), block, n);
+                    else audio.Feed(audio.SourceSamples(), block, n);
+                    consumed += n;
                 }
-                if (remastered) clean.Feed(clean.SourceSamples(), block, n);
-                else audio.Feed(audio.SourceSamples(), block, n);
-                consumed += n;
+            };
+            for (; next_block < blocks_seen; ++next_block) {
+                const auto& d = b.dcs.dac_blocks[next_block];
+                dac_off(d.ns);
+                feed(size_t(d.first) + d.count);
+                dac_until = d.ns + uint64_t(d.count) * d.sample_ns;
             }
+            feed(b.dcs.pcm.size());
+            dac_off(b.dcs.local_ns);
             // Work sections (issue #28): the emulation and its audio up to here (the sink's Push is carved out as audio);
             // the frame's bookkeeping below is other; Present adds compose.
             if (window) window->Mark(Mk5Window::kGame);
@@ -831,9 +854,9 @@ int wmain(int argc, wchar_t** argv) {   // -municode (generate.FLAGS): wide argu
                     strict ? "strict" : "game", (unsigned long long)scanout.frames, (unsigned long long)b.Cycles(), emulated, wall,
                     wall > 0 ? double(scanout.frames) / wall : 0.0, wall > 0 ? emulated / wall : 0.0, frontier.c_str(), b.s.pc,
                     b.dcs_frontier.c_str(), (unsigned long long)HashRgb(scanout.frame));
-        std::printf("\"audio\":{\"source_samples\":%llu,\"source_nonzero\":%llu,\"output_samples\":%llu,\"output_nonzero\":%llu,\"sample_ns\":[",
+        std::printf("\"audio\":{\"source_samples\":%llu,\"source_nonzero\":%llu,\"output_samples\":%llu,\"output_nonzero\":%llu,\"dac_off_samples\":%llu,\"sample_ns\":[",
                     (unsigned long long)(trimmed_samples + consumed), (unsigned long long)source_nonzero,
-                    (unsigned long long)output_samples, (unsigned long long)output_nonzero);
+                    (unsigned long long)output_samples, (unsigned long long)output_nonzero, (unsigned long long)dac_off_samples);
         bool first = true;
         for (const auto v : sample_ns) { std::printf("%s%u", first ? "" : ",", v); first = false; }
         std::printf("],\"host_gain_db\":%.2f,\"host_limited\":%llu,\"host_clipped\":%llu,\"device\":%s", master_db,
