@@ -351,6 +351,10 @@ Arcade Original edition does not have it.
   under `[Video.Remastered]` in MK3's `launcher.ini` holds one bit a stage in
   the game's order (2047: all, the default; 2043: all but the Bank, the third;
   0: the stages as they were).
+  Mortal Kombat and Mortal Kombat II have the same key in their `launcher.ini`
+  for their looks drawn by place, over the ones above: storm, rain and
+  flooded floors in the first; in the second the tower in candlelight, the forest
+  by hanging lanterns and seven more arenas lit by their own fires, moons and lava.
 - **HUD and text at 8x (Remastered).** The fight's HUD and the text of the
   game's screens are drawn at 8x from the game's own letters and bars, in a
   refined style.
