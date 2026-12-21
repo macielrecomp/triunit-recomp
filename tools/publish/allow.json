@@ -349,6 +349,11 @@
         "reason": "Stage-look and emissive key tables: palette pointers that pick a pen's palette and pen numbers, no code, colours or ROM bytes. Approved by the user on 08/12/2026; 41 for the skulls and Portal sky blocks (option A), approved by the user on 09/12/2026; 78 for round 3's six stages (every scenery palette of each arena), approved by the user on 19/12/2026."
       },
       {
+        "path": "native/include/mk5_art.hpp",
+        "max": 73,
+        "reason": "MK1's seven stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, sky), no code, colours or ROM bytes. Approved by the user on 21/12/2026."
+      },
+      {
         "path": "native/mk3/mk3_dark.hpp",
         "max": 159,
         "reason": "MK3's eleven darker stages: palette pointers that pick a pen's palette and pen numbers, no code, colours or ROM bytes. 159 is every scenery palette of the eleven arenas, approved by the user on 19/12/2026 once all eleven were in."

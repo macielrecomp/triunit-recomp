@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 // Without SSE2 (arm64), or with MK5_BICUBIC_SCALAR (the x64 proof of the scalar path), the same integers lane by lane.
 #if defined(__SSE2__) && !defined(MK5_BICUBIC_SCALAR)
@@ -48,8 +49,8 @@ public:
         std::unique_lock<std::mutex> lock(state);done.wait(lock,[&]{return !pending;});bands=0;
     }
 };
-template<class Row> void ForRows(unsigned count,Row&& row){
-    const unsigned bands=RowWorkers::inside()?1u:std::min({kBands,std::max(1u,std::thread::hardware_concurrency()),std::max(1u,count/kBandRows)});
+template<class Row> void ForRows(unsigned count,Row&& row,unsigned least=kBandRows){
+    const unsigned bands=RowWorkers::inside()?1u:std::min({kBands,std::max(1u,std::thread::hardware_concurrency()),std::max(1u,count/least)});
     const auto run=[&](unsigned band){for(unsigned y=count*band/bands;y<count*(band+1)/bands;++y)row(y);};
     if(bands<2){run(0);return;}
     RowWorkers::Get().Run(bands,[](void* with,unsigned band){(*static_cast<decltype(run)*>(with))(band);},const_cast<void*>(static_cast<const void*>(&run)));
@@ -213,5 +214,143 @@ inline void Bicubic4x(const std::vector<uint32_t>& original,const std::vector<ui
 inline std::vector<uint32_t> Bicubic4x(const std::vector<uint32_t>& original,
         const std::vector<uint32_t>& backdrop,unsigned width,unsigned height){
     std::vector<uint32_t> result;Bicubic4x(original,backdrop,width,height,result);return result;
+}
+// A stage's rain (MK1's looks of 20/12), drawn over the 4x scenery and under the fighters: a frame pixel is ~6 screen
+// pixels wide, a streak here about one. count 0: none. Lengths and paces are in frame pixels.
+struct RainFall { unsigned count=0; uint32_t tick=0; int world=0; float length=0,lean=0,pace=0; std::array<float,3> tint{}; };   // tint: what the nearest streak adds
+inline void DrawRain4x(std::vector<uint32_t>& image,unsigned width,unsigned height,const RainFall& rain){
+    const int w=int(width*scale),h=int(height*scale);if(!rain.count||image.size()!=size_t(w)*h)return;
+    const auto hash=[](uint32_t a,uint32_t b){uint32_t v=a*0x85ebca6bu^(b+0x9e3779b9u)*0xc2b2ae35u;v^=v>>16;v*=0x7feb352du;return v^v>>15;};
+    const float range=float(w)+float(h)*rain.lean+16;
+    for(unsigned j=0;j<rain.count;++j){
+        const uint32_t own=hash(j,6);const float vary=float(own&255)/255,depth=(j&7)==0?1.f:(j&7)<4?.68f:.45f;   // near, middle, far: longer, faster, wider and brighter as it nears
+        const float length=float(scale)*rain.length*depth*(1.5f+vary),speed=float(scale)*rain.pace*(.7f+1.1f*depth+.25f*vary),wide=.45f+.65f*depth*depth;
+        const double span=double(h)+length*(1.2+double(own>>8&255)/255),fallen=double(own>>16)/65536*span+double(rain.tick)*speed,turn=std::floor(fallen/span);
+        const float top=float(fallen-turn*span)-length;   // its place anew on each fall
+        float x0=std::fmod(float(hash(j,uint32_t(int64_t(turn))+77)&0xffff)/65536*range-float(rain.world)*float(scale)*(.1f+.3f*depth),range);if(x0<0)x0+=range;
+        for(int y=std::max(0,int(std::ceil(top)));y<std::min(h,int(top+length));++y){
+            const float u=(float(y)-top)/length,strong=depth*std::min(1.f,u*1.5f)*std::min(1.f,(1-u)*9),left=x0-float(y)*rain.lean-wide/2;
+            for(int x=std::max(0,int(std::floor(left)));x<w&&float(x)<left+wide;++x){
+                uint32_t& to=image[size_t(y)*w+x];if(!(to&scenery))continue;
+                const float a=strong*(std::min(float(x+1),left+wide)-std::max(float(x),left));uint32_t rgb=to&0xff000000u;
+                for(unsigned c=0;c<3;++c)rgb|=uint32_t(std::min(255.f,float(to>>(16-8*c)&255)+rain.tint[c]*a))<<(16-8*c);
+                to=rgb;
+            }
+        }
+    }
+}
+// A wall sconce (MK1's Throne of 20/12): gilt metal, three candles, drawn at 4x where the wall itself shows. In frame pixels,
+// from its box's top left; the box is sconce_width x sconce_height, its middle on the wall's column.
+inline constexpr int sconce_width=32,sconce_height=49;
+struct Sconce { int x=0,y=0;float burn=1,light=1;uint32_t tick=0;std::array<uint8_t,size_t(sconce_width)*sconce_height> wall{}; };   // wall: 1 where the wall shows; light: the stage's fade
+inline constexpr float sconce_candles[3][2]={{-10,16},{0,11},{10,16}};   // each candle's middle and the row its wax starts at
+struct SconceTexel { float r=0,g=0,b=0,a=0; };   // colour already times a
+// The metal and the wax, still: made once.
+inline const std::vector<SconceTexel>& SconceBody(){
+    static const std::vector<SconceTexel> body=[]{
+        std::vector<SconceTexel> out(size_t(sconce_width)*scale*sconce_height*scale);
+        const auto mix=[](float a,float b,float t){return a+(b-a)*t;};
+        const auto cover=[](float d){return std::clamp(.5f-d*float(scale),0.f,1.f);};
+        // Every part at (u,v): put(distance, normal across, normal down, kind 0 gilt 1 lacquer 2 wax 3 wick, the part's own shade)
+        const auto parts=[&](float u,float v,auto&& put){
+            const float side=u<0?-1.f:1.f,m=std::fabs(u);
+            const auto ball=[&](float x,float y,float rx,float ry,int kind,float shade){
+                const float px=(m-x)/rx,py=(v-y)/ry,k=std::sqrt(px*px+py*py),g=std::sqrt(px*px/(rx*rx)+py*py/(ry*ry));
+                put(g>1e-4f?k*(k-1)/g:-std::min(rx,ry),px*(x>0?side:u<0?-1.f:1.f),py,kind,shade);};
+            const auto rod=[&](float x0,float y0,float x1,float y1,float r,int kind,float shade){
+                const float dx=x1-x0,dy=y1-y0,t=std::clamp(((m-x0)*dx+(v-y0)*dy)/(dx*dx+dy*dy),0.f,1.f),ex=m-x0-dx*t,ey=v-y0-dy*t;
+                put(std::sqrt(ex*ex+ey*ey)-r,ex/r*side,ey/r,kind,shade);};
+            const auto ring=[&](float x,float y,float r,float thick){
+                const float ex=m-x,ey=v-y,k=std::max(std::sqrt(ex*ex+ey*ey),1e-3f),s=(k-r)/thick;put(std::fabs(k-r)-thick,ex/k*s*side,ey/k*s,0,1);};
+            // the back plate: a gilt rim round black lacquer, a boss, a drop under it
+            ball(0,33.5f,4.6f,9.4f,0,1);ball(0,33.5f,3.5f,8.1f,1,1);ball(0,43.6f,1.2f,1.7f,0,1);ball(0,25.2f,1.7f,1.1f,0,1);
+            // the arms: a curve down from the plate and up to the cup, a curl inside it
+            float best=99,bx=0,by=0;
+            if(v>25&&v<44)for(int i=0;i<12;++i){   // the curve in short straight pieces
+                const auto at=[](float t){return std::array<float,2>{1.5f*(1-t)*(1-t)+2*11.2f*t*(1-t)+10*t*t,34*(1-t)*(1-t)+2*43*t*(1-t)+29.5f*t*t};};
+                const auto p=at(float(i)/12),q=at(float(i+1)/12);const float dx=q[0]-p[0],dy=q[1]-p[1],t=std::clamp(((m-p[0])*dx+(v-p[1])*dy)/(dx*dx+dy*dy),0.f,1.f),ex=m-p[0]-dx*t,ey=v-p[1]-dy*t,d=std::sqrt(ex*ex+ey*ey);
+                if(d<best){best=d;bx=ex;by=ey;}
+            }
+            if(best<99)put(best-.95f,bx/.95f*side,by/.95f,0,1);
+            ring(6.3f,33.6f,1.75f,.42f);ball(6.3f,33.6f,.6f,.6f,0,1);
+            ball(0,34,1.9f,1.9f,0,1.1f);rod(0,25.5f,0,32,.85f,0,1);ball(0,29.6f,1.6f,1.1f,0,1);
+            // the candles, then the pans and the cups they stand in
+            for(const auto& c:sconce_candles){if(c[0]<0||std::fabs(m-c[0])>6)continue;
+                const float foot=c[0]>0?28.f:24.f,x=c[0];
+                rod(x,c[1]-1.3f,x,c[1]+.4f,.22f,3,1);
+                const float s=(m-x)/1.55f,dip=.45f*s*s;   // the wax: a cylinder, its top edge melted
+                put(std::max(std::fabs(m-x)-1.55f,std::max(c[1]+dip-v,v-foot)),s*side,0,2,(v-c[1])/(foot-c[1]));
+                rod(x+1.25f,c[1]+.8f,x+1.3f,c[1]+4.6f,.48f,2,(v-c[1])/(foot-c[1])*.7f);rod(std::fabs(x-.9f),c[1]+.8f,std::fabs(x-.9f),c[1]+2.6f,.42f,2,(v-c[1])/(foot-c[1])*.7f);
+                ball(x,foot+1.5f,1.9f,1.7f,0,1);ball(x,foot+.2f,3.3f,.85f,0,1.12f);
+            }
+        };
+        ForRows(unsigned(sconce_height)*scale,[&](unsigned y){for(unsigned x=0;x<unsigned(sconce_width)*scale;++x){
+            const float u=(float(x)+.5f)/float(scale)-float(sconce_width)/2,v=(float(y)+.5f)/float(scale);auto& o=out[size_t(y)*sconce_width*scale+x];
+            float shade=99;parts(u-1.1f,v-1.7f,[&](float d,float,float,int,float){shade=std::min(shade,d);});
+            o.a=.55f*std::clamp((1.1f-shade)/2.4f,0.f,1.f);   // its shadow on the wall
+            parts(u,v,[&](float d,float nx,float ny,int kind,float own){
+                const float a=cover(d);if(a<=0)return;
+                nx=std::clamp(nx,-1.f,1.f);ny=std::clamp(ny,-1.f,1.f);const float nz=std::sqrt(std::max(0.f,1-nx*nx-ny*ny));
+                float c[3];
+                if(kind==2){   // wax, lit through from its flame
+                    const float t=std::clamp(own,0.f,1.f),glow=(1-t)*(1-t),k=(.62f+.38f*nz)*(1-.12f*nx);
+                    c[0]=mix(178,255,glow)*k;c[1]=mix(128,222,glow)*k;c[2]=mix(84,150,glow)*k;
+                }else if(kind==3){c[0]=40;c[1]=20;c[2]=12;}
+                else{
+                    const float lit=std::max(0.f,-.38f*nx-.72f*ny+.58f*nz),shine=std::pow(std::max(0.f,-.25f*nx-.62f*ny+.74f*nz),14.f),under=std::max(0.f,ny)*.16f;
+                    if(kind==1){c[0]=16+34*lit+90*shine;c[1]=9+20*lit+66*shine;c[2]=9+12*lit+38*shine;}
+                    else{const float k=std::clamp((.04f+.86f*lit+under)*own,0.f,1.f);c[0]=mix(26,240,k)+110*shine;c[1]=mix(12,172,k)+112*shine;c[2]=mix(4,62,k)+104*shine;}
+                }
+                o.r=o.r*(1-a)+std::min(c[0],255.f)*a;o.g=o.g*(1-a)+std::min(c[1],255.f)*a;o.b=o.b*(1-a)+std::min(c[2],255.f)*a;o.a=o.a*(1-a)+a;
+            });
+        }});
+        return out;
+    }();
+    return body;
+}
+// A sconce's flames at its tick: where each stands, how high it burns and leans.
+struct SconceFlames {
+    struct Flame { float x,base,high,lean; };std::array<Flame,3> flame;
+    explicit SconceFlames(const Sconce& s){for(unsigned k=0;k<3;++k){const float time=float(s.tick)*.13f+float(k)*2.3f;
+        flame[k]={sconce_candles[k][0],sconce_candles[k][1]-.2f,8.2f*s.burn*(1+.05f*std::sin(time*1.7f)),.55f*std::sin(time)};}}
+};
+// A 4x pixel of a sconce, its flames over the body (their glow adds with no a of its own).
+inline SconceTexel SconceAt(const SconceTexel* body,const SconceFlames& flames,int x,int y){
+    SconceTexel o=body[size_t(y)*sconce_width*scale+size_t(x)];
+    const float u=(float(x)+.5f)/float(scale)-float(sconce_width)/2,v=(float(y)+.5f)/float(scale);
+    for(const auto& f:flames.flame){
+        const float dx=u-f.x,gy=(v-f.base+3.7f)*(1/5.2f),close=1-(dx*dx*(1/16.f)+gy*gy)*(1/1.86f);if(close<=0)continue;   // the glow ends inside the box
+        const float glow=.42f*close*close*close;o.r+=255*glow;o.g+=138*glow;o.b+=44*glow;
+        const float q=(f.base-v)/f.high;if(q<=0||q>=1)continue;
+        const float wide=2.95f*std::sqrt(q)*(1-q)*(1+.3f*q)+.05f,off=(dx-f.lean*q*q)/wide,in=1-off*off;if(in<=0)continue;
+        const float a=std::min(1.f,in*wide*2.2f)*(q<.18f?.35f+q*3.6f:1.f),heat=std::clamp(in*1.25f-std::max(0.f,q-.45f)*1.3f,0.f,1.f);
+        const float g=heat<.5f?112+(214-112)*heat*2:214+(250-214)*(heat*2-1),b=heat<.5f?18+(104-18)*heat*2:104+(222-104)*(heat*2-1),cool=q<.16f?1-q/.16f:0.f;
+        o.r=o.r*(1-a)+(255-170*cool)*a;o.g=o.g*(1-a)+(g-g*.45f*cool)*a;o.b=o.b*(1-a)+(b+(190-b)*cool)*a;o.a=o.a*(1-a)+a;
+    }
+    return o;
+}
+inline uint32_t Over(uint32_t to,const SconceTexel& t,float light,float part){   // to's top byte stays
+    uint32_t rgb=to&0xff000000u;const float own[3]={t.r,t.g,t.b};
+    for(unsigned c=0;c<3;++c)rgb|=uint32_t(std::clamp(float(to>>(16-8*c)&255)*(1-t.a*part)+own[c]*light*part,0.f,255.f))<<(16-8*c);
+    return rgb;
+}
+inline void DrawSconces4x(std::vector<uint32_t>& image,unsigned width,unsigned height,const std::vector<Sconce>& sconces){
+    const int w=int(width*scale),h=int(height*scale),k=int(scale);if(sconces.empty()||image.size()!=size_t(w)*h)return;
+    for(const auto& s:sconces){const auto* body=SconceBody().data();const SconceFlames flames(s);ForRows(unsigned(sconce_height*k),[&](unsigned row){
+        const int y=s.y*k+int(row);if(y<0||y>=h)return;
+        for(int x=0;x<sconce_width*k;++x){const int to=s.x*k+x;if(to<0||to>=w)continue;
+            uint32_t& pixel=image[size_t(y)*w+to];if(!(pixel&scenery))continue;
+            const auto texel=SconceAt(body,flames,x,int(row));if(texel.a<=0&&texel.r<=0)continue;
+            // the wall's share here, between frame pixels: no steps where a column passes in front
+            const float fx=std::clamp((float(x)+.5f)/float(k)-.5f,0.f,float(sconce_width-1)),fy=std::clamp((float(row)+.5f)/float(k)-.5f,0.f,float(sconce_height-1));
+            const int ix=std::min(int(fx),sconce_width-2),iy=std::min(int(fy),sconce_height-2);const uint8_t* m=s.wall.data()+iy*sconce_width+ix;const float ax=fx-float(ix),ay=fy-float(iy);
+            const float part=(float(m[0])*(1-ax)+float(m[1])*ax)*(1-ay)+(float(m[sconce_width])*(1-ax)+float(m[sconce_width+1])*ax)*ay;
+            if(part>0)pixel=Over(pixel,texel,s.light,part);
+        }});}
+}
+// What a stage draws over its 4x scenery, under the fighters.
+struct Dressing { RainFall rain;std::vector<Sconce> sconces; };
+inline void DrawDressing4x(std::vector<uint32_t>& image,unsigned width,unsigned height,const Dressing& dressing){
+    DrawSconces4x(image,width,height,dressing.sconces);DrawRain4x(image,width,height,dressing.rain);
 }
 }

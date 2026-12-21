@@ -16,7 +16,7 @@
 // ROM; no colour of the ROM is kept here). The colours are this project's art direction, the sheets' panels; each look
 // follows the game's fades (the live colour, or the slot's fade for the constant terms), so a fade to black stays black.
 namespace mk5look {
-enum class Arena : uint8_t { none, courtyard, palace, pit, throne, lair, shrine };   // shrine last: the scanout saves the arena's byte
+enum class Arena : uint8_t { none, courtyard, palace, pit, throne, lair, shrine, tym, pitfloor };   // appended only: the scanout saves the arena's byte; the last two only for mk5art (Read never gives them)
 enum Class : uint8_t { kPlain, kSky, kMountain, kCloud, kMoon, kGlass, kEye, kChain, kTunnel, kRoom, kRock };
 // An arena: a palette held only while it is on screen (the fights, the round's start and end, the attract's demos).
 struct Key { uint32_t palette; Arena arena; };

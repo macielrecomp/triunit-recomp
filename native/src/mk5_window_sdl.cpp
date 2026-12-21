@@ -480,7 +480,7 @@ struct Mk5Window::Impl {
         mk5presentation::PlaceScreenText(mask,w,h,colours,game,screen_text,pieces);
         hud_made=hud_pictures.made+screen_text.made;
         if(actors)mk5presentation::ComposeFighterFrame4x(fighters,w,h,scaled,chosen);
-        else if(scenery)mk5stage::Bicubic4x(pixels,backdrop,w,h,scaled);
+        else if(scenery){mk5stage::Bicubic4x(pixels,backdrop,w,h,scaled);mk5stage::DrawDressing4x(scaled,w,h,fighters.dressing);}
         else if(!pieces.places.empty()){   // a screen without scenery whose pictures are drawn at 8x: its pixels repeated
             constexpr unsigned k=mk5stage::scale;const unsigned sw=w*k;scaled.resize(size_t(sw)*h*k);
             for(unsigned y=0;y<h*k;++y)for(unsigned x=0;x<sw;++x)scaled[size_t(y)*sw+x]=pixels[size_t(y/k)*w+x/k]&0xffffff;

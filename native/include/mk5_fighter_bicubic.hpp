@@ -17,6 +17,7 @@ struct FighterFrame {
     std::vector<uint64_t> opaque_order;
     std::vector<uint8_t> covered;
     std::vector<FighterLayer> layers;
+    mk5stage::Dressing dressing;   // the stage's, over the scenery alone (with no layers too)
     template<class A> friend void Fields(A& a,FighterFrame& f){a(f.serial,f.underlay,f.backdrop,f.opaque_order,f.covered,f.layers);}
 };
 
@@ -138,6 +139,7 @@ inline void ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsig
                 for(unsigned dx=0;dx<scale;++dx)tile[dx]|=0xff000000;
         }
     });
+    mk5stage::DrawDressing4x(result,width,height,frame.dressing);
     ComposeFighters4x(result,width,height,frame.layers,frame.opaque_order,large);
 }
 inline std::vector<uint32_t> ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsigned height){

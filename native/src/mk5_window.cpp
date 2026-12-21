@@ -1134,7 +1134,7 @@ struct Mk5Window::Impl {
             }
         }
         if(frame.actors)mk5presentation::ComposeFighterFrame4x(frame.fighters,frame.width,frame.height,frame.scaled,chosen);
-        else if(frame.scenery)mk5stage::Bicubic4x(frame.pixels,frame.backdrop,frame.width,frame.height,frame.scaled);
+        else if(frame.scenery){mk5stage::Bicubic4x(frame.pixels,frame.backdrop,frame.width,frame.height,frame.scaled);mk5stage::DrawDressing4x(frame.scaled,frame.width,frame.height,frame.fighters.dressing);}
         else if(!frame.pieces.places.empty()&&frame.pixels.size()==size_t(frame.width)*frame.height){
             // F5: a screen without scenery (the CPU's title) whose pictures are drawn at 8x: the stage is its pixels repeated,
             // none marked as scenery (the filters draw what no picture reaches, as before).
@@ -2048,7 +2048,7 @@ void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsig
         pending.emissive=emissive;
         if(fighters.layers.empty()){
             pending.pixels=pixels;pending.backdrop=backdrop;
-            pending.fighters.layers.clear();
+            pending.fighters.layers.clear();pending.fighters.dressing=fighters.dressing;
         }
         else pending.fighters=fighters;
         if(record){pending.draws=draws;pending.draws.contexts.clear();}   // as sampled: prepare_frame resolves it
@@ -2062,7 +2062,7 @@ void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigne
         if(emissive)pending.emissive.swap(*emissive);else pending.emissive.clear();
         if(fighters.layers.empty()){
             pending.pixels.swap(pixels);pending.backdrop.swap(backdrop);
-            pending.fighters.layers.clear();
+            pending.fighters.layers.clear();pending.fighters.dressing=fighters.dressing;
         }
         else std::swap(pending.fighters,fighters);
         if(record){std::swap(pending.draws,draws);draws.contexts.swap(pending.draws.contexts);pending.draws.contexts.clear();}   // the caller keeps its contexts, as Present leaves them

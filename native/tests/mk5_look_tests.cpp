@@ -311,6 +311,58 @@ int main(int argc, char** argv) try {
         }
         check(same, "looks: the booked pens' memo equals Colour of Booked for every pen, palette, dim, colour and row");
     }
+    {   // the looks of 20/12 by place (mk5_art.hpp): only the scenery's kinds change; a fighter, a shadow stay; no arena of its own, nothing
+        constexpr unsigned w = 40, h = 254; std::vector<uint32_t> shown(w * h, 0x00606060u), back(w * h, 0x80606060u), under(w * h, 0x00606060u); std::vector<uint8_t> mask(w * h);
+        for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(y >= 190 ? mk5art::kGround * 17 : y < 100 ? mk5art::kAir * 17 : mk5art::kSolid * 17);
+        mask[200 * w + 5] = uint8_t(mk5art::kGround << 4); shown[200 * w + 5] = 0x00000000u; under[200 * w + 5] = 0x00000000u;   // a shadow over the floor
+        mask[150 * w + 9] = uint8_t(mk5art::kSolid << 4); shown[150 * w + 9] = 0x00ff0000u;                                     // a fighter over the wall
+        mk5art::Work work; mk5art::Frame none; const auto before = shown;
+        mk5art::Apply(none, {shown.data(), back.data(), under.data(), nullptr, mask.data(), w, h, 0}, work);
+        check(shown == before, "art: without an arena of 20/12 the frame is untouched");
+        mk5art::Frame palace; palace.arena = mk5look::Arena::palace; palace.tick = 7;
+        mk5art::Apply(palace, {shown.data(), back.data(), under.data(), nullptr, mask.data(), w, h, 0}, work);
+        check(shown[200 * w + 5] == 0 && under[200 * w + 5] == 0 && shown[150 * w + 9] == 0x00ff0000u, "art: a shadow and a fighter keep their colours");
+        check(under[150 * w + 9] == back[150 * w + 9] - 0x80000000u && shown[10 * w + 3] != before[10 * w + 3] && shown[220 * w + 3] != before[220 * w + 3] && (back[220 * w + 3] >> 31),
+              "art: the scenery under a fighter and the frame's take the look; the backdrop keeps its flag");
+    }
+    {   // every arena's, on a frame of every kind, wide and 4:3: a fighter and a shadow stay, the scenery changes; the game's black (its fades) stays
+        // black, so no colour of the pass's own escapes them; and what a pass keeps from another arena or size changes nothing.
+        mk5art::Work kept;
+        for (const unsigned w : {534u, 400u}) for (const auto arena : {mk5look::Arena::shrine, mk5look::Arena::pit, mk5look::Arena::pitfloor, mk5look::Arena::throne, mk5look::Arena::lair, mk5look::Arena::tym}) {
+            constexpr unsigned h = 254; const std::string name = "art: arena " + std::to_string(unsigned(arena)) + " at " + std::to_string(w) + ": ";
+            std::vector<uint8_t> mask(w * h), covered(w * h);
+            for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(17 * (y >= 190 ? unsigned(mk5art::kGround) : 1 + (x / 9 + y / 7) % 15));
+            const size_t shadow = 200 * w + 5, man = 235 * w + 209; mask[shadow] &= 0xf0; mask[man] &= 0xf0; covered[man] = 1;
+            const auto run = [&](mk5art::Work& work, uint32_t rgb, float light, uint32_t tick) {
+                mk5art::Frame f; f.arena = arena; f.cam = 500; f.wall = 480; f.tick = tick; f.fade = f.light = light;
+                std::vector<uint32_t> shown(w * h, rgb), back(w * h, rgb | 0x80000000u), under(w * h, rgb); shown[shadow] = 0; shown[man] = 0x00ff0000u;
+                mk5art::Apply(f, {shown.data(), back.data(), under.data(), nullptr, mask.data(), w, h, 500, covered.data()}, work);
+                return std::array<std::vector<uint32_t>, 3>{shown, back, under};
+            };
+            const auto lit = run(kept, 0x00806858u, 1, 7), dark = run(kept, 0, 0, 7); mk5art::Work fresh;
+            check(lit[0][shadow] == 0 && lit[0][man] == 0x00ff0000u && lit[2][man] == (lit[1][man] & 0xffffff) && lit[2][man] != 0x00806858u, (name + "a shadow and a fighter stay, the scenery under them changes").c_str());
+            size_t changed = 0, bright = 0; for (size_t i = 0; i < lit[0].size(); ++i) { changed += lit[0][i] != 0x00806858u; bright += i != man && dark[0][i]; }
+            check(changed > lit[0].size() * 95 / 100, (name + "the scenery takes the look").c_str()); check(!bright, (name + "a black frame stays black").c_str());
+            check(run(fresh, 0x00806858u, 1, 7) == lit && run(kept, 0x00806858u, 1, 7) == lit, (name + "the same frame, whatever the pass kept").c_str());
+            mk5art::Work one; mk5stage::RowWorkers::inside() = true; const auto alone = run(one, 0x00806858u, 1, 7); mk5stage::RowWorkers::inside() = false;
+            check(alone == lit, (name + "one thread or the row workers, the same frame").c_str());
+        }
+    }
+    {   // the Throne's wall followed by its own pixels: the RAM's scroll ahead by a frame or two, the frame rising, a fade in between
+        constexpr unsigned w = 400, h = 254; mk5art::WallTrack track; bool follows = true;
+        const int shown[] = {40, 40, 41, 43, 44, 46, 49, 50, 50, 50, 50, 50, 50}, ram[] = {40, 41, 43, 44, 46, 49, 50, 50, 50, 50, 50, 50, 50};
+        for (size_t k = 0; k < std::size(shown); ++k) {
+            const int dy = int(k) % 5; std::vector<uint32_t> frame(w * h); std::vector<uint8_t> mask(w * h, uint8_t(mk5art::kWall * 17));
+            for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) frame[y * w + x] = mk5art::Hash(x + unsigned(shown[k]), y - unsigned(dy)) & (k == 8 ? 0x070707u : 0xffffffu);
+            follows &= mk5art::Follow({frame.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, track, dy, ram[k]) == shown[k];
+        }
+        check(follows, "art: the wall's place is the shown wall's, not the RAM's");
+        std::vector<uint32_t> flat(w * h); std::vector<uint8_t> room(w * h, uint8_t(mk5art::kWall * 17)); for (unsigned y = 0; y < 90; ++y) std::fill_n(room.begin() + y * w + 100, 98, uint8_t(mk5art::kStatue * 17));
+        check(mk5art::Follow({flat.data(), nullptr, nullptr, nullptr, room.data(), w, h, 0}, track, 0, 50) == 112, "art: the throne's block, where it shows, tells the wall's place");
+        std::fill(room.begin(), room.end(), uint8_t(0));
+        check(mk5art::Follow({flat.data(), nullptr, nullptr, nullptr, room.data(), w, h, 0}, track, 0, 53) == 115, "art: a frame with no wall takes the RAM's move");
+        check(mk5art::Follow({flat.data(), nullptr, nullptr, nullptr, room.data(), w, h, 0}, track, 0, -100) == -100, "art: a cut takes the RAM's place");
+    }
     std::cout << "PASS MK1 Remastered stage looks: " << checks << " checks, " << negatives << " negatives\n";
     return 0;
 } catch (const std::exception& e) {
