@@ -7,6 +7,7 @@
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_look.hpp"
 #include "mk5_look23.hpp"
+#include "mk5_shader_cache.hpp"
 #include "mk5_scalefx.hpp"
 #include "mk5_smaa.hpp"
 #include "mk5_video.hpp"
@@ -343,6 +344,54 @@ std::vector<uint32_t> load_user_bezel(const std::wstring& path,mk5bezel::Tv& tv)
     tv.left=l+(r-l-w)/2;tv.right=tv.left+w;tv.top=t+(b-t-h)/2;tv.bottom=tv.top+h;tv.radius=0;
     return pixels;
 }
+// The loading picture (docs/assets/brand/triunit-loading.png in a folder above the game's executable), opaque on black.
+// Never an error: without it the window opens black.
+struct Loading{
+    std::vector<uint32_t> pixels;int width=0,height=0;
+    struct Place{RECT art,bar;};
+    Place place(const RECT& client)const{
+        const int w=std::max(1,int(client.right)*42/100),h=std::max(1,w*height/std::max(1,width)),bar=w/4,thick=std::max(2,w/300);
+        const int x=(int(client.right)-w)/2,y=(int(client.bottom)-h)/2,below=y+h+w/60,left=(int(client.right)-bar)/2;
+        return {{x,y,x+w,y+h},{left,below,left+bar,below+thick}};
+    }
+    void load(){
+        const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        struct Uninit{bool on;~Uninit(){if(on)CoUninitialize();}} uninit{SUCCEEDED(com)};
+        std::wstring exe(32768,L'\0');exe.resize(GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size())));
+        std::filesystem::path file;std::error_code failed;
+        for(auto at=std::filesystem::path(exe).parent_path();;at=at.parent_path()){
+            file=at/L"docs/assets/brand/triunit-loading.png";
+            if(std::filesystem::is_regular_file(file,failed))break;
+            if(at==at.parent_path())return;
+        }
+        ComPtr<IWICImagingFactory> factory;ComPtr<IWICBitmapDecoder> decoder;ComPtr<IWICBitmapFrameDecode> frame;ComPtr<IWICFormatConverter> convert;UINT w=0,h=0;
+        if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))||
+           FAILED(factory->CreateDecoderFromFilename(file.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder))||
+           FAILED(decoder->GetFrame(0,&frame))||FAILED(frame->GetSize(&w,&h))||!w||!h||w>8192||h>8192||
+           FAILED(factory->CreateFormatConverter(&convert))||
+           FAILED(convert->Initialize(frame.Get(),GUID_WICPixelFormat32bppBGR,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom)))return;
+        std::vector<uint32_t> read(size_t(w)*h);
+        if(SUCCEEDED(convert->CopyPixels(nullptr,w*4,UINT(read.size()*4),reinterpret_cast<BYTE*>(read.data())))){pixels=std::move(read);width=int(w);height=int(h);}
+    }
+    // The picture and, under it, a bar whose light part travels. No pixel is painted twice, so the bar does not flicker.
+    void paint(HDC dc,const RECT& client)const{
+        const auto fill=[&](const RECT& r,COLORREF color){SetDCBrushColor(dc,color);FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));};
+        if(!pixels.empty()){
+            const auto [art,bar]=place(client);
+            if(RectVisible(dc,&art)){
+                BITMAPINFO info{};info.bmiHeader.biSize=sizeof(info.bmiHeader);info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-height;
+                info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+                SetStretchBltMode(dc,HALFTONE);SetBrushOrgEx(dc,0,0,nullptr);
+                StretchDIBits(dc,art.left,art.top,art.right-art.left,art.bottom-art.top,0,0,width,height,pixels.data(),&info,DIB_RGB_COLORS,SRCCOPY);
+            }
+            const LONG size=bar.right-bar.left,lit=size/3,at=bar.left-lit+LONG((size+lit)*LONGLONG(GetTickCount64()%1500)/1500);
+            const LONG from=std::max(bar.left,at),to=std::min(bar.right,at+lit);
+            fill({bar.left,bar.top,from,bar.bottom},RGB(58,14,12));fill({from,bar.top,to,bar.bottom},RGB(255,60,48));fill({to,bar.top,bar.right,bar.bottom},RGB(58,14,12));
+            ExcludeClipRect(dc,art.left,art.top,art.right,art.bottom);ExcludeClipRect(dc,bar.left,bar.top,bar.right,bar.bottom);
+        }
+        fill(client,RGB(0,0,0));
+    }
+};
 }
 BootDiInputs Mk5KeyboardInputs(const std::array<bool,256>& keys,BootDiInputs base){
     struct Mapping{unsigned key,bit;};
@@ -571,6 +620,8 @@ struct Mk5Window::Impl {
         paper_setting=nits("MK1_HDR_PAPER_WHITE",80,480);peak_setting=nits("MK1_HDR_PEAK",400,10000);
         highlight_setting=percent("MK1_HDR_HIGHLIGHTS");
     }
+    Loading loading;std::thread loading_bar;std::atomic<bool> loaded{false};   // painted by GDI until the first Present, which replaces it
+    void end_loading(){loaded=true;if(loading_bar.joinable())loading_bar.join();}
     unsigned image_width=0,image_height=0;UINT target_width=0,target_height=0;
     bool resize=true,repaint=false,toggle=false,leave_exclusive=false,switching_mode=false,placement_saved=false,close_requested=false;
     WINDOWPLACEMENT placement{};
@@ -604,8 +655,12 @@ struct Mk5Window::Impl {
         }
         // Retain a complete front buffer; no visible black GDI erase/copy gap.
         if(message==WM_ERASEBKGND)return 1;
-        if(message==WM_PAINT){PAINTSTRUCT paint{};BeginPaint(window,&paint);EndPaint(window,&paint);self->repaint=true;return 0;}
-        if(message==WM_SIZE){self->resize=true;self->repaint=true;if(key==SIZE_MINIMIZED && !self->switching_mode)self->leave_exclusive=true;return 0;}
+        if(message==WM_PAINT){
+            PAINTSTRUCT paint{};BeginPaint(window,&paint);
+            if(!self->displayed){RECT client{};GetClientRect(window,&client);self->loading.paint(paint.hdc,client);}
+            EndPaint(window,&paint);self->repaint=true;return 0;
+        }
+        if(message==WM_SIZE){if(!self->displayed)InvalidateRect(window,nullptr,FALSE);self->resize=true;self->repaint=true;if(key==SIZE_MINIMIZED && !self->switching_mode)self->leave_exclusive=true;return 0;}
         if(message==WM_DISPLAYCHANGE){self->resize=true;self->repaint=true;return 0;}
         if(message==WM_ENTERSIZEMOVE){++self->move_enter;return 0;}
         if(message==WM_EXITSIZEMOVE){++self->move_exit;self->repaint=true;return 0;}
@@ -740,11 +795,11 @@ struct Mk5Window::Impl {
         const auto arcade_define=std::to_string(color_mode==1?(hdr?2:1):0);
         const D3D_SHADER_MACRO shader_defines[]={{"MK5_CRT_MODE",crt_define.c_str()},{"MK5_SAMPLE_MODE",sample_define.c_str()},{"MK5_ARCADE",arcade_define.c_str()},{nullptr,nullptr}};
         auto compile_pixel=[&](const char* source,size_t size,const char* entry){
-            const HRESULT hr=D3DCompile(source,size,nullptr,shader_defines,nullptr,entry,"ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&ps,&errors);
+            const HRESULT hr=mk5shader::compile(source,size,nullptr,shader_defines,entry,"ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,&ps,&errors);
             if(FAILED(hr)&&errors)throw std::runtime_error(std::string(static_cast<const char*>(errors->GetBufferPointer()),errors->GetBufferSize()));
             checked(hr,"D3D12 pixel shader compilation");
         };
-        checked(D3DCompile(mk5crt::shader,sizeof(mk5crt::shader),nullptr,shader_defines,nullptr,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&vs,&errors),"D3D12 vertex shader compilation");
+        checked(mk5shader::compile(mk5crt::shader,sizeof(mk5crt::shader),nullptr,shader_defines,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,&vs,&errors),"D3D12 vertex shader compilation");
         compile_pixel(mk5crt::shader,sizeof(mk5crt::shader),"ps");
         D3D12_GRAPHICS_PIPELINE_STATE_DESC state{};state.pRootSignature=root.Get();state.VS={vs->GetBufferPointer(),vs->GetBufferSize()};state.PS={ps->GetBufferPointer(),ps->GetBufferSize()};
         state.BlendState.RenderTarget[0].SrcBlend=D3D12_BLEND_ONE;state.BlendState.RenderTarget[0].DestBlend=D3D12_BLEND_ZERO;state.BlendState.RenderTarget[0].BlendOp=D3D12_BLEND_OP_ADD;
@@ -1720,6 +1775,7 @@ struct Mk5Window::Impl {
     }
     void draw(bool repeat){
         if(!targets[0] || !texture)return;
+        end_loading();
         wait_gpu();
         if(!bezel_dirty)bezel_upload.Reset();
         checked(allocator->Reset(),"D3D12 allocator reset");checked(commands->Reset(allocator.Get(),pipeline.Get()),"D3D12 command reset");
@@ -1870,8 +1926,21 @@ struct Mk5Window::Impl {
             RECT rect{0,0,LONG(800*across*3/(down*4)),508};AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
             hwnd=CreateWindowExW(0,c.lpszClassName,L"TriUnit Recomp | Alt+Enter fullscreen exclusivo | Esc",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,c.hInstance,this);
             if(!hwnd)throw std::runtime_error("MK5 window creation failed");
-            if(fullscreen){MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);GetMonitorInfoW(MonitorFromWindow(hwnd.load(),MONITOR_DEFAULTTONEAREST),&monitor);const auto& r=monitor.rcMonitor;SetWindowLongPtrW(hwnd.load(),GWL_STYLE,WS_POPUP|WS_VISIBLE);SetWindowPos(hwnd.load(),HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED);}
-            mk5hid::shared().listen(hwnd.load());graphics();ShowWindow(hwnd.load(),SW_SHOW);UpdateWindow(hwnd.load());resize_buffers();
+            if(fullscreen){MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);GetMonitorInfoW(MonitorFromWindow(hwnd.load(),MONITOR_DEFAULTTONEAREST),&monitor);const auto& r=monitor.rcMonitor;SetWindowLongPtrW(hwnd.load(),GWL_STYLE,WS_POPUP);SetWindowPos(hwnd.load(),HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED);}
+            // Shown at its final size with the loading picture, before the shaders compile and the game loads (6 to 10 s).
+            loading.load();mk5hid::shared().listen(hwnd.load());ShowWindow(hwnd.load(),SW_SHOW);
+            if(!IsWindowVisible(hwnd.load()))ShowWindow(hwnd.load(),SW_SHOW);   // the first call obeys a parent's STARTUPINFO SW_HIDE
+            UpdateWindow(hwnd.load());
+            // The bar has its own thread: the shaders hold this one. draw() ends it before the first Present.
+            if(!loading.pixels.empty())loading_bar=std::thread([this,window=hwnd.load()]{
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);   // the client in the window's own pixels
+                for(;!loaded;Sleep(16)){
+                    RECT client{};HDC dc=GetClientRect(window,&client)?GetDC(window):nullptr;if(!dc)return;
+                    const auto bar=loading.place(client).bar;IntersectClipRect(dc,bar.left,bar.top,bar.right,bar.bottom);
+                    loading.paint(dc,client);ReleaseDC(window,dc);
+                }
+            });
+            graphics();resize_buffers();
             {std::lock_guard<std::mutex> lock(state_mutex);ready=true;}ready_cv.notify_one();
             while(running){
                 MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
@@ -1913,7 +1982,7 @@ struct Mk5Window::Impl {
         }catch(const std::exception& e){
             {std::lock_guard<std::mutex> lock(state_mutex);failure=e.what();ready=true;}running=false;ready_cv.notify_one();
         }
-        if(compose_wake)SetEvent(compose_wake);
+        end_loading();if(compose_wake)SetEvent(compose_wake);
         retire_gpu();
         if(swap){swap->SetFullscreenState(FALSE,nullptr);exclusive=false;}
         if(hwnd)DestroyWindow(hwnd.load());

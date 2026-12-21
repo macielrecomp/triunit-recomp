@@ -1,5 +1,6 @@
 #pragma once
 #include "mk5_scalefx_shader.hpp"
+#include "mk5_shader_cache.hpp"
 #include <windows.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
@@ -49,9 +50,9 @@ public:
   D3D12_STATIC_SAMPLER_DESC sampler{};sampler.Filter=D3D12_FILTER_MIN_MAG_MIP_POINT;sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;sampler.MaxLOD=D3D12_FLOAT32_MAX;sampler.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
   D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=2;desc.pParameters=p;desc.NumStaticSamplers=1;desc.pStaticSamplers=&sampler;ComPtr<ID3DBlob> data,error;
   check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&data,&error));check(device->CreateRootSignature(0,data->GetBufferPointer(),data->GetBufferSize(),IID_PPV_ARGS(&root_)));
-  ComPtr<ID3DBlob> vs;auto compiled=D3DCompile(shader,sizeof(shader),nullptr,nullptr,nullptr,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&vs,&error);
+  ComPtr<ID3DBlob> vs;auto compiled=mk5shader::compile(shader,sizeof(shader),nullptr,nullptr,"vs","vs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,&vs,&error);
   if(FAILED(compiled))throw std::runtime_error(error?std::string(static_cast<const char*>(error->GetBufferPointer()),error->GetBufferSize()):"ScaleFX vertex compilation");
-  for(unsigned pass=0;pass<5;++pass){ComPtr<ID3DBlob> ps;auto entry="ps"+std::to_string(pass);auto hr=D3DCompile(shader,sizeof(shader),nullptr,nullptr,nullptr,entry.c_str(),"ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&ps,&error);
+  for(unsigned pass=0;pass<5;++pass){ComPtr<ID3DBlob> ps;auto entry="ps"+std::to_string(pass);auto hr=mk5shader::compile(shader,sizeof(shader),nullptr,nullptr,entry.c_str(),"ps_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,&ps,&error);
    if(FAILED(hr))throw std::runtime_error("ScaleFX "+entry+": "+(error?std::string(static_cast<const char*>(error->GetBufferPointer()),error->GetBufferSize()):"compile failure"));
    D3D12_GRAPHICS_PIPELINE_STATE_DESC state{};state.pRootSignature=root_.Get();state.VS={vs->GetBufferPointer(),vs->GetBufferSize()};state.PS={ps->GetBufferPointer(),ps->GetBufferSize()};state.BlendState.RenderTarget[0].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;state.SampleMask=UINT_MAX;state.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;state.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;state.RasterizerState.DepthClipEnable=TRUE;state.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;state.NumRenderTargets=1;state.RTVFormats[0]=pass==4?DXGI_FORMAT_B8G8R8A8_UNORM:DXGI_FORMAT_R32G32B32A32_FLOAT;state.SampleDesc.Count=1;
    check(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&pipelines_[pass])));

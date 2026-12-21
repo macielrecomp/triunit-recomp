@@ -37,8 +37,9 @@ __pycache__/
 *.gif
 *.bmp
 
-# Exception: the project's own brand art used by the README (allow-listed in tools/publish/allow.json).
+# Exception: the project's own brand art used by the README and the games' loading screen (allow-listed in tools/publish/allow.json).
 !/docs/assets/brand/*.webp
+!/docs/assets/brand/triunit-loading.png
 
 # The user's own replacement audio stays local; only the folder skeleton is versioned.
 custom_audio/**

@@ -656,6 +656,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         ("game-volume", ["native/tests/mk5_game_volume_tests.cpp"], [], []),
         ("pcm-ring", ["native/tests/mk5_pcm_ring_tests.cpp"], ["-pthread"], []),
         ("large-store", ["native/tests/mk5_large_store_tests.cpp"], ["-pthread"], []),
+        ("shader-cache", ["native/tests/mk5_shader_cache_tests.cpp"], ["-pthread", "-ld3dcompiler"], [str(scratch / "shader-cache")]),
         ("user-bezel", ["native/tests/mk5_user_bezel_tests.cpp"], [], []),
         ("crt-settings", ["native/tests/mk5_crt_settings_tests.cpp"], [], []),
         ("host-gain", ["native/tests/host_gain_tests.cpp"], [], []),
@@ -774,13 +775,14 @@ def fast(cc, sanitizer, scratch, graphics=False):
 
     def run_case(case, row, slack=1):
         name, arguments = case[0], case[3]
+        own = {**env, "MK5_SHADER_CACHE": str(folder(name) / "shader-cache")}   # not the games' cache
         exe = folder(name) / (name + ".exe")
         if row["build"]["passed"]:
-            run = command([exe, *arguments], folder(name), timeout=slack * {"scalefx-window": 90, "fighter-bicubic-window": 90}.get(name, 30), env=env)   # hang guards, about 2x the runs measured idle on 06/12 (fighter 41 s)
+            run = command([exe, *arguments], folder(name), timeout=slack * {"scalefx-window": 90, "fighter-bicubic-window": 90}.get(name, 30), env=own)   # hang guards, about 2x the runs measured idle on 06/12 (fighter 41 s)
             row.update(run=compact(run), passed=run["passed"])
             if name == "scalefx-window":
                 # Use a fresh process for the remaining DX12 queues.
-                crt = command([exe, "crt"], folder(name), timeout=240, env=env)   # 107 s measured idle on 06/12
+                crt = command([exe, "crt"], folder(name), timeout=240, env=own)   # 107 s measured idle on 06/12
                 row.update(crt_run=compact(crt), passed=row["passed"] and crt["passed"])
         return report(row)
 

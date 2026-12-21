@@ -83,8 +83,8 @@ class Pipeline {
     }
     static ComPtr<ID3DBlob> compile(const char* entry, const char* target) {
         ComPtr<ID3DBlob> code, error;
-        const auto hr = D3DCompile(shader, sizeof(shader) - 1, "SMAA", nullptr, nullptr, entry, target,
-            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error);
+        const auto hr = mk5shader::compile(shader, sizeof(shader) - 1, "SMAA", nullptr, entry, target,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3, &code, &error);
         if (FAILED(hr)) {
             throw std::runtime_error(std::string("SMAA ") + entry + ": "
                 + (error ? std::string(static_cast<const char*>(error->GetBufferPointer()), error->GetBufferSize()) : "compile failure"));

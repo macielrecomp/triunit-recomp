@@ -121,15 +121,18 @@ struct Look {
 };
 // generated/tools/game-shaders (tools/window/shaders.py) above the game's executable: the release and a checkout keep
 // the games under build/native or generated/<game>. MK5_GAME_SHADERS names another folder (work on the shaders).
-std::filesystem::path shader_folder(){
-    if(const auto named=env("MK5_GAME_SHADERS");!named.empty())return std::filesystem::u8path(named);
+// `name` in a folder above the game's executable, or empty.
+std::filesystem::path above(const char* name){
     const char* base=SDL_GetBasePath();std::filesystem::path at=std::filesystem::u8path(base?base:"");
     for(int up=0;up<10&&!at.empty();++up){
-        const auto folder=at/"generated/tools/game-shaders";
-        std::error_code error;if(std::filesystem::is_regular_file(folder/"manifest.json",error))return folder;
+        std::error_code error;if(std::filesystem::is_regular_file(at/name,error))return at/name;
         const auto parent=at.parent_path();if(parent==at){break;}at=parent;
     }
     return {};
+}
+std::filesystem::path shader_folder(){
+    if(const auto named=env("MK5_GAME_SHADERS");!named.empty())return std::filesystem::u8path(named);
+    return above("generated/tools/game-shaders/manifest.json").parent_path();
 }
 // A Hi-Res Art picture (mk5_large_store.hpp's reader, on its thread): the PNG as 0xAARRGGBB words, or null.
 std::shared_ptr<mk5presentation::LargeFighter> read_png(const std::filesystem::path& path){
@@ -237,6 +240,7 @@ struct Mk5Window::Impl {
         // event pumps after it run that transition (~150 ms on this thread, the producer's), which emptied the audio
         // queue at the first frame and kept the session on the reserve an underrun restores.
         SDL_SyncWindow(window);SDL_PumpEvents();
+        show_loading();
         // The display's rate for MK1_HIGH_REFRESH's repeats (mk5_window.cpp: at most 360 Hz; presentation only).
         const SDL_DisplayMode* mode=SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
         display_hz=mode&&mode->refresh_rate>1?unsigned(std::lround(mode->refresh_rate)):60;
@@ -249,6 +253,24 @@ struct Mk5Window::Impl {
             if(look.bezel){int pw=0,ph=0;SDL_GetWindowSizeInPixels(window,&pw,&ph);prepare_bezel(unsigned(std::max(1,pw)),unsigned(std::max(1,ph)));}
         }catch(const std::exception& error){release_shaded();shaders.clear();shader_error=error.what();
             for(char& ch:shader_error)if(ch=='"'||ch=='\\'||static_cast<unsigned char>(ch)<0x20)ch='\'';}   // into presentation_json as it is
+    }
+    // The loading picture until the game's first frame (mk5_window.cpp's Loading; without its moving bar: this thread is the
+    // one that loads the game). Never an error: without the picture the window opens black.
+    void show_loading(){
+        int pw=0,ph=0;SDL_GetWindowSizeInPixels(window,&pw,&ph);const auto file=above("docs/assets/brand/triunit-loading.png");
+        SDL_Surface* loaded=file.empty()||pw<8||ph<8?nullptr:SDL_LoadPNG(file.u8string().c_str());if(!loaded)return;
+        const int vw=std::min(pw,int(int64_t(ph)*across/down)),vh=int(int64_t(vw)*down/across),w=std::min(vw,pw*42/100),h=std::min(vh,w*loaded->h/loaded->w);
+        SDL_Surface* argb=SDL_ConvertSurface(loaded,SDL_PIXELFORMAT_ARGB8888);SDL_DestroySurface(loaded);
+        SDL_Surface* art=argb?SDL_ScaleSurface(argb,w,h,SDL_SCALEMODE_LINEAR):nullptr;SDL_DestroySurface(argb);if(!art)return;
+        std::vector<uint32_t> canvas(size_t(vw)*size_t(vh),0xff000000u);
+        for(int y=0;y<h;++y)std::memcpy(canvas.data()+size_t((vh-h)/2+y)*size_t(vw)+size_t((vw-w)/2),static_cast<const unsigned char*>(art->pixels)+size_t(y)*size_t(art->pitch),size_t(w)*4);
+        SDL_DestroySurface(art);
+        if(hdr){   // the swap chain is linear
+            std::array<uint32_t,256> linear_of{};for(unsigned v=0;v<256;++v)linear_of[v]=uint32_t(std::lround(255*std::pow(v/255.0,2.2)));
+            for(auto& v:canvas)v=0xff000000u|(linear_of[(v>>16)&255]<<16)|(linear_of[(v>>8)&255]<<8)|linear_of[v&255];
+        }
+        try{draw(canvas,unsigned(vw),unsigned(vh),{},{},{});}catch(const std::exception&){}
+        displayed=coalesced=0;   // no game frame
     }
     SDL_GPUShader* shader(const std::string& name,SDL_GPUShaderStage stage,unsigned samplers,unsigned uniforms,const char* entry=nullptr){
         const bool msl=!(SDL_GetGPUShaderFormats(device)&SDL_GPU_SHADERFORMAT_SPIRV);

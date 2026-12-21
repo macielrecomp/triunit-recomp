@@ -40,6 +40,30 @@ int main(int argc,char** argv){try{
   image[y*400+x]=(((x/13+(y+x/5)/11)&1)?0x00c04080:0x00205090)+(x%7)*0x00020101;
  const auto original=image;
  if(group=="frame"){
+  // Before any Present the window shows the loading picture (docs/assets/brand, above this executable), not a game frame.
+  {
+   Mk5Window window;
+   struct Mine{HWND hwnd=nullptr;} mine;   // the other groups' windows, of the same class, are open at the same time
+   EnumWindows([](HWND at,LPARAM to)->BOOL{DWORD process=0;wchar_t name[64]{};GetWindowThreadProcessId(at,&process);GetClassNameW(at,name,64);
+    if(process!=GetCurrentProcessId()||std::wstring(name)!=L"Mk5TemporalScanout")return TRUE;
+    reinterpret_cast<Mine*>(to)->hwnd=at;return FALSE;},LPARAM(&mine));
+   const auto shown=mine.hwnd;RECT client{};
+   if(!shown||!IsWindowVisible(shown)||!GetClientRect(shown,&client))throw std::runtime_error("the loading window is not visible");
+   const int w=client.right,h=client.bottom;BITMAPINFO info{};info.bmiHeader.biSize=sizeof(info.bmiHeader);
+   info.bmiHeader.biWidth=w;info.bmiHeader.biHeight=-h;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+   void* bits=nullptr;const HDC dc=CreateCompatibleDC(nullptr);const HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+   if(!bitmap)throw std::runtime_error("loading picture bitmap");
+   const auto before=SelectObject(dc,bitmap);const bool printed=PrintWindow(shown,dc,PW_CLIENTONLY);GdiFlush();
+   const std::vector<uint32_t> seen(static_cast<uint32_t*>(bits),static_cast<uint32_t*>(bits)+size_t(w)*h);
+   SelectObject(dc,before);DeleteObject(bitmap);DeleteDC(dc);
+   size_t red=0,outside=0;   // the logo's red, and any light outside the picture's middle 42% (the bar is inside it too)
+   for(int y=0;y<h;++y)for(int x=0;x<w;++x){const uint32_t v=seen[size_t(y)*w+x]&0xffffff;
+    red+=(v>>16)>180&&(v>>8&255)<110&&(v&255)<110;outside+=v&&(x<w*28/100||x>w*72/100);}
+   const auto report=window.presentation_json();
+   if(!printed||red<size_t(w)*h/200||outside||report.find("\"submitted_frames\":0,\"displayed_frames\":0,")==std::string::npos)
+    throw std::runtime_error("loading picture differs: "+std::to_string(printed)+" "+std::to_string(red)+" red, "+std::to_string(outside)+" outside in "+std::to_string(w)+"x"+std::to_string(h));
+   std::cout<<"PASS loading picture before the first frame ("<<red<<" red pixels in "<<w<<"x"<<h<<", no game frame counted)\n";
+  }
   // The built-in frame: a centred 4:3 glass inside the output, opaque elsewhere, its halves mirrored, on every shape.
   for(auto [w,h]:{std::pair{1920,1080},{2560,1440},{3840,2160},{1920,1200},{1280,1024},{3440,1440},{800,600}}){
    const auto tv=mk5bezel::tv_layout(w,h);const int gw=tv.right-tv.left,gh=tv.bottom-tv.top;
