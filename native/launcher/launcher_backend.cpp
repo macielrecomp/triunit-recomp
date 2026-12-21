@@ -512,7 +512,7 @@ HANDLE spawnSetup(const fs::path& root,std::wstring command,const fs::path& out,
 namespace mklauncher {
 Backend::Backend(const fs::path& root):root_(mk5path::Absolute(root)),status_(L"Choose the folder with your ROM files to prepare the games."){
  try{loadSetupFolders();}catch(...){/* unreadable setup.cfg: folders are chosen again */}
- for(int i=0;i<3;++i)refreshSetupEstimate(i);
+ for(int i=0;i<supportedGames;++i)refreshSetupEstimate(i);
  std::error_code error;fightersHeld_=fs::exists(fightersFolder(root_)/L"paused",error);
 }
 void Backend::holdFighters(bool hold){
@@ -573,7 +573,7 @@ void Backend::drawFighters(){
  }catch(const std::exception& error){std::clog<<"8x fighters not started: "<<error.what()<<'\n';fightersFailed_=true;}
 }
 bool Backend::setupFinished(int index)const{
- if(index<0||index>2)return false;
+ if(index<0||index>=supportedGames)return false;
  try{return readSetup(root_,compatibleGames[size_t(index)].setupId).finished;}catch(...){return false;}
 }
 bool Backend::setupRunning(){pollSetup();return setupProcess_||!setupQueue_.empty();}
@@ -581,8 +581,8 @@ bool Backend::setupRunning(){pollSetup();return setupProcess_||!setupQueue_.empt
 bool Backend::startSetup(const fs::path& roms){
  if(running()||setupRunning()){status_=L"Wait for the running game or setup to finish.";return false;}
  if(!acknowledged_){status_=L"Confirm on the Legal page that you own the original ROM files.";return false;}
- for(int i=0;i<3;++i)if(!setRomFolder(i,roms))return false;
- for(int i=0;i<3;++i)queueSetup(i,false);
+ for(int i=0;i<supportedGames;++i)if(!setRomFolder(i,roms))return false;
+ for(int i=0;i<supportedGames;++i)queueSetup(i,false);
  status_=L"Setup running: checking your ROM files and generating the games on this machine...";return true;
 }
 bool Backend::acknowledgeRoms(bool value){
@@ -630,7 +630,7 @@ std::wstring Backend::setupReport(int index)const{
  return hideProfile(crlf);
 }
 fs::path Backend::setupOutput(int index)const{
- if(index<0||index>2)return {};
+ if(index<0||index>=supportedGames)return {};
  try{return readSetup(root_,compatibleGames[size_t(index)].setupId).directory;}catch(...){return {};}
 }
 void Backend::refreshSetupEstimate(int index){
@@ -644,16 +644,16 @@ void Backend::loadSetupFolders(){
   line=trim(line);const auto equals=line.find('=');if(equals==std::string::npos)continue;
   if(line=="acknowledged=1")acknowledged_=true;
   const auto folder=fs::u8path(line.substr(equals+1));
-  for(size_t i=0;i<3;++i)if(line.compare(0,equals,setupId(i))==0&&folder.is_absolute())setupGames_[i].folder=folder;
+  for(size_t i=0;i<size_t(supportedGames);++i)if(line.compare(0,equals,setupId(i))==0&&folder.is_absolute())setupGames_[i].folder=folder;
  }
 }
 bool Backend::saveSetupFolders()const{
  std::string bytes=acknowledged_?"acknowledged=1\n":"";
- for(size_t i=0;i<3;++i)if(!setupGames_[i].folder.empty())bytes+=setupId(i)+"="+setupGames_[i].folder.u8string()+"\n";
+ for(size_t i=0;i<size_t(supportedGames);++i)if(!setupGames_[i].folder.empty())bytes+=setupId(i)+"="+setupGames_[i].folder.u8string()+"\n";
  try{writePreferences(root_/setupFoldersFile,bytes);return true;}catch(...){return false;}
 }
 bool Backend::setRomFolder(int index,const fs::path& folder){
- if(index<0||index>2)return false;
+ if(index<0||index>=supportedGames)return false;
  auto& game=setupGames_[size_t(index)];
  if(game.queued||game.active){status_=L"Wait for this game's setup to finish.";return false;}
  try{
@@ -664,7 +664,8 @@ bool Backend::setRomFolder(int index,const fs::path& folder){
  }catch(const std::exception& error){status_=L"Folder refused: "+nativeError(error.what());return false;}
 }
 bool Backend::queueSetup(int index,bool verifyOnly){
- if(index<0||index>artJob)return false;
+ static_assert(artJob==gameCount);
+ if(index!=artJob&&(index<0||index>=supportedGames))return false;
  auto& game=setupGames_[size_t(index)];
  if(index<artJob&&!acknowledged_){status_=L"Confirm on the Legal page that you own the original ROM files.";return false;}
  if(running()){status_=L"Close the game before preparing files.";return false;}
@@ -803,7 +804,7 @@ void Backend::readSetupProgress(int index){
  }
 }
 bool Backend::selectGame(int index,bool adjustments){
- if(running()||index<0||index>2)return false;
+ if(running()||index<0||index>=supportedGames)return false;
  if(index==gameIndex_)return true;
  gameIndex_=index;return load(adjustments);
 }

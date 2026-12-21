@@ -129,7 +129,7 @@ public:
  // without consent: it reports what it would fetch (art().lines, the lines a terminal prints before its YES) and stops with
  // nothing fetched (state "declined"); prepareArt, after the launcher's CONFIRM, runs it with --accept-download. The run
  // needs a Python provide.py accepts (else state "failed", code "python_version", and failureText says what to install).
- static constexpr int artJob=3;
+ static constexpr int artJob=4;   // after the games (launcher_legal.hpp gameCount)
  const SetupGame& art()const{return setupGames_[artJob];}bool describeArt();bool prepareArt();bool artReady()const;
  bool launchNativeExperiment(const std::filesystem::path& manifest,const std::filesystem::path& settings={});
  // 8x fighters (MK1, native MK2 and MK3, Remastered, VideoConfig::fighters8x): the game leaves each pose it has no 8x picture
@@ -172,7 +172,7 @@ private:
  void stopFighters();
  struct SetupJob {int game;bool verify;}; // game -1: --requirements; artJob: Hi-Res Art (verify: describe only)
  std::deque<SetupJob> setupQueue_;SetupJob activeSetup_{-1,false};
- std::array<SetupGame,4> setupGames_{};SetupRequirements requirements_;   // [artJob]: Hi-Res Art's files
+ std::array<SetupGame,artJob+1> setupGames_{};SetupRequirements requirements_;   // [artJob]: Hi-Res Art's files
  std::wstring interpreter_,candidateInterpreter_;SetupRequirements candidate_;size_t interpreterTry_=0;bool setupCancelled_=false,acknowledged_=false;ULONGLONG nextSetupRead_=0;
  void pollSetup();void startSetupJob(SetupJob);void finishSetup(DWORD code);void readSetupProgress(int game);
  void loadSetupFolders();bool saveSetupFolders()const;void refreshSetupEstimate(int game);

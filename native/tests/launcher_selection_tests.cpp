@@ -164,7 +164,19 @@ int wmain(int argc,wchar_t** argv){
   app.act(App::quickId(0,0));verify(!app.backend.config.remastered&&!app.cabinets[0].remastered,"the ORIGINAL ARCADE switch returns to the original");
   app.act(3);verify(app.chosen==2&&!enabled(20)&&enabled(11)&&!app.details,"unavailable cabinet keeps collection Settings but cannot play");
   app.mk3Available=true;verify(app.chosen==2&&enabled(20)&&!app.backend.config.remastered&&!app.backend.running(),"available MK3 native cabinet can play");
-  app.act(4);verify(app.chosen==2,"only the three supported cabinets exist");app.mk3Available=false;
+  // The cabinets after the supported ones are drawn and take no action: mouse, quick row, keyboard and setup buttons.
+  for(int game=supportedGames;game<gameCount;++game){
+   app.hitTargets();const auto drawn=[&](int id){return std::any_of(app.controls.begin(),app.controls.end(),[&](const Control& c){return c.id==id;});};
+   verify(drawn(game+1)&&!enabled(game+1),"a coming-soon cabinet is on the page, disabled");app.act(game+1);app.selectMachine(game);
+   for(int k=0;k<App::quickCount;++k){const int id=App::quickId(game,k);verify(App::isQuick(id)&&drawn(id)&&!enabled(id),"its editions and toggles are shown disabled");
+    app.act(id);verify(app.quickText(id).find(L"COMING SOON")!=std::wstring::npos,"the bar says why");}
+   const auto a=app.actions();for(const int id:{game+1,App::quickId(game,0)})verify(std::find(a.begin(),a.end(),id)==a.end(),"the keyboard skips it");
+   for(int page:{pageOverview,pageRoms,pageBuild}){app.page=page;for(const auto& b:app.pageButtons())for(int base:{50,60,70,80,90,95,100,110,130})verify(b.id!=base+game||b.id==buildAllControl,"no setup button for it");}
+   app.page=pagePlay;verify(app.chosen==2&&app.selected==2&&!app.ready(game)&&!app.settings,"the selection stays");}
+  for(int i=1;i<gameCount;++i)verify(positions[size_t(i-1)].x+positions[size_t(i-1)].w+wideCabinetShift[size_t(i-1)]<positions[size_t(i)].x+wideCabinetShift[size_t(i)]&&
+   positions[size_t(i-1)].x+positions[size_t(i-1)].w<positions[size_t(i)].x,"cabinets do not overlap");
+  verify(positions.back().x+positions.back().w<=baseWidth-20&&positions.back().x+positions.back().w+wideCabinetShift.back()<=wideWidth-20,"the last cabinet fits 3:2 and 16:9");
+  app.mk3Available=false;
   app.act(1);verify(app.chosen==0&&!app.backend.config.remastered,"reselection keeps current saved version");
   const auto focused=[&]{return app.actions().at(size_t(app.focus));};
   app.key(VK_DOWN);verify(focused()==App::quickId(0,0),"Down focuses the cabinet's edition switch");

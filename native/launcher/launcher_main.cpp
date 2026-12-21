@@ -107,9 +107,8 @@ struct FrameTimer {
 #endif
 constexpr Color red{.88f,.10f,.11f,1},redHot{1,.24f,.20f,1},gold{1,.70f,.28f,1},white{.93f,.93f,.95f,1},muted{.58f,.58f,.63f,1},blue{.10f,.43f,1,1};
 constexpr Color ink{.028f,.027f,.032f,1},panelFill{.058f,.056f,.064f,.97f},panelEdge{.20f,.19f,.22f,1},fieldFill{.034f,.033f,.039f,1};
-const std::array<std::wstring,3> games={compatibleGames[0].name,compatibleGames[1].name,compatibleGames[2].name};
-constexpr std::array<Rect,3> positions={Rect{250,155,330,680},Rect{705,155,330,680},Rect{1160,155,330,680}};
-constexpr std::array<float,3> wideCabinetShift{48,142,236};
+constexpr std::array<Rect,gameCount> positions={Rect{238,155,300,680},Rect{560,155,300,680},Rect{882,155,300,680},Rect{1204,155,300,680}};
+constexpr std::array<float,gameCount> wideCabinetShift{18,101,184,267};
 // Pages of the left navigation; Settings is the existing settings panel (App::settings).
 enum Page {pageOverview,pageRoms,pageBuild,pagePlay,pageLegal};
 constexpr std::array<int,6> navIds{40,41,42,10,11,43};
@@ -157,6 +156,7 @@ enum DisplayControl {hdrMode=291,hdrPaper,hdrPeak,hdrHighlights};
 // Settings sections (tab id 220+n): a game's five (GAME under its cabinet) and the launcher's three (Settings in the navigation).
 constexpr int gameTabs=5,launcherTab=5,controlsTab=6,supportTab=7,tabCount=8;
 constexpr int fightersControl=295; // UTILITIES of MK1, native MK2 and MK3: fighters drawn at 8x in the Remastered edition (Backend::fightersNote)
+constexpr int buildAllControl=75; // Build page; 70+game are its Build buttons
 constexpr int finishControl=296,leaveControl=297; // closing while 8x poses are being drawn: finish them and then close, or close now (App::finishing)
 constexpr int fightersHoldControl=298; // PAUSE / RESUME on the Play page's 8x fighter panel (Backend::holdFighters)
 // PREPARE on UTILITIES (Backend::describeArt), then a page with what will be fetched: CONFIRM (Backend::prepareArt) or CANCEL.
@@ -170,7 +170,7 @@ struct App {
     int selected=0,chosen=-1,hover=-1,pressed=-1,focus=0,category=0,page=pageOverview,setupFocus=0,reportGame=0;
     bool settings=false,details=false,closing=false,active=true,fullscreen=false,restoring=false,padReady=false;
     bool requirementsAsked=false,setupBusy=false;std::wstring seenStatus;
-    std::array<SetupRecord,3> records{};std::array<std::vector<std::wstring>,3> manifestChecks{};
+    std::array<SetupRecord,gameCount> records{};std::array<std::vector<std::wstring>,gameCount> manifestChecks{};
     mk5pad::Devices pads;ULONGLONG nextPadRepeat=0;WORD padDirections=0;
     Config draft{};GameAdjustments draftAdjustments{};
     LauncherPreferences launcher{},draftLauncher{};
@@ -182,10 +182,10 @@ struct App {
     // Closing while the 8x fighter tool runs asks once (1) whether to finish its poses first; with yes (2) the launcher waits
     // minimized and closes by itself. Closing again, at either point, closes now: the poses left stay pending.
     int finishing=0;ULONGLONG fightersDue=0;Backend::FightersProgress fighters;
-    std::array<float,3> glows{};float mx=-1,my=-1;const uint64_t started=frameTicks();bool receivedInput=false;
+    std::array<float,gameCount> glows{};float mx=-1,my=-1;const uint64_t started=frameTicks();bool receivedInput=false;
     WORD gamepadButtons=0;ULONGLONG nextPad=0,nextPoll=0,availabilityDue=0;
     bool mk1Available=false,mk2Available=false,mk3Available=false,musicAvailable=false;
-    std::array<Config,3> cabinets{}; // each game's saved profile (Backend::peekProfile), drawn by its quick row on Play
+    std::array<Config,gameCount> cabinets{}; // each game's saved profile (Backend::peekProfile), drawn by its quick row on Play
     std::future<std::array<bool,3>> availability;
     int drawnFocus=-1;
     explicit App(fs::path root):backend(root){
@@ -208,10 +208,10 @@ struct App {
             }
         }
     }
-    void refreshRecords(){for(size_t i=0;i<3;++i){try{records[i]=readSetup(backend.root(),compatibleGames[i].setupId);}catch(...){records[i]={};}}}
+    void refreshRecords(){for(size_t i=0;i<size_t(supportedGames);++i){try{records[i]=readSetup(backend.root(),compatibleGames[i].setupId);}catch(...){records[i]={};}}}
     // Digests every file of a manifest pins (the chips of each game card), read from the versioned manifest.
     void readManifests(){
-        for(size_t i=0;i<3;++i){
+        for(size_t i=0;i<size_t(supportedGames);++i){
             const auto text=tinyjson::Read(backend.root()/compatibleGames[i].manifest,1<<22);if(!text)continue;
             tinyjson::Parser parser(*text);tinyjson::Value value;if(!parser.Parse(value)||value.kind!=tinyjson::Value::Object)continue;
             const auto roms=value.fields.find("roms");if(roms==value.fields.end()||roms->second.kind!=tinyjson::Value::Array||roms->second.items.empty())continue;
@@ -253,7 +253,7 @@ struct App {
         if(backend.running())return;
         const auto folder=pickFolder(game<0?std::wstring(L"Folder with the ROM files of your own boards"):L"ROM files of your own board: "+std::wstring(compatibleGames[size_t(game)].title));
         if(folder.empty())return;
-        bool saved=true;for(int i=game<0?0:game;i<=(game<0?2:game);++i)saved=backend.setRomFolder(i,folder)&&saved;
+        bool saved=true;for(int i=game<0?0:game;i<=(game<0?supportedGames-1:game);++i)saved=backend.setRomFolder(i,folder)&&saved;
         notice=saved?L"ROM folder saved. Use Verify to check the files.":backend.status();
         if(game>=0)setupFocus=reportGame=game;
     }
@@ -278,7 +278,7 @@ struct App {
 #endif
     bool settingsEnabled()const{return !closing&&!backend.running();}
     bool ready(int game)const{return game==0?mk1Available:game==1?mk2Available:game==2&&mk3Available;}
-    // MK3 card: the two editions of the native package (Original / Remastered video layer); UMK3 is not integrated.
+    // MK3 card: the two editions of the native package (Original / Remastered video layer).
     const wchar_t* mk3Edition()const{return backend.mk3Engine()==2?L"REMASTERED":L"ORIGINAL ARCADE";}
     bool gameSelected()const{return settingsEnabled()&&chosen==selected&&ready(selected);}
     // ---- Play page quick row under each cabinet (D1, D2): id quickBase+game*10+k; k 0 ORIGINAL ARCADE, 1 REMASTERED, 2 HDR,
@@ -286,8 +286,8 @@ struct App {
     // shown by its switch (the one PLAY starts), through Backend::save / chooseMk3Engine like the old Settings SAVE.
     static constexpr int quickBase=140,quickCount=7;
     static int quickId(int game,int k){return quickBase+game*10+k;}
-    static bool isQuick(int id){return id>=quickBase&&id<quickBase+30&&(id-quickBase)%10<quickCount;}
-    void refreshCabinets(){for(int i=0;i<3;++i)cabinets[size_t(i)]=backend.peekProfile(i);}
+    static bool isQuick(int id){return id>=quickBase&&id<quickBase+10*gameCount&&(id-quickBase)%10<quickCount;}
+    void refreshCabinets(){for(int i=0;i<supportedGames;++i)cabinets[size_t(i)]=backend.peekProfile(i);}
     bool cabinetRemastered(int game)const{const auto& c=cabinets[size_t(game)];return game==2?c.mk3Engine==2:c.remastered;}
     bool quickEnabled(int game,int k)const{
         if(!settingsEnabled()||!ready(game))return false;
@@ -302,6 +302,7 @@ struct App {
         std::wstring s=std::wstring(compatibleGames[size_t(game)].name)+L"  /  "+(k==5?artTitle():names[size_t(k)]);
         return k>=2&&k<6?s+(quickOn(game,k)?L" ON":L" OFF"):s;
     }
+    std::wstring soonText(int game)const{return std::wstring(compatibleGames[size_t(game)].name)+L"  /  COMING SOON: Original Arcade and Remastered.";}
     // The bottom bar for a hovered or focused quick control: name, state and what it does, or why it is unavailable.
     std::wstring quickText(int id)const{
         const int game=(id-quickBase)/10,k=(id-quickBase)%10;
@@ -309,6 +310,7 @@ struct App {
             L"Filters, widescreen and Hi-Res Art. PLAY starts this edition.",L"HDR10 when Windows HDR is on for this monitor; brightness in GAME > DISPLAY & HDR.",
             L"Variable refresh: needs G-Sync / FreeSync on. Off: V-Sync.",L"The arena beyond the arcade's 4:3, without the TV frame.",
             L"The fighters drawn from 8x pictures made on this PC.",L"Picture, display & HDR, audio, arcade and Hi-Res Art of this game."};
+        if(game>=supportedGames)return soonText(game);
         const auto name=quickName(game,k);
         if(!ready(game))return name+L"  /  "+missing(game);
         if(!settingsEnabled())return name+L"  /  CLOSE THE GAME FIRST";
@@ -372,13 +374,11 @@ struct App {
         return value;
     }
     void selectMachine(int index){
-        if(backend.running()||settings||index<0||index>=int(games.size()))return;
+        if(backend.running()||settings||index<0||index>=supportedGames)return;
         if(chosen==index&&selected==index)return;   // D6: the edition is the switch under the cabinet
-        if(index<3){
-            const auto before=backend.config;const int previous=chosen>=0?chosen:0;
-            if(!backend.selectGame(index,false)){notice=backend.status();backend.selectGame(previous,false);backend.config=before;return;}
-            draft=backend.config;musicAvailable=backend.remasteredAvailable();refreshCabinets();
-        }
+        const auto before=backend.config;const int previous=chosen>=0?chosen:0;
+        if(!backend.selectGame(index,false)){notice=backend.status();backend.selectGame(previous,false);backend.config=before;return;}
+        draft=backend.config;musicAvailable=backend.remasteredAvailable();refreshCabinets();
         selected=chosen=index;details=false;focus=index;page=pagePlay;
         if(gameSelected()){
             if(menuMusic)menuMusic->duck();
@@ -395,8 +395,8 @@ struct App {
     float cabinetShift(int i)const{return wideCabinetShift[size_t(i)]*extraWidth()/(wideWidth-baseWidth);}
     Rect rightAligned(Rect box)const{box.x+=extraWidth();return box;}
     // ---- Setup state shown on the pages (backend queue + finished records) ----
-    bool setupQueued()const{for(int i=0;i<3;++i){const auto& s=backend.setupGame(i);if(s.queued||s.active)return true;}return false;}
-    int activeGame()const{for(int i=0;i<3;++i)if(backend.setupGame(i).active)return i;return -1;}
+    bool setupQueued()const{for(int i=0;i<supportedGames;++i){const auto& s=backend.setupGame(i);if(s.queued||s.active)return true;}return false;}
+    int activeGame()const{for(int i=0;i<supportedGames;++i)if(backend.setupGame(i).active)return i;return -1;}
     bool idle(int i)const{const auto& s=backend.setupGame(i);return !s.queued&&!s.active;}
     bool pythonMissing()const{const auto& r=backend.setupRequirements();return r.checked&&(r.python.empty()||!r.pythonSupported);}
     bool canVerify(int i)const{return backend.romsAcknowledged()&&!backend.setupGame(i).folder.empty()&&idle(i)&&!backend.running()&&!pythonMissing();}
@@ -437,6 +437,7 @@ struct App {
         return out.empty()?L"-":out;
     }
     std::wstring badge(int i)const{
+        if(i>=supportedGames)return L"Coming soon";
         const auto& s=backend.setupGame(i);
         if(s.active)return s.mode=="verify"?L"Verifying":L"Building";
         if(s.queued)return L"Queued";
@@ -457,34 +458,34 @@ struct App {
     // ---- Geometry of the setup pages (shared by drawing, hit-testing and keyboard focus) ----
     Rect navBox(int k)const{return {16,142+float(k)*58,192,48};}
     Rect sidePanel()const{return {contentRight()-340,206,340,464};}
-    Rect cardRect(int i)const{const float right=sidePanel().x-16,w=(right-contentLeft-14)/2;return {contentLeft+float(i%2)*(w+14),246+float(i/2)*218,i==2?right-contentLeft:w,206};}
+    Rect cardRect(int i)const{const float right=sidePanel().x-16,w=(right-contentLeft-14)/2;return {contentLeft+float(i%2)*(w+14),246+float(i/2)*218,w,206};}
     Rect folderField(Rect card)const{const float x=card.x+218;return {x,card.y+98,card.x+card.w-14-x,28};}
-    Rect romRow(int i)const{return {contentLeft,290+float(i)*94,contentRight()-contentLeft,84};}
-    Rect buildRow(int i)const{return {contentLeft,228+float(i)*228,contentRight()-contentLeft,214};}
+    Rect romRow(int i)const{return {contentLeft,290+float(i)*80,contentRight()-contentLeft,74};}
+    Rect buildRow(int i)const{return {contentLeft,228+float(i)*173,contentRight()-contentLeft,163};}
     std::vector<Button> pageButtons()const{
         std::vector<Button> b;const float x1=contentRight();
         if(page==pageOverview){
-            for(int i=0;i<3;++i){const Rect c=cardRect(i);
+            for(int i=0;i<supportedGames;++i){const Rect c=cardRect(i);
                 b.push_back({50+i,folderField(c),backend.setupGame(i).folder.wstring(),idle(i)&&!backend.running(),styleField});
                 b.push_back({70+i,{c.x+c.w-118,c.y+c.h-46,104,34},buildLabel(i),canBuild(i),stylePrimary});}
         }else if(page==pageRoms){
             if(!backend.romsAcknowledged())b.push_back({43,{x1-170,238,150,36},L"Open Legal",true,stylePrimary});
-            b.push_back({30,{x1-320,140,300,40},L"Use one folder for all games",idle(0)&&idle(1)&&idle(2)&&!backend.running(),styleNormal});
-            for(int i=0;i<3;++i){const Rect r=romRow(i);
+            b.push_back({30,{x1-320,140,300,40},L"Use one folder for all games",!setupQueued()&&!backend.running(),styleNormal});
+            for(int i=0;i<supportedGames;++i){const Rect r=romRow(i);
                 b.push_back({130+i,{r.x,r.y,300,r.h},L"",true,styleHidden});
-                b.push_back({50+i,{r.x+320,r.y+14,r.w-320-190,32},backend.setupGame(i).folder.wstring(),idle(i)&&!backend.running(),styleField});
-                b.push_back({60+i,{x1-170,r.y+20,150,40},backend.setupGame(i).active&&backend.setupGame(i).mode=="verify"?L"Verifying":L"Verify",canVerify(i),stylePrimary});}
+                b.push_back({50+i,{r.x+320,r.y+10,r.w-320-190,32},backend.setupGame(i).folder.wstring(),idle(i)&&!backend.running(),styleField});
+                b.push_back({60+i,{x1-170,r.y+17,150,40},backend.setupGame(i).active&&backend.setupGame(i).mode=="verify"?L"Verifying":L"Verify",canVerify(i),stylePrimary});}
         }else if(page==pageBuild){
             b.push_back({124,{x1-410,140,220,40},L"Check requirements",!setupQueued(),styleNormal});
-            bool any=false;for(int i=0;i<3;++i)any=any||canBuild(i);
-            b.push_back({73,{x1-170,140,150,40},L"Build all",any,stylePrimary});
-            for(int i=0;i<3;++i){const Rect r=buildRow(i);const auto& s=backend.setupGame(i);const bool done=records[size_t(i)].finished;
-                b.push_back({70+i,{x1-190,r.y+18,170,40},buildLabel(i),canBuild(i),stylePrimary});
-                b.push_back({80+i,{x1-190,r.y+66,170,36},L"Cancel",s.queued||s.active,styleNormal});
-                b.push_back({90+i,{r.x+20,r.y+r.h-50,130,34},L"Open log",fs::exists(backend.setupLog(i)),styleNormal});
-                b.push_back({95+i,{r.x+160,r.y+r.h-50,150,34},L"Open folder",done,styleNormal});
-                b.push_back({100+i,{r.x+320,r.y+r.h-50,150,34},L"Copy report",s.state=="failed"&&!s.active,styleNormal});
-                b.push_back({110+i,{x1-190,r.y+r.h-52,170,38},L"Play",ready(i)&&idle(i),stylePrimary});}
+            bool any=false;for(int i=0;i<supportedGames;++i)any=any||canBuild(i);
+            b.push_back({buildAllControl,{x1-170,140,150,40},L"Build all",any,stylePrimary});
+            for(int i=0;i<supportedGames;++i){const Rect r=buildRow(i);const auto& s=backend.setupGame(i);const bool done=records[size_t(i)].finished;
+                b.push_back({70+i,{x1-190,r.y+14,170,40},buildLabel(i),canBuild(i),stylePrimary});
+                b.push_back({80+i,{x1-190,r.y+62,170,34},L"Cancel",s.queued||s.active,styleNormal});
+                b.push_back({90+i,{r.x+20,r.y+r.h-42,130,32},L"Open log",fs::exists(backend.setupLog(i)),styleNormal});
+                b.push_back({95+i,{r.x+160,r.y+r.h-42,150,32},L"Open folder",done,styleNormal});
+                b.push_back({100+i,{r.x+320,r.y+r.h-42,150,32},L"Copy report",s.state=="failed"&&!s.active,styleNormal});
+                b.push_back({110+i,{x1-190,r.y+r.h-48,170,38},L"Play",ready(i)&&idle(i),stylePrimary});}
         }else if(page==pageLegal){
             b.push_back({120,{contentLeft+30,790,x1-contentLeft-60,44},
                          L"I own the original board / ROM files of the games I set up, and I obtained them legally.",true,styleCheck});
@@ -505,7 +506,7 @@ struct App {
             if(finishing==1){controls.push_back({finishControl,finishBox(false),true});controls.push_back({leaveControl,finishBox(true),true});}return;}
         if(artAsked){const float w=layoutWidth();controls.push_back({12,{w-92,0,44,34},true});controls.push_back({13,{w-46,0,44,34},true});
             controls.push_back({artConfirmControl,finishBox(false),artConfirmable()});controls.push_back({artCancelControl,finishBox(true),true});return;}
-        if(!settings&&!details&&page==pagePlay){for(int i=0;i<3;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,625},!backend.running()});
+        if(!settings&&!details&&page==pagePlay){for(int i=0;i<gameCount;++i){auto r=positions[size_t(i)];controls.push_back({i+1,{r.x+cabinetShift(i),r.y+15,r.w,625},i<supportedGames&&!backend.running()});
                 for(int k=0;k<quickCount;++k)controls.push_back({quickId(i,k),quickBox(i,k),quickEnabled(i,k)});}if(chosen>=0)controls.push_back({20,rightAligned({1256,888,244,52}),gameSelected()});if(fightersHoldable())controls.push_back({fightersHoldControl,fightersHoldBox(),true});}
         if(!settings&&page!=pagePlay)for(const auto& button:pageButtons())controls.push_back({button.id,button.box,button.enabled});
         if(settings)settingsControls();
@@ -580,22 +581,22 @@ struct App {
         auto it=std::find_if(controls.begin(),controls.end(),[&](const Control& c){return c.id==id;});if(it!=controls.end()&&!it->enabled)return;
         invalidate();
         if(isQuick(id)){quick((id-quickBase)/10,(id-quickBase)%10);return;}
-        if(id>=1&&id<=3){selectMachine(id-1);return;}
+        if(id>=1&&id<=supportedGames){selectMachine(id-1);return;}
         if(id==40||id==41||id==42||id==43){showPage(id==40?pageOverview:id==41?pageRoms:id==42?pageBuild:pageLegal);return;}
         if(id==30){chooseFolder(-1);return;}
-        if(id>=50&&id<=52){chooseFolder(id-50);return;}
-        if(id>=60&&id<=62){setupFocus=reportGame=id-60;backend.queueSetup(id-60,true);notice=backend.status();return;}
-        if(id>=70&&id<=72){setupFocus=id-70;backend.queueSetup(id-70,false);notice=backend.status();return;}
-        if(id==73){for(int i=0;i<3;++i)if(canBuild(i))backend.queueSetup(i,false);notice=backend.status();return;}
-        if(id>=80&&id<=82){backend.cancelSetup();notice=backend.status();return;}
-        if(id>=90&&id<=92){openPath(backend.setupLog(id-90));return;}
-        if(id>=95&&id<=97){openPath(backend.setupOutput(id-95));return;}
-        if(id>=100&&id<=102){notice=copyText(backend.setupReport(id-100))?L"Report copied. Paste it in your message to the project.":L"Could not copy the report.";return;}
-        if(id>=110&&id<=112){if(chosen!=id-110)selectMachine(id-110);page=pagePlay;focus=3;return;}
+        if(id>=50&&id<50+supportedGames){chooseFolder(id-50);return;}
+        if(id>=60&&id<60+supportedGames){setupFocus=reportGame=id-60;backend.queueSetup(id-60,true);notice=backend.status();return;}
+        if(id>=70&&id<70+supportedGames){setupFocus=id-70;backend.queueSetup(id-70,false);notice=backend.status();return;}
+        if(id==buildAllControl){for(int i=0;i<supportedGames;++i)if(canBuild(i))backend.queueSetup(i,false);notice=backend.status();return;}
+        if(id>=80&&id<80+supportedGames){backend.cancelSetup();notice=backend.status();return;}
+        if(id>=90&&id<90+supportedGames){openPath(backend.setupLog(id-90));return;}
+        if(id>=95&&id<95+supportedGames){openPath(backend.setupOutput(id-95));return;}
+        if(id>=100&&id<100+supportedGames){notice=copyText(backend.setupReport(id-100))?L"Report copied. Paste it in your message to the project.":L"Could not copy the report.";return;}
+        if(id>=110&&id<110+supportedGames){if(chosen!=id-110)selectMachine(id-110);page=pagePlay;focus=supportedGames;return;}
         if(id==120){backend.acknowledgeRoms(!backend.romsAcknowledged());notice=backend.romsAcknowledged()?L"Confirmation saved. You can verify and build your games.":L"Confirmation withdrawn.";return;}
         if(id>=121&&id<=123){openPath(backend.root()/std::array<const wchar_t*,3>{L"DISCLAIMER.md",L"THIRD_PARTY_NOTICES.md",L"LICENSE"}[size_t(id-121)]);return;}
         if(id==124){backend.checkRequirements();notice=L"Checking Python and the compiler...";return;}
-        if(id>=130&&id<=132){setupFocus=reportGame=id-130;return;}
+        if(id>=130&&id<130+supportedGames){setupFocus=reportGame=id-130;return;}
         if(id==10){showPage(pagePlay);draft=backend.config;}
         if(id==11)openSettings();
         if(id==12)ShowWindow(window,SW_MINIMIZE);
@@ -610,7 +611,6 @@ struct App {
             else{notice=backend.status();if(selected==2)mk3Available=false;eventLog(backend.root(),"game-start-error");backend.drawFighters();}   // the start ended the 8x run
         }
         if(id==21||id==230){auto logs=backend.root()/(id==230?L"logs":selected==2?L"logs/mk3-native":selected==1?L"build/native/mk2-native-v1/product/logs":L"logs/temporaria-8");rejectLinks(logs);fs::create_directories(logs);auto result=ShellExecuteW(window,L"open",logs.c_str(),nullptr,nullptr,SW_SHOWNORMAL);if(INT_PTR(result)<=32)notice=L"Could not open the logs folder.";}
-        if(id==103){details=false;notice.clear();}
         if(!settings)return;
         if(pending&&id!=272&&id!=273)pending=0;   // anything else answers the question with no
         if(id>=partBase){
@@ -643,9 +643,10 @@ struct App {
     std::vector<int> actions()const{
         if(artAsked){if(artConfirmable())return {artConfirmControl,artCancelControl};return {artCancelControl};}
         if(!settings){
-            if(page==pagePlay){   // index 3 stays PLAY (focus=3); the quick rows follow
-                std::vector<int> a{1,2,3,20,11};if(fightersHoldable())a.push_back(fightersHoldControl);
-                for(int i=0;i<3;++i)for(int k=0;k<quickCount;++k)a.push_back(quickId(i,k));
+            if(page==pagePlay){   // the cabinets, then PLAY (focus==supportedGames); the quick rows follow
+                std::vector<int> a;for(int i=0;i<supportedGames;++i)a.push_back(i+1);
+                a.insert(a.end(),{20,11});if(fightersHoldable())a.push_back(fightersHoldControl);
+                for(int i=0;i<supportedGames;++i)for(int k=0;k<quickCount;++k)a.push_back(quickId(i,k));
                 return a;}
             std::vector<int> a;for(const auto& button:pageButtons())if(button.enabled)a.push_back(button.id);
             if(a.empty())a.push_back(navIds[size_t(page==pageOverview?0:page==pageRoms?1:page==pageBuild?2:5)]);
@@ -685,6 +686,7 @@ struct App {
         if(!settings&&!details&&page==pagePlay){
             const auto a=actions();focus=std::clamp(focus,0,int(a.size())-1);const int id=a[size_t(focus)];
             const auto at=[&](int target){focus=int(std::find(a.begin(),a.end(),target)-a.begin());};
+            constexpr int play=supportedGames;   // focus: the cabinets, PLAY, Settings
             const auto edition=[&](int game){return quickId(game,cabinetRemastered(game)?1:0);};
             if(isQuick(id)){
                 const int game=(id-quickBase)/10,k=(id-quickBase)%10;
@@ -692,13 +694,13 @@ struct App {
                 if(key==VK_DOWN)k<2?at(quickId(game,2)):at(20);
                 if(key==VK_UP)k<2?at(game+1):at(edition(game));
             }else{
-                if(key==VK_LEFT||key==VK_RIGHT){focus=focus<3?(focus+(key==VK_LEFT?2:1))%3:(focus==3?4:3);}
-                if(key==VK_DOWN){if(focus<3&&ready(focus))at(edition(focus));else focus=focus<3?3:focus==3?4:3;}
-                if(key==VK_UP){if(focus>=3&&chosen>=0)at(quickId(chosen,2));else focus=focus>=3?0:4;}
+                if(key==VK_LEFT||key==VK_RIGHT){focus=focus<play?(focus+(key==VK_LEFT?play-1:1))%play:(focus==play?play+1:play);}
+                if(key==VK_DOWN){if(focus<play&&ready(focus))at(edition(focus));else focus=focus==play?play+1:play;}
+                if(key==VK_UP){if(focus>=play&&chosen>=0)at(quickId(chosen,2));else focus=focus>=play?0:play+1;}
             }
             if(key==VK_RETURN||key==VK_SPACE)act(id);
             if(key=='S'){openSettings();}
-            if(key=='G'){const int game=isQuick(id)?(id-quickBase)/10:focus<3?focus:chosen;if(game>=0)act(quickId(game,6));}
+            if(key=='G'){const int game=isQuick(id)?(id-quickBase)/10:focus<play?focus:chosen;if(game>=0)act(quickId(game,6));}
             if(key=='L'){act(21);}
         }else if(!settings&&!details){
             auto a=actions();const int n=int(a.size());focus=std::clamp(focus,0,n-1);
@@ -910,7 +912,7 @@ struct App {
             }
             const bool primary=b.style==stylePrimary;
             control(b.id,b.box,b.label,b.enabled,primary,b.box.h>=40?16.f:14.f);
-            if(primary&&(b.id>=70&&b.id<=72)&&b.enabled)g.triangle(b.box.x+14,b.box.y+b.box.h/2-6,b.box.x+24,b.box.y+b.box.h/2,b.box.x+14,b.box.y+b.box.h/2+6,white);
+            if(primary&&(b.id>=70&&b.id<70+gameCount)&&b.enabled)g.triangle(b.box.x+14,b.box.y+b.box.h/2-6,b.box.x+24,b.box.y+b.box.h/2,b.box.x+14,b.box.y+b.box.h/2+6,white);
         }
     }
     void stepper(Rect r,int current){
@@ -935,7 +937,7 @@ struct App {
         icon(10,contentLeft+2,212,white);g.text(L"Supported Games",contentLeft+40,206,26,white,.5f);
         const std::wstring showing=L"Steps shown for: "+std::wstring(compatibleGames[size_t(stepGame())].title);
         g.text(showing,sidePanel().x-16-g.textWidth(showing,13,.1f),218,13,muted,.1f);
-        for(int i=0;i<3;++i)gameCard(i);
+        for(int i=0;i<gameCount;++i)gameCard(i);
         // Requirements, output and receipt.
         const Rect s=sidePanel();panel(s);const auto& r=backend.setupRequirements();float y=s.y+18;const float x=s.x+22;
         icon(7,x,y+2,white);g.text(L"Requirements",x+38,y,22,white,.4f);y+=44;
@@ -977,15 +979,18 @@ struct App {
     }
     void gameCard(int i){
         auto& g=*graphics;const Rect r=cardRect(i);
-        panel(r);miniCabinet({r.x+14,r.y+16,70,r.h-32},red,1.f);
+        const bool soon=i>=supportedGames;
+        panel(r);miniCabinet({r.x+14,r.y+16,70,r.h-32},red,soon?.45f:1.f);
         g.line(r.x+92,r.y+14,r.x+92,r.y+r.h-14,1,panelEdge);
         const float tx=r.x+104;const auto label=badge(i);const float bw=g.textWidth(label,13,.2f)+26;
         const Rect bb{r.x+r.w-bw-14,r.y+16,bw,28};const bool readyBadge=label==L"Ready",failed=label==L"Failed";
         g.rounded(bb,6,readyBadge?Color{.70f,.06f,.07f,1}:Color{.18f,.03f,.04f,1});
         g.rounded(bb,6,failed?gold:red,1.2f);center(label,bb.x+bw/2,bb.y+7,13,failed?gold:white,.2f);
-        g.text(fit(compatibleGames[size_t(i)].title,22,bb.x-tx-10),tx,r.y+16,22,white,.3f);
+        const wchar_t* title=compatibleGames[size_t(i)].title;const float room=bb.x-tx-10,size=std::min(22.f,room/g.textWidth(title,1,.3f/22));   // a long name in smaller type, never cut
+        g.text(title,tx,r.y+16+(22-size)*.6f,size,white,.3f*size/22);
         g.text(L"Revision:",tx,r.y+50,14,muted);g.text(compatibleGames[size_t(i)].revision,tx+82,r.y+50,14,white);
         g.text(L"Board:",tx,r.y+72,14,muted);g.text(compatibleGames[size_t(i)].board,tx+82,r.y+72,14,white);
+        if(soon){paragraph(L"Not available yet. Planned editions: Original Arcade and Remastered.",tx,r.y+104,14,r.x+r.w-14-tx,muted);return;}
         icon(2,tx,r.y+101,muted);g.text(L"ROM Folder:",tx+30,r.y+104,13,muted);
         const Rect manifest{folderField(r).x,r.y+132,folderField(r).w,28};
         icon(8,tx,r.y+134,muted);g.text(L"Manifest:",tx+30,r.y+138,13,muted);
@@ -1005,17 +1010,18 @@ struct App {
             const Rect banner{contentLeft,232,x1-contentLeft,48};g.rounded(banner,8,{.10f,.07f,.03f,1});g.rounded(banner,8,gold,1.2f);
             g.text(L"Confirm on the Legal page that you own the original board / ROM files before verifying or building.",banner.x+18,banner.y+16,15,gold,.1f);
         }
-        for(int i=0;i<3;++i){
+        for(int i=0;i<gameCount;++i){
             const Rect r=romRow(i);const auto& s=backend.setupGame(i);panel(r);
             if(reportGame==i)g.rounded(r,10,red,1.6f);
-            g.text(fit(compatibleGames[size_t(i)].title,20,280),r.x+20,r.y+14,20,white,.3f);
-            g.text(std::wstring(compatibleGames[size_t(i)].revision)+L"  /  "+compatibleGames[size_t(i)].board,r.x+20,r.y+46,13,muted,.1f);
+            g.text(fit(compatibleGames[size_t(i)].title,20,280),r.x+20,r.y+12,20,i<supportedGames?white:muted,.3f);
+            g.text(std::wstring(compatibleGames[size_t(i)].revision)+L"  /  "+compatibleGames[size_t(i)].board,r.x+20,r.y+42,13,muted,.1f);
+            if(i>=supportedGames){g.text(L"Coming soon: the setup does not support this game yet.",r.x+320,r.y+30,13,muted,.1f);continue;}
             size_t ok=0;for(const auto& f:s.files)ok+=f.second=="ok";
             const std::wstring summary=s.active&&s.mode=="verify"?L"Checking the files...":s.files.empty()?(records[size_t(i)].finished?L"Verified by the last finished setup.":L"Not verified yet."):
                 std::to_wstring(ok)+L" of "+std::to_wstring(s.files.size())+L" files OK  /  program image "+(s.program=="ok"?L"OK":s.program=="not checked"?L"not checked":L"differs");
-            g.text(summary,r.x+320,r.y+54,13,s.files.empty()||s.verified?muted:gold,.1f);
+            g.text(summary,r.x+320,r.y+50,13,s.files.empty()||s.verified?muted:gold,.1f);
         }
-        const Rect report{contentLeft,576,x1-contentLeft,344};panel(report);
+        const Rect report{contentLeft,614,x1-contentLeft,306};panel(report);
         const auto& s=backend.setupGame(reportGame);
         g.text(L"Verification report: "+std::wstring(compatibleGames[size_t(reportGame)].title),report.x+20,report.y+16,20,white,.3f);
         std::wstring checks=L"Checks: ";for(size_t k=0;k<manifestChecks[size_t(reportGame)].size();++k)checks+=(k?L", ":L"")+manifestChecks[size_t(reportGame)][k];
@@ -1023,7 +1029,7 @@ struct App {
         if(s.files.empty()){paragraph(L"Run Verify to check each file of this game. The report lists every file of the manifest with its result; nothing is written.",report.x+20,report.y+70,15,report.w-40,muted);return;}
         const float colW=(report.w-40)/3;
         for(size_t k=0;k<s.files.size();++k){
-            const float fx=report.x+20+float(k/9)*colW,fy=report.y+56+float(k%9)*26;const bool ok=s.files[k].second=="ok";
+            const float fx=report.x+20+float(k/9)*colW,fy=report.y+52+float(k%9)*24;const bool ok=s.files[k].second=="ok";
             g.rounded({fx,fy+5,9,9},4.5f,ok?red:gold);g.text(fit(widen(s.files[k].first),14,colW-110),fx+20,fy,14,white,.1f);
             const std::wstring status=ok?L"OK":s.files[k].second=="missing"?L"MISSING":s.files[k].second=="link"?L"LINK":checkLabel(s.files[k].second)+L" differs";
             g.text(status,fx+colW-100,fy,13,ok?muted:gold,.1f);
@@ -1039,15 +1045,16 @@ struct App {
             (req.compiler.empty()?L"g++ not found":L"g++ "+widen(req.compiler)+(req.compiler==req.validated?L" (validated)":L" (not the validated "+widen(req.validated)+L")"));
         g.text(tools,contentLeft,204,13,req.checked&&(req.python.empty()||req.compiler.empty())?gold:muted,.1f);
         const double t=launcher.reducedMotion?0:double(frameTicks()-started)/ticksPerSecond;
-        for(int i=0;i<3;++i){
+        for(int i=0;i<gameCount;++i){
             const Rect r=buildRow(i);const auto& s=backend.setupGame(i);const auto& rec=records[size_t(i)];panel(r);
             if(s.active)g.rounded(r,10,red,1.6f);
-            g.text(fit(compatibleGames[size_t(i)].title,22,r.w-460),r.x+20,r.y+16,22,white,.3f);
-            const auto label=badge(i);const float bw=g.textWidth(label,13,.2f)+26;const Rect bb{r.x+20+g.textWidth(compatibleGames[size_t(i)].title,22,.3f)+16,r.y+17,bw,28};
+            g.text(fit(compatibleGames[size_t(i)].title,22,r.w-460),r.x+20,r.y+12,22,i<supportedGames?white:muted,.3f);
+            const auto label=badge(i);const float bw=g.textWidth(label,13,.2f)+26;const Rect bb{r.x+20+g.textWidth(compatibleGames[size_t(i)].title,22,.3f)+16,r.y+13,bw,28};
             g.rounded(bb,6,label==L"Ready"?Color{.70f,.06f,.07f,1}:Color{.18f,.03f,.04f,1});g.rounded(bb,6,label==L"Failed"?gold:red,1.2f);center(label,bb.x+bw/2,bb.y+7,13,label==L"Failed"?gold:white,.2f);
             std::wstring line;Color lineColor=muted;float fraction=0;bool sweep=false;
             const int step=stepOf(s.step);
-            if(s.active&&s.mode=="setup"){
+            if(i>=supportedGames)line=L"Coming soon: the setup does not support this game yet.";
+            else if(s.active&&s.mode=="setup"){
                 fraction=float(step-1)/4;if(step==4&&s.unitsTotal>0)fraction+=.25f*float(s.unitsDone)/float(s.unitsTotal)*.8f;fraction=std::max(fraction,.03f);
                 line=L"Step: "+std::wstring(stepLabels[size_t(step)])+L" ("+widen(s.step)+L")";
                 if(s.unitsTotal>0)line+=L"  /  units "+std::to_wstring(s.unitsDone)+L" of "+std::to_wstring(s.unitsTotal);
@@ -1059,17 +1066,17 @@ struct App {
             else if(rec.finished){fraction=1;line=std::wstring(ready(i)?L"Ready to play":L"Built; the launcher package for this build is not installed")+L"  /  executable SHA-256 "+widen(rec.executableSha256.substr(0,16))+L"...  /  setup time "+clockText(rec.seconds);}
             else if(rec.outdated)line=L"Built by an older version of TriUnit Recomp: build it again to update this game.";
             else line=s.folder.empty()?L"Choose the ROM folder on the ROM Setup page first.":L"Not built yet.";
-            g.text(fit(line,15,r.w-240),r.x+20,r.y+58,15,lineColor,.1f);
-            const Rect bar{r.x+20,r.y+92,r.w-240,14};g.rounded(bar,7,fieldFill);g.rounded(bar,7,panelEdge,1);
+            g.text(fit(line,15,r.w-240),r.x+20,r.y+46,15,lineColor,.1f);
+            const Rect bar{r.x+20,r.y+70,r.w-240,12};g.rounded(bar,7,fieldFill);g.rounded(bar,7,panelEdge,1);
             if(sweep){const float p=float(std::fmod(t*.6,1.0));g.rounded({bar.x+(bar.w-bar.w*.25f)*p,bar.y,bar.w*.25f,bar.h},7,red);}
             else if(fraction>0)g.rounded({bar.x,bar.y,bar.w*std::min(fraction,1.f),bar.h},7,s.state=="failed"?gold:red);
             float sx=bar.x;
             for(int k=1;k<6;++k){
                 const bool reached=rec.finished&&!s.active&&s.state!="failed"?true:s.active&&s.mode=="setup"?k<=step:false;
-                const std::wstring name=stepLabels[size_t(k)];g.text(name,sx,r.y+116,13,reached?white:muted,.1f);sx+=g.textWidth(name,13,.1f)+12;
-                if(k<5){g.text(L">",sx,r.y+116,13,muted);sx+=18;}
+                const std::wstring name=stepLabels[size_t(k)];g.text(name,sx,r.y+87,13,reached?white:muted,.1f);sx+=g.textWidth(name,13,.1f)+12;
+                if(k<5){g.text(L">",sx,r.y+87,13,muted);sx+=18;}
             }
-            if(s.state=="failed"&&!s.active&&!s.queued)g.text(fit(backend.failureHint(i),14,r.w-240),r.x+20,r.y+138,14,white,.1f);
+            if(s.state=="failed"&&!s.active&&!s.queued)g.text(fit(backend.failureHint(i),14,r.w-240),r.x+20,r.y+104,14,white,.1f);
         }
     }
     void drawLegal(){
@@ -1092,12 +1099,12 @@ struct App {
         for(int n=-6;n<=18;++n){const float x=width*float(n)/12;g.line(width/2,560,x,1024,1,{.12f,.16f,.30f,.25f});}
         for(int n=0;n<6;++n){const float y=700+float(n*n)*9;g.line(0,y,width,y,1,{.10f,.13f,.24f,.22f});}
     }
-    const wchar_t* missing(int game)const{return backend.setupFinished(game)?L"INSTALL PENDING":L"SETUP PENDING";}
+    const wchar_t* missing(int game)const{return game>=supportedGames?L"COMING SOON":backend.setupFinished(game)?L"INSTALL PENDING":L"SETUP PENDING";}
     static Rect cabinetScreen(Rect r){return {r.x+r.w*.14f,r.y+168,r.w*.72f,152};}
     Rect quickBox(int game,int k)const{   // the switch, then HDR VRR WIDE HI-RES GAME, across the cabinet's width
         const Rect r=positions[size_t(game)];const float x=r.x+cabinetShift(game);
         if(k<2)return {x+float(k)*(r.w/2+3),796,r.w/2-3,32};
-        constexpr std::array<float,5> left{0,61,122,187,258},width{56,56,60,66,72};
+        constexpr std::array<float,5> left{0,52,104,162,228},width{46,46,52,60,72};
         return {x+left[size_t(k-2)],836,width[size_t(k-2)],32};
     }
     void quickRow(int game){
@@ -1123,7 +1130,7 @@ struct App {
         g.fill({r.x+r.w*.10f,r.y+150,r.w*.80f,188},tone(.022f));
         // The game's name only as plain compatibility text (nominative use), smaller than the marquee.
         const auto& game=compatibleGames[size_t(i)];
-        center(L"COMPATIBLE WITH",cx,r.y+348,9,muted,1);
+        center(i<supportedGames?L"COMPATIBLE WITH":L"PLANNED",cx,r.y+348,9,muted,1);
         center(fit(std::wstring(game.title)+L" (rev. "+game.revision+L")",11,r.w*.84f),cx,r.y+366,11,{.78f,.78f,.82f,1},.2f);
         const Rect panelRect{r.x+r.w*.03f,r.y+398,r.w*.94f,66};
         g.triangle(panelRect.x,panelRect.y+panelRect.h,panelRect.x+panelRect.w*.08f,panelRect.y,panelRect.x+panelRect.w*.92f,panelRect.y,tone(.11f));
@@ -1166,28 +1173,29 @@ struct App {
         const float width=layoutWidth();
         backdrop(width);
         if(!launcher.reducedMotion){
-            for(float anchor:{642.f,1097.f}){float x=anchor*width/baseWidth,y=anchor==1097?250.f:365.f;g.quad(0,{x-35,y+10,150,220},{0,0,1,1},{1,.24f,.02f,.12f+.025f*std::sin(t*2+x)},5,t);g.quad(0,{x,y,95,140},{0,0,1,1},{1,1,1,.38f},1,t+x);}
+            for(int i=1;i<gameCount;++i){const Rect& a=positions[size_t(i-1)];   // a fire in each gap between two cabinets, where it fits whole
+                const float left=a.x+a.w+cabinetShift(i-1),gap=positions[size_t(i)].x+cabinetShift(i)-left,x=left+(gap-95)/2,y=i==2?250.f:365.f;if(gap<95)continue;g.quad(0,{x-35,y+10,150,220},{0,0,1,1},{1,.24f,.02f,.12f+.025f*std::sin(t*2+x)},5,t);g.quad(0,{x,y,95,140},{0,0,1,1},{1,1,1,.38f},1,t+x);}
             g.quad(0,{0,520,width,280},{0,0,1,1},{.17f,.18f,.45f,.18f},2,t);
             for(int i=0;i<22;++i){float x=std::fmod(float(i*173)+t*(3+i%4),width),y=790-std::fmod(float(i*47)+t*(12+i%9),550.f);float a=.12f+.13f*std::sin(float(i)+t);g.fill({x,y,1.5f,1.5f},{1,.35f,.09f,a});}
         }
-        for(int i=0;i<3;++i){
-            float target=!settings&&!details&&(chosen==i||hover==i+1||focus==i)?1.f:0.f;glows[size_t(i)]+=std::clamp(dt*7,0.f,1.f)*(target-glows[size_t(i)]);float glow=deterministic?0:glows[size_t(i)];
+        for(int i=0;i<gameCount;++i){const bool soon=i>=supportedGames;
+            float target=!soon&&!settings&&!details&&(chosen==i||hover==i+1||focus==i)?1.f:0.f;glows[size_t(i)]+=std::clamp(dt*7,0.f,1.f)*(target-glows[size_t(i)]);float glow=deterministic?0:glows[size_t(i)];
             Rect r=positions[size_t(i)];const float shift=cabinetShift(i);r.x+=shift;float lift=launcher.reducedMotion?0:glow*3;r.y-=lift;
-            Color hue=i<2?red:blue;
+            Color hue=i<2?red:blue;if(soon)hue={hue.r*.45f,hue.g*.45f,hue.b*.45f,1};
             g.quad(0,{r.x-55,660,r.w+110,235},{0,0,1,1},{hue.r,hue.g,hue.b,.13f+glow*.12f},5,t);
             // Cabinet drawn in code (no image file): body, board marquee, compatibility line, screen, panel and base.
-            float shade=i==0?1.f:.71f;shade+=glow*.17f;cabinet(i,r,hue,shade);
+            float shade=soon?.45f:i==0?1.f:.71f;shade+=glow*.17f;cabinet(i,r,hue,shade);
             const Rect screen=cabinetScreen(r);g.fill(screen,{.012f,.018f,.03f,1});g.quad(0,screen,{0,0,1,1},{.5f,.7f,1,1},4,t);
-            center(ready(i)?L"READY TO PLAY":backend.setupFinished(i)?L"INSTALL PENDING":L"SETUP PENDING",screen.x+screen.w/2,screen.y+screen.h/2-8,9,ready(i)?gold:muted,1.4f);
+            center(ready(i)?L"READY TO PLAY":missing(i),screen.x+screen.w/2,screen.y+screen.h/2-8,9,ready(i)?gold:muted,1.4f);
             if(glow>.01f){g.line(r.x+20,r.y+636,r.x+r.w-15,r.y+636,2,{hue.r,hue.g,hue.b,glow*.8f});}
-            if(!settings&&!details){controls.push_back({i+1,{r.x,r.y+15,r.w,625},!backend.running()});if(chosen==i)g.line(r.x+20,r.y+636,r.x+r.w-15,r.y+636,3,gold);quickRow(i);}
+            if(!settings&&!details){controls.push_back({i+1,{r.x,r.y+15,r.w,625},!soon&&!backend.running()});if(chosen==i)g.line(r.x+20,r.y+636,r.x+r.w-15,r.y+636,3,gold);quickRow(i);}
         }
         fightersPanel();
         if(!deterministic&&!launcher.reducedMotion){float fade=1-t/.65f;if(fade>0&&!receivedInput)g.fill({0,headerBottom,width,footerTop-headerBottom},{0,0,0,std::clamp(fade,0.f,1.f)});}
         // Selected game, its edition and Play.
         const Rect bar{contentLeft,884,contentRight()-contentLeft,62};g.rounded(bar,10,{.03f,.03f,.04f,.92f});g.rounded(bar,10,panelEdge,1);
         const int about=isQuick(hover)?hover:isQuick(drawnFocus)?drawnFocus:-1;
-        const std::wstring line=about>=0?quickText(about):notice;
+        const std::wstring line=about>=0?quickText(about):hover>supportedGames&&hover<=gameCount?soonText(hover-1):notice;
         if(chosen<0&&line.empty())g.text(L"Select a cabinet, then press PLAY. Its switch picks the edition; GAME opens its settings.",bar.x+20,bar.y+22,15,muted,.1f);
         else if(chosen>=0){
             g.text(std::wstring(compatibleGames[size_t(chosen)].title)+L"  /  ",bar.x+20,bar.y+10,18,white,.3f);
@@ -1693,11 +1701,11 @@ int prepare(const fs::path& root,const std::vector<std::wstring>& args){
 #else
     if(r.compiler.empty())return fail(5,0,L"Python "+widen(r.python)+L" was found, but "+posixwin::compilerSentence);
 #endif
-    std::array<fs::path,3> before;for(int i=0;i<3;++i)before[size_t(i)]=backend.setupGame(i).folder;
-    for(int i=0;i<3;++i){if(!backend.setRomFolder(i,roms))return fail(2,0,L"This ROM folder can't be used.");backend.queueSetup(i,true);}
+    std::array<fs::path,supportedGames> before;for(int i=0;i<supportedGames;++i)before[size_t(i)]=backend.setupGame(i).folder;
+    for(int i=0;i<supportedGames;++i){if(!backend.setRomFolder(i,roms))return fail(2,0,L"This ROM folder can't be used.");backend.queueSetup(i,true);}
     wait([&]{say(.02,L"Checking your ROM files");});
     std::vector<int> found;
-    for(int i=0;i<3;++i){if(backend.setupGame(i).state=="done")found.push_back(i);else if(!before[size_t(i)].empty())backend.setRomFolder(i,before[size_t(i)]);}
+    for(int i=0;i<supportedGames;++i){if(backend.setupGame(i).state=="done")found.push_back(i);else if(!before[size_t(i)].empty())backend.setRomFolder(i,before[size_t(i)]);}
     if(found.empty())return fail(2,.05,L"No supported ROM set in this folder, in its mk1, mk2 and mk3 subfolders or in mk.zip, mk2.zip and mk3.zip there (README, Compatibility).");
     const std::array<std::pair<const char*,const wchar_t*>,8> steps{{{"verify",L"checking the ROM files"},{"stage",L"staging the ROM files"},
         {"decoder",L"building the decoder"},{"generate",L"generating the C++"},{"accept",L"checking the generated C++"},{"compile",L"compiling"},
@@ -1734,7 +1742,7 @@ int launcherMain(){
         if(!args.empty()){unattended=true;if(args[0]==L"--prepare")return prepare(root,args);
             const bool shot=args[0]==L"--ui-capture"||args[0]==L"--settings-capture",gameShot=args[0]==L"--game-capture";
             if((shot&&(args.size()==2||args.size()==3))||(gameShot&&(args.size()==3||args.size()==4))){capture=args[1];captureSettings=args[0]==L"--settings-capture";rejectLinks(capture);
-                if(gameShot){for(int k=0;k<3;++k)if(args[2]==std::to_wstring(k))captureGame=k;if(captureGame<0)throw std::runtime_error("unknown capture game");captureTab=0;}
+                if(gameShot){for(int k=0;k<supportedGames;++k)if(args[2]==std::to_wstring(k))captureGame=k;if(captureGame<0)throw std::runtime_error("unknown capture game");captureTab=0;}
                 const std::array<const wchar_t*,tabCount> tabs{L"picture",L"display",L"audio",L"arcade",L"art",L"general",L"controls",L"support"};
                 const std::array<const wchar_t*,5> pages{L"overview",L"roms",L"build",L"play",L"legal"};
                 const size_t at=gameShot?3:2;

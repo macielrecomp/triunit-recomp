@@ -75,6 +75,8 @@ int wmain(int argc,wchar_t** argv){
   b.config.blood=true;check(mklauncher::mk3DswWord(b.config)==0x7d7d&&dswArgument(b.config)==L"32125","MK3 Violence off alone: 7D7Dh");
   b.config.violence=true;check(dswArgument(b.config).empty(),"MK3 switches back on: no --dsw-word");
   check(!b.selectGame(3)&&b.config.video().brightness==120,"UMK3 is not integrated and cannot change the profile");
+  check(!b.setRomFolder(3,root)&&!b.queueSetup(3,true)&&!b.queueSetup(3,false)&&!b.setupFinished(3)&&!b.available(3)&&b.setupOutput(3).empty()&&
+        b.setupGame(3).folder.empty()&&!b.setupRunning()&& &b.art()!=&b.setupGame(3),"UMK3 has no setup yet and its slot is not Hi-Res Art's");
   b.config.video(true).scanlines=4;b.config.video(true).scalefx=true;
   b.reset();check(b.config.video(true).scanlines==0&&!b.config.video(true).scalefx&&b.config.video(false).scanlines==0,"reset restores the raw image in both MK3 editions");
   check(!b.available(2)&&!b.launch()&&!b.running(),"missing MK3 package fails without orphan");

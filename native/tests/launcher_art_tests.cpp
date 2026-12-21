@@ -30,7 +30,7 @@ int wmain(int argc,wchar_t** argv){try{
     fs::create_directories(scratch);
     {
         Backend b(scratch);
-        for(int i=0;i<3;++i)need(!b.setupFinished(i)&&!b.available(i),"game offered before its setup finished");
+        for(int i=0;i<gameCount;++i)need(!b.setupFinished(i)&&!b.available(i),"game offered before its setup finished");
         const auto record=scratch/L"generated/mk3"/std::wstring(64,L'a');fs::create_directories(record);
         {std::ofstream(record/L"mk3.exe")<<"fixture";}
         {std::ofstream(record/L"setup.json")<<"{\"game\":\"mk3\",\"setup_version\":\""+std::string(mklauncher::kSetupVersion)+"\",\"compile\":{\"executable\":\"generated/mk3/"+std::string(64,'a')+"/mk3.exe\",\"sha256\":\""+std::string(64,'b')+"\"}}";}
