@@ -2,6 +2,8 @@
 import importlib.util
 from pathlib import Path
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -168,6 +170,31 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(quality.negative_control_detected(clean, "address"))
         for output in ("AddressSanitizer: failed to initialize", "AddressSanitizer DLL missing", ""):
             self.assertFalse(quality.negative_control_detected({**clean, "stdout": output}, "address"))
+
+    def test_the_parts_named_by_number_are_still_those_tests(self):
+        part = lambda script, n: quality.test_groups(quality.ROOT / "tools/mk2" / script, quality.SPLIT[script])[n - 1]
+        self.assertEqual([x.split(".")[1][:15] for x in part("test_launcher_lifecycle.py", 2)], ["test_mk2_needs_"])   # clocked
+        self.assertEqual([x.split(".")[1][:15] for x in part("test_valid_cmos_startup.py", 4)], ["test_generator_"])   # Python only
+
+    def test_parallel_jobs_fit_the_memory_keep_their_order_and_raise(self):
+        live, peak, lock = [], [], threading.Lock()
+
+        def job(number, memory):
+            def work():
+                with lock:
+                    live.append(memory)
+                    peak.append((sum(live), len(live)))
+                time.sleep(.02)
+                with lock:
+                    live.remove(memory)
+                return number
+            return memory, work
+        with mock.patch("tools.quality.cpp_build.available_memory", return_value=10):   # 8 to share
+            self.assertEqual(quality.in_parallel([job(n, m) for n, m in enumerate((5, 5, 1, 1, 1, 2, 99, 3))]), list(range(8)))
+            self.assertTrue(all(total <= 8 or count == 1 for total, count in peak), peak)
+            self.assertEqual(quality.in_parallel([]), [])
+            with self.assertRaises(ZeroDivisionError):
+                quality.in_parallel([job(0, 1), (1, lambda: 1 // 0)])
 
 
 if __name__ == "__main__":

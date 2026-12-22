@@ -5,9 +5,9 @@ generated includes and the CMOS seed of the setup (tools/setup/mk1.make_seed), r
 input tape tools/mk1/tapes/<route>.json (events: frame, requested_frames, input_mask) twice (Original, Remastered
 fighter projection), and prints one comparison object: terminal state, raw raster and PCM equality between the two runs
 plus frame, cycle, mode and scene counts. The committed expectation is the SHA-256 of that object in canonical JSON
-(route_expected.json); raw observed values are not versioned.
+(route_expected.json), with the SHA-256 of the final raw state (state_sha256); raw observed values are not versioned.
 
-    python tools/mk1/routes.py [route ...] [--report <json>] [--workers 2] [--seed <cmos file>]
+    python tools/mk1/routes.py [route ...] [--report <json>] [--workers N] [--seed <cmos file>]
 
 Routes: two sessions with rounds (versus-a, versus-b) and their aligned variants, the finish/continue/reselect route
 (finishing move, continue, character reselect) and a one-player campaign prefix/projection; PCM is compared sample by
@@ -37,7 +37,7 @@ def tap_source():
     marker='Mk5Scanout::Mk5Scanout('
     if cpp.count(marker)!=1:raise ValueError('mk5_scanout.cpp constructor marker')
     cpp=cpp.replace(marker,'''struct DiagnosticRaster{std::vector<uint32_t> work,complete;};
-static std::map<const Mk5Scanout*,DiagnosticRaster> raw_rasters;
+static thread_local std::map<const Mk5Scanout*,DiagnosticRaster> raw_rasters;   // each presentation runs on its own thread
 const std::vector<uint32_t>& DiagnosticRawRaster(const Mk5Scanout& screen){return raw_rasters.at(&screen).complete;}
 '''+marker)
     for marker,insertion in [
@@ -91,14 +91,15 @@ def run(exe,name,scratch,env,seed):
     r=q.command([exe,ROOT,tape,scratch,want['end_frame'],seed],scratch,cwd=ROOT,env=env,timeout=max(600,want['end_frame']//10),output_limit=256*1024)
     comp=next((json.loads(l) for l in r['stdout'].splitlines() if l.startswith('{')),None)
     got=digest(comp) if comp is not None else None
-    return dict(end_frame=want['end_frame'],passed=r['passed'] and got==want['comparison_sha256'],executed=r['passed'],
+    state=next((hashlib.sha256(l.encode()).hexdigest() for l in r['stdout'].splitlines() if l.startswith('RAW original ')),None)
+    return dict(end_frame=want['end_frame'],passed=r['passed'] and got==want['comparison_sha256'] and state==want['state_sha256'],executed=r['passed'],state_sha256=state,
                 comparison_sha256=got,expected_sha256=want['comparison_sha256'],seconds=round(time.perf_counter()-t,3),
                 execution=None if r['passed'] else q.compact(r))
 
 
 def main(argv=None):
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('routes',nargs='*');ap.add_argument('--report',type=Path);ap.add_argument('--workers',type=int,default=2)
+    ap.add_argument('routes',nargs='*');ap.add_argument('--report',type=Path);ap.add_argument('--workers',type=int,default=max(1,(os.cpu_count() or 2)//2))
     ap.add_argument('--seed',type=Path,help='CMOS image instead of the setup seed (diagnostics; expectations are for the setup seed)')
     a=ap.parse_args(argv);names=a.routes or list(expected()['routes'])
     from tools.setup import mk1
@@ -110,10 +111,10 @@ def main(argv=None):
             env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH'],'TEMP':str(scratch),'TMP':str(scratch),
                  'MK1_MUSIC_MODE':'original','MK1_GAME_VOLUME':'0','MK1_AUDIO_LATENCY':'safe'}
             exe,seconds=build(scratch);receipt.update(executable_sha256=q.sha(exe),build_seconds=seconds)
-            with ThreadPoolExecutor(max_workers=max(1,min(a.workers,3))) as pool:
+            with ThreadPoolExecutor(max_workers=max(1,a.workers)) as pool:
                 for name,row in zip(names,pool.map(lambda n:run(exe,n,scratch,env,seed),names)):
                     receipt['cases'][name]=row
-                    print(name,'PASS' if row['passed'] else 'FAIL',row['seconds'],flush=True)
+                    print(name,'PASS' if row['passed'] else 'FAIL',row['seconds'],row['state_sha256'],flush=True)
         receipt['passed']=all(r['passed'] for r in receipt['cases'].values()) and cleanup.get('exists_after') is False
     except Exception as e:
         receipt['error']=repr(e)

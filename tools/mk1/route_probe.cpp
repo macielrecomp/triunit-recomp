@@ -5,7 +5,9 @@
 #include "mk5_scanout.hpp"
 #include "mk5_live_video.hpp"
 #include "mk5_digest.hpp"
+#include <cstdlib>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 
@@ -92,6 +94,7 @@ static Evidence run(const std::filesystem::path& root,const std::filesystem::pat
   audio.DiscardDiagnostics();
  };
  const size_t area=size_t(screen.width())*screen.height();
+ const char* fault=std::getenv("TRIUNIT_ROUTE_FAULT");   // negative control: this frame flips one bit of the remastered run's main RAM
  for(unsigned n=0;screen.frames()<end && n<end*250;++n){
   const auto before=screen.frames();
   in.active_di=BootDiInputs{0xffffffffu&~inputs.at(before),0xfeffffff};
@@ -101,6 +104,7 @@ static Evidence run(const std::filesystem::path& root,const std::filesystem::pat
    throw std::runtime_error("MK1 replay left the native route");
   }
   if(screen.frames()==before)continue;
+  if(remastered && fault && screen.frames()==std::strtoul(fault,nullptr,10))m.ram.at(0x30000)^=1;
   
   if(screen.frames()%1000==0)std::cerr<<"frame "<<screen.frames()<<std::endl;
   if(screen.frames()%250==0)flush_pcm();
@@ -166,10 +170,9 @@ int main(int argc,char** argv){
  try{
   require(argc==6,"root tape scratch end seed");
   const unsigned end=std::stoul(argv[4]);
-  std::cerr<<"starting Original"<<std::endl;
-  const auto original=run(argv[1],argv[2],end,false,argv[5]);
-  std::cerr<<"starting Remaster"<<std::endl;
+  auto other=std::async(std::launch::async,[&]{return run(argv[1],argv[2],end,false,argv[5]);});   // the two presentations side by side
   const auto fighter=run(argv[1],argv[2],end,true,argv[5]);
+  const auto original=other.get();
   const bool state=original.a==fighter.a && original.b==fighter.b && original.pc==fighter.pc &&
    original.status==fighter.status && original.cycles==fighter.cycles && original.quanta==fighter.quanta &&
    original.di_count==fighter.di_count && original.io==fighter.io && original.shift==fighter.shift &&

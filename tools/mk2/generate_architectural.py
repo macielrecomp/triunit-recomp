@@ -1,6 +1,7 @@
 """Authenticated offline PC closure for the MK2 architectural dispatcher."""
 from pathlib import Path
 from collections import Counter
+from itertools import islice
 import hashlib
 import json
 import re
@@ -82,21 +83,22 @@ def saved_pc_entry(pc, asm, previous, *, size=32):
     return (pc+offset)&0xfffffff0
 
 
-def computed_pc_entries(rows):
-    """Encoded constants are conservative offline roots, never imported CPU state."""
-    previous={pc+row[0]:pc for pc,row in rows.items()}
+def computed_pc_entries(rows,seen=None):
+    """Encoded constants are conservative offline roots, never imported CPU state. seen: ({},{},[]) kept by a caller whose
+    `rows` only grows between calls; the rows read before are not parsed again."""
+    parsed,previous,adds=({},{},[]) if seen is None else seen
     entries=set()
-    def parts(pc):
-        row=rows.get(pc)
-        if row is None:return None
+    for pc,row in islice(rows.items(),len(parsed),None):   # insertion order: of two rows that end together, the last one stays
         match=re.fullmatch(r'(MOVI|MOVE|ADDI)\s+([^, ]+),([AB](?:1[0-5]|[0-9])|SP)',row[3])
-        return (row[0],*match.groups()) if match else None
+        parsed[pc]=(row[0],*match.groups()) if match else None;previous[pc+row[0]]=pc
+        if match and match[1]=='ADDI':adds.append(pc)
+    parts=parsed.get
     def immediate(value,size):
         result=emitter.immediate(value)
         return result | 0xffff0000 if size==32 and result&0x8000 else result
-    for pc,row in rows.items():
+    for pc in adds:
         item=parts(pc)
-        if item is None or item[1]!='ADDI' or item[0] not in (32,48):continue
+        if item[0] not in (32,48):continue
         size,op,value,destination=item
         following=parts(pc+size)
         if following and following[1]=='ADDI' and following[3]==destination:continue
@@ -183,12 +185,12 @@ def generate(rom):
     # ROM pointer candidates only add static code entries; they never import guest state.
     pointers={int.from_bytes(rom[n:n+4],'little') for n in range(0,len(rom)-3,2)}
     pointers={pc for pc in pointers if 0xff800000<=pc<=0xfffffff0 and not pc&15}
-    pending=roots|pointers;rows={};cache={};edges={};decode_calls=0
+    pending=roots|pointers;rows={};cache={};edges={};decode_calls=0;seen=({},{},[])
     vector=int.from_bytes(rom[0xffff8:0xffffc],'little')
     class RomAddresses:
         def __contains__(self,pc):return 0xff800000<=pc<=0xfffffff0 and not pc&15
     while pending:
-        decoded,proof=decode(rom,sorted(pending),cache=cache);decode_calls+=proof['calls']
+        decoded,proof=decode(rom,sorted(pending),cache=cache,batch_instructions=4096);decode_calls+=proof['calls']
         rows.update(decoded);pending=set()
         for pc,(size,flags,raw,asm) in decoded.items():
             try:
@@ -203,7 +205,7 @@ def generate(rom):
             pending.update(t for t in targets if t not in rows)
             saved=saved_pc_entry(pc,asm,rows.get(pc-16),size=size)
             if saved is not None and saved not in rows and saved in RomAddresses():pending.add(saved)
-        pending.update(computed_pc_entries(rows)-rows.keys())
+        pending.update(computed_pc_entries(rows,seen)-rows.keys())
     pcs=set(rows);blocks={};frontiers={}
     for pc,(size,flags,raw,asm) in sorted(rows.items()):
         try:code=emitter.emit_instruction(pc,size,asm,raw,pcs,edges,end=0xff80dd30,mame_table=True)

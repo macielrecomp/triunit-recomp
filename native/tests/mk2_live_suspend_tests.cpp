@@ -8,6 +8,8 @@
 #include "../mk2/mk2_cmos_image.hpp"
 #include "mk5_program.hpp"
 #include "mk5_operator_settings.hpp"
+#include <future>
+#include <sstream>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -112,23 +114,9 @@ int main(int argc,char** argv){try{
     const auto program=mk2::LoadProgram(argv[1]);const auto rom=mk2::LoadDcsDataRoms(argv[1]);
     std::ifstream seed_file(argv[2],std::ios::binary);const std::vector<uint8_t> seed{std::istreambuf_iterator<char>(seed_file),{}};
     check(seed.size()==16384 && Sha256(seed)=="f401005e9be6b161ba3becb3cc20b8fd72359e3234652af3b5c2fbbce0d06e1f","seed identity differs");
-    Comparison compared;Session a(program,rom,seed,compared,true),b(program,rom,seed,compared,false);
-    constexpr uint64_t end=550000000;uint64_t checkpoints=0;
-    for(uint64_t target=10000000;;target=std::min(end,target+2000000)){
-        a.advance(program,target,1000000);b.advance(program,target,2000000);compare_state(a,b);
-        check(compared.frames.empty() && compared.dac.empty() && compared.input.empty(),"suspension left unmatched output");
-        ++checkpoints;if(target==end)break;
-    }
-    a.current->ValidateBoundary(program,*a.machine);b.current->ValidateBoundary(program,*b.machine);
-    bool rejected=false;try{a.current->ValidateBoundary(program,*b.machine);}catch(const std::runtime_error&){rejected=true;}
-    check(rejected,"final boundary accepted a different machine");
-    auto moved=std::move(*b.current);rejected=false;
-    try{b.current->ValidateBoundary(program,*b.machine);}catch(const std::runtime_error&){rejected=true;}
-    check(rejected,"final boundary accepted a consumed chain");moved.ValidateBoundary(program,*b.machine);
-    const auto before=a.machine->dsp.ExecutionState();a.machine->dsp.sport_irq1_latched=!a.machine->dsp.sport_irq1_latched;
-    check(before!=a.machine->dsp.ExecutionState(),"raw DSP state omitted IRQ1 latch");
-    a.machine->dsp.sport_irq1_latched=!a.machine->dsp.sport_irq1_latched;
-    for(bool freeplay:{false,true}){
+    // The two operator sessions, side by side with the long one: each has machines and comparison of its own.
+    const auto operator_session=[&](bool freeplay){
+        std::ostringstream report;
         auto image=seed;mkoperator::ApplyMk2Coinage(image,program.bytes,3,freeplay);
         mkoperator::WriteParameter(image,14,freeplay?1:5);mkoperator::UpdateSettingsChecksum(image);
         const uint16_t dsw=freeplay?0x7c7d:0xbc7d;
@@ -146,9 +134,28 @@ int main(int argc,char** argv){try{
             frame.write(reinterpret_cast<const char*>(pixels.data()),std::streamsize(pixels.size()*4));
             if(!frame)throw std::runtime_error("private operator preview write failed");
         }
-        std::cout<<"OPERATOR "<<(freeplay?"freeplay":"paid")<<" cycles="<<first.current->State().ready.cycles<<" rasters="<<operator_compare.compared_frames
+        report<<"OPERATOR "<<(freeplay?"freeplay":"paid")<<" cycles="<<first.current->State().ready.cycles<<" rasters="<<operator_compare.compared_frames
                  <<" DAC="<<operator_compare.compared_samples<<" coins="<<first.coin_requests<<" start="<<first.start_requests<<" selection="<<first.punch_requests<<'\n';
+        return report.str();
+    };
+    auto paid=std::async(std::launch::async,operator_session,false),free=std::async(std::launch::async,operator_session,true);
+    Comparison compared;Session a(program,rom,seed,compared,true),b(program,rom,seed,compared,false);
+    constexpr uint64_t end=550000000;uint64_t checkpoints=0;
+    for(uint64_t target=10000000;;target=std::min(end,target+2000000)){
+        a.advance(program,target,1000000);b.advance(program,target,2000000);compare_state(a,b);
+        check(compared.frames.empty() && compared.dac.empty() && compared.input.empty(),"suspension left unmatched output");
+        ++checkpoints;if(target==end)break;
     }
+    a.current->ValidateBoundary(program,*a.machine);b.current->ValidateBoundary(program,*b.machine);
+    bool rejected=false;try{a.current->ValidateBoundary(program,*b.machine);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected,"final boundary accepted a different machine");
+    auto moved=std::move(*b.current);rejected=false;
+    try{b.current->ValidateBoundary(program,*b.machine);}catch(const std::runtime_error&){rejected=true;}
+    check(rejected,"final boundary accepted a consumed chain");moved.ValidateBoundary(program,*b.machine);
+    const auto before=a.machine->dsp.ExecutionState();a.machine->dsp.sport_irq1_latched=!a.machine->dsp.sport_irq1_latched;
+    check(before!=a.machine->dsp.ExecutionState(),"raw DSP state omitted IRQ1 latch");
+    a.machine->dsp.sport_irq1_latched=!a.machine->dsp.sport_irq1_latched;
+    std::cout<<paid.get()<<free.get();
     std::cout<<"{\"passed\":true,\"CPU34_cycles\":"<<a.current->State().ready.cycles<<",\"checkpoints\":"<<checkpoints
              <<",\"integral_frames\":"<<compared.compared_frames<<",\"DAC_float32_samples\":"<<compared.compared_samples
              <<",\"input_requests\":"<<compared.compared_inputs<<",\"full_DSP_instruction_prefix_compared\":false}\n";

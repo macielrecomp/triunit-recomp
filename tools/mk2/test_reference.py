@@ -187,6 +187,13 @@ class ReferenceTests(unittest.TestCase):
             self.assertFalse(log.exists())
         self.assertFalse(cleanup["exists_after"])
 
+    @staticmethod
+    def twin(value):
+        """A deep copy that shares the integers: a new object for each would make every later comparison read all of them."""
+        if isinstance(value, list) and value and isinstance(value[0], list): return [row[:] for row in value]
+        if isinstance(value, (list, array)) and not (value and isinstance(value[0], dict)): return value[:]
+        return copy.deepcopy(value)
+
     def fixture(self):
         self.assertTrue(hasattr(reference, "compare"), "MK2 differential comparator is missing")
         # Synthetic register, write, display and RAM values at the Original PCs and cycles: the parser and the
@@ -372,12 +379,12 @@ class ReferenceTests(unittest.TestCase):
         for boundary in ("busy", "completed"):
             native["task_draw_dma_" + boundary + "_vram"] = [0]*524288
             native["task_draw_dma_" + boundary + "_registers"] = [0]*18
-        observed = copy.deepcopy(native)
-        return native, observed
+        return native, {key: self.twin(value) for key, value in native.items()}
 
     def test_task_queue_requires_every_image_latch_and_ordered_lane(self):
         native, observed = self.fixture()
         self.assertTrue(reference.compare(native, observed)["passed"])
+        native = observed   # proved equal: from here the comparison skips what is the same object
         for field in ("main_ram", "cmos", "palette_ram", "vram", "board_io", "display", "dma_registers", "shiftreg"):
             key = "task_queue_" + field
             missing = dict(observed); del missing[key]
@@ -409,6 +416,7 @@ class ReferenceTests(unittest.TestCase):
     def test_task_palette_requires_complete_images_latches_and_ordered_lanes(self):
         native, observed = self.fixture()
         self.assertTrue(reference.compare(native, observed)["passed"])
+        native = observed   # proved equal: from here the comparison skips what is the same object
         for suffix in ("main_ram", "cmos", "palette_ram", "vram", "board_io", "display", "dma_registers", "shiftreg", "bus", "dma_command", "dma_palette"):
             key = "task_palette_" + suffix
             missing = dict(observed); del missing[key]
@@ -437,6 +445,7 @@ class ReferenceTests(unittest.TestCase):
     def test_task_draw_requires_its_own_images_and_preserves_palette_history(self):
         native, observed = self.fixture()
         self.assertTrue(reference.compare(native, observed)["passed"])
+        native = observed   # proved equal: from here the comparison skips what is the same object
         for phase in ("task_palette", "task_draw"):
             for suffix in ("main_ram", "cmos", "palette_ram", "vram", "board_io", "display", "dma_registers", "shiftreg", "bus", "dma_command", "dma_palette"):
                 key = phase + "_" + suffix
@@ -467,6 +476,7 @@ class ReferenceTests(unittest.TestCase):
     def test_task_draw_graphics_dma_requires_the_actual_busy_irq_transition(self):
         native, observed = self.fixture()
         self.assertTrue(reference.compare(native, observed)["passed"])
+        native = observed   # proved equal: from here the comparison skips what is the same object
         missing = dict(observed); del missing["task_draw_graphics_dma"]
         self.assertFalse(reference.compare(native, missing)["passed"])
         self.assertFalse(reference.compare(dict(native, task_draw_dma_deadline_subticks=1), observed)["passed"])
@@ -490,6 +500,7 @@ class ReferenceTests(unittest.TestCase):
     def test_shift_register_snapshots_require_all4096_words_at_both_endpoints(self):
         native, observed = self.fixture()
         self.assertTrue(reference.compare(native, observed)["passed"])
+        native = observed   # proved equal: from here the comparison skips what is the same object
         for field in ("dispatcher_shiftreg", "task_resume_shiftreg"):
             missing = dict(native); del missing[field]
             for left, right in ((missing, observed), (native, missing), (missing, missing)):
@@ -531,6 +542,7 @@ class ReferenceTests(unittest.TestCase):
     def test_dispatcher_requires_full_memory_ordered_lanes_and_every_checkpoint(self):
         native, observed = self.fixture()
         self.assertTrue(reference.compare(native, observed)["passed"])
+        native = observed   # proved equal: from here the comparison skips what is the same object
         for field in [key for key in native if key.startswith("dispatcher_")]:
             with self.subTest(missing=field):
                 self.assertFalse(reference.compare(native, {key: value for key, value in observed.items() if key != field})["passed"])
@@ -1135,7 +1147,8 @@ class ReferenceTests(unittest.TestCase):
             observed["checkpoints"][point]["cycles"] += 1
             with self.subTest(point=point):
                 self.assertFalse(reference.compare(native, observed)["passed"])
-    def test_parser_accepts_actual_output_and_rejects_duplicate_checkpoint(self):
+    def parser_log(self):
+        """The parser, the native observations and the complete log they are read from (550 thousand lines, 1.5 s a parse)."""
         parse = lambda capture: reference.parse_log(capture, lambda pc: {0xffa4d370: 0x05e0, 0xffa13c60: 0x0583, 0xffa592b0: 0x0fa0, 0xffa5aef0: 0x0580, 0xff80f290: 0x9201, 0xff8089f0: 0x8222, 0xffa28f70: 0x8222, 0xff80dd30: 0x8222}.get(pc, 0xffff))
         native, observed = self.fixture()
         lines = []
@@ -1268,7 +1281,11 @@ class ReferenceTests(unittest.TestCase):
         lines += ['MK2_TASK_DRAW_DISPLAY 24 4444', 'MK2_TASK_DRAW_DMA 0']
         lines += [f'MK2_TASK_DRAW_GRAPHICS_DMA {cycle} {command:X} {pending:X}'
                   for cycle, command, pending in observed["task_draw_graphics_dma"]]
-        text = "\n".join(lines)
+        return parse, native, "\n".join(lines)
+
+    # One test per group of defects: tools/quality/run.py runs them in separate processes.
+    def test_parser_accepts_actual_output_and_rejects_duplicate_checkpoint(self):
+        parse, native, text = self.parser_log()
         parsed = parse(text)
         self.assertEqual(parse(iter(text.splitlines(True))), parsed)
         self.assertEqual(parsed["checkpoints"], native["checkpoints"])
@@ -1289,7 +1306,14 @@ class ReferenceTests(unittest.TestCase):
         low_lane = 'MK2_POWERUP_WRITE FF811290 10FFFD0 12B0 2121 16'
         noisy = text.replace(low_lane, low_lane + '\n\n> debugger transport prompt')
         with self.assertRaises(ValueError):
-            parse(text + "\n" + lines[0])
+            parse(text + "\n" + text.partition("\n")[0])
+        self.assertEqual(parse(noisy), parsed)
+        text = text.replace('MK2_WRITE ff811030 01b00000 005a 11',
+                            'MK2_BOARD_WRITE FF811030 1B00000 5A 11 16')
+        self.assertEqual(parse(text)["writes"], native["writes"])
+
+    def test_parser_rejects_incomplete_or_changed_board_observations(self):
+        parse, _, text = self.parser_log()
         for bad in (text.replace(' 1884 16', ' 1884 8'),
                     text.replace('MK2_BOARD_WRITE FFA5FAC0', 'MK2_BOARD_WRITE FFA5FAB0'),
                     text.replace('MK2_BOARD_IO 0 100\n', ''),
@@ -1299,6 +1323,9 @@ class ReferenceTests(unittest.TestCase):
                     text.replace('MK2_BOARD_DMA 0', 'MK2_BOARD_DMA')):
             with self.subTest(text=bad[-60:]), self.assertRaises(ValueError):
                 parse(bad)
+
+    def test_parser_rejects_incomplete_or_changed_powerup_observations(self):
+        parse, _, text = self.parser_log()
         for bad in (text.replace('MK2_POWERUP_WRITE FF811290 10FFFE0 FF81 2121 16', ''),
                     text.replace('MK2_POWERUP_WRITE FF811290 10FFFE0 FF81 2121 16',
                                  'MK2_POWERUP_WRITE FF811290 10FFFF0 FF81 2121 16'),
@@ -1309,6 +1336,10 @@ class ReferenceTests(unittest.TestCase):
                     text.replace('MK2_POWERUP_IO 1B 11B', '')):
             with self.subTest(powerup=bad[-70:]), self.assertRaises(ValueError):
                 parse(bad)
+
+    def test_parser_rejects_values_wider_than_a_word(self):
+        parse, _, text = self.parser_log()
+        low_lane = 'MK2_POWERUP_WRITE FF811290 10FFFD0 12B0 2121 16'
         for bad in (text.replace(low_lane, low_lane.replace('12B0 2121', '112B0 2121')),
                     text.replace(low_lane, low_lane.replace('12B0 2121', '-1 2121')),
                     text.replace('10FFFE0 FF81 2121', '10FFFE0 1FF81 2121'),
@@ -1321,6 +1352,9 @@ class ReferenceTests(unittest.TestCase):
                     text.replace(low_lane, low_lane + '\nMK2_INPUT_READ FFA5C230 1600030 FC7D 2089 16')):
             with self.subTest(word_boundary=bad[-70:]), self.assertRaises(ValueError):
                 parse(bad)
+
+    def test_parser_rejects_incomplete_or_changed_video_observations(self):
+        parse, _, text = self.parser_log()
         video_low = 'MK2_VIDEO_WRITE FFA59F10 0 0 100582 16'
         video_high = 'MK2_VIDEO_WRITE FFA59F10 10 0 100582 16'
         for bad in (text.replace(video_high, ''),
@@ -1332,6 +1366,9 @@ class ReferenceTests(unittest.TestCase):
                     text.replace('MK2_VIDEO_DISPLAY 21 1111', 'MK2_VIDEO_DISPLAY 10021 1111')):
             with self.subTest(video=bad[-70:]), self.assertRaises(ValueError):
                 parse(bad)
+
+    def test_parser_rejects_incomplete_or_changed_text_observations(self):
+        parse, _, text = self.parser_log()
         for bad in (text.replace('MK2_TEXT_READ FFA593F0 FFA401C0 0 297204 16', ''),
                     text.replace('MK2_TEXT_READ FFA593F0 FFA401C0 0 297204 16',
                                  'MK2_TEXT_READ FFA593E0 FFA401C0 0 297204 16'),
@@ -1342,6 +1379,9 @@ class ReferenceTests(unittest.TestCase):
                     text + '\nMK2_TEXT_IO 0 100', text + '\nMK2_TEXT_DMA 0'):
             with self.subTest(text_bus=bad[-70:]), self.assertRaises(ValueError):
                 parse(bad)
+
+    def test_parser_rejects_incomplete_or_changed_factory_observations(self):
+        parse, _, text = self.parser_log()
         factory_read = 'MK2_FACTORY_READ FFA4D3A0 1480000 FFFF 305765 16 FFA4D370'
         with self.assertRaisesRegex(ValueError, "Unexpected factory fetched PC"):
             parse(text.replace(factory_read, factory_read.replace('FFA4D3A0', 'FFA4D380'), 1))
@@ -1377,10 +1417,6 @@ class ReferenceTests(unittest.TestCase):
                     'MK2_SOUND_COMMAND_DMA 0\nMK2_SOUND_COMMAND_DMA 0'):
             with self.subTest(sound=bad), self.assertRaises(ValueError):
                 parse(text.replace(sound_write, bad, 1) if bad.startswith('MK2_SOUND_COMMAND_WRITE') else bad)
-        self.assertEqual(parse(noisy), parsed)
-        text = text.replace('MK2_WRITE ff811030 01b00000 005a 11',
-                            'MK2_BOARD_WRITE FF811030 1B00000 5A 11 16')
-        self.assertEqual(parse(text)["writes"], native["writes"])
 
     def test_video_observations_require_full_memory_order_width_and_timing(self):
         native, _ = self.fixture()

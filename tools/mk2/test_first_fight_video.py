@@ -1,4 +1,5 @@
 """Fight DMA modes against the exact pinned blitter template, every framebuffer word and the DMA cost."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib,os,sys,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
@@ -14,6 +15,7 @@ FIGHT_COMMANDS=(0x9008,0x900c,0xa002,0xa00c,0xb082,0xb182,0xb582,0xc002,0xc012,0
     0xe012,0xe082,0xe088,0xe092,0xe098,0xe182,0xe188,0xe192,0xe198,0xe282,0xe382,0xe482,0xe488,0xe492,0xe498,0xe582,
     0xe588,0xe592,0xe598,0xe5b2,0xe682,0xe692,0xe698,0xe782,0xe792,0xe882,0xe888,0xe892,0xe898,0xe982,0xe992,0xe998,
     0xea82,0xea92,0xea98,0xeb82,0xed82,0xed92,0xed98,0xef82,0xf002,0xf00c,0x8423,0x800c)
+SLICES=8
 SCALED=tuple((0xe002,step) for step in range(0x120,0x301,0x20))+tuple((0xd002,step) for step in range(0x40,0x301,0x20) if step!=0x100)
 GEOMETRY=r'''
 // Synthetic DMA geometry, no Original register value: centred, X/Y wraps in both directions, a one-line clip
@@ -83,13 +85,19 @@ const std::vector<uint16_t>& test_framebuffer() {
     }();
     return pixels;
 }
-// Reuse allocation only; every case restores all VRAM words and every DMA state field.
+// Reuse allocation only; every case starts from the whole test framebuffer and restores every DMA state field. A case that
+// passed left both VRAMs equal, so what differs from the framebuffer is in the rows the Original drew; main checks the rest.
 mk2::BootVideo native_video;
 midtunit_video_device original_video;
+unsigned slice=0,slices=1,checks=0,ran=0;   // each check is its own: a process takes one in `slices`
 template<unsigned Command,bool Scale> void check(std::array<uint16_t,18> r) {
+    if(checks++%slices!=slice)return;
+    ++ran;
     auto& native=native_video;auto& original=original_video;mk2::BoardBootControls board;
     native.dma_registers=r;native.dma_palette=r[8];board.io[18]=0x402;
-    native.vram=original.m_local_videoram=test_framebuffer();
+    const auto& clean=test_framebuffer();
+    static bool filled=false;   // per mode: cheap, and a mode never starts from what another left
+    if(!filled){native.vram=original.m_local_videoram=clean;filled=true;}
     const auto& graphics=test_graphics((Command&15)==12);
     constexpr unsigned Bpp=((Command>>12)&7)?((Command>>12)&7):8;
     auto& s=original.m_dma_state;
@@ -119,8 +127,15 @@ template<unsigned Command,bool Scale> void check(std::array<uint16_t,18> r) {
     r[1]=Command;
     if(pixels!=expected || native.vram!=original.m_local_videoram || native.DmaRegisters(board)!=r || board.io[18]!=0x400)
         throw std::runtime_error("Pinned fight DMA framebuffer or completion cost differs");
+    const unsigned rows=std::min(512u,Scale?((s.height<<8)/s.ystep)+1:unsigned(s.height)),first=r[5]&0x1ff;
+    for(unsigned n=0;n<rows;++n) {
+        const size_t at=size_t((Command&0x20?first-n:first+n)&0x1ff)*512;
+        for(auto* v:{&native.vram,&original.m_local_videoram})std::copy_n(clean.begin()+ptrdiff_t(at),1024,v->begin()+ptrdiff_t(at));   // a row's x reaches 1023
+    }
 }
-int main() { try {
+int main(int argc,char** argv) { try {
+    if(argc!=3)return 6;
+    slice=std::stoul(argv[1]);slices=std::stoul(argv[2]);
     // Source starts with zero then nonzero pixels. The second row wraps from Y=0 to Y=511.
     check<0x8423,false>({0,0,0,0,20,0,3,2,0xff23,0x5a,256,256,0,511,0,48,0,511});
 '''
@@ -248,6 +263,8 @@ int main() { try {
         try {native.StartDma(item[0],board,{});}catch(const std::exception&){rejected=true;}
         if(!rejected || native.vram!=before || native.DmaRegisters(board)!=registers || board.io[18]!=0x402)return 5;
     }
+    if(native_video.vram!=test_framebuffer() || original_video.m_local_videoram!=test_framebuffer())return 7;   // a word drawn outside its rows
+    std::cout<<ran<<' '<<checks;
 } catch(const std::exception& e) { std::cerr<<e.what();return 1; } }
 '''
         with quality.scratch_tree() as (scratch,cleanup):
@@ -256,8 +273,11 @@ int main() { try {
             build=quality.command([cc,'-std=c++17','-O2','-Wall','-Wextra','-Werror',
                                    '-I'+str(run.ROOT),cpp,'-o',exe],scratch,env=env)
             self.assertTrue(build['passed'],build['stdout'])
-            result=quality.command([exe],scratch,env=env,timeout=240)
-            self.assertTrue(result['passed'],quality.compact(result))
+            with ThreadPoolExecutor(SLICES) as pool:
+                results=list(pool.map(lambda n:quality.command([exe,n,SLICES],scratch,env=env,timeout=240),range(SLICES)))
+            for result in results:self.assertTrue(result['passed'],quality.compact(result))
+            counts=[tuple(map(int,result['stdout'].split())) for result in results]
+            self.assertEqual({total for _,total in counts},{sum(ran for ran,_ in counts)})   # every check ran, once
         self.assertFalse(cleanup['exists_after'])
 
 

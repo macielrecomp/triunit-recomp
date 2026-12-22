@@ -1,4 +1,4 @@
-"""Current-project quality gates. No ROMs needed for fast; no persistent dumps."""
+"""Current-project quality gates. No ROMs needed for fast; full replays every proved route of the three games; no persistent dumps."""
 from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
@@ -594,14 +594,21 @@ def portable_units(flags, scratch, env):
 
 
 # Cases and scripts that read a real clock or have deadlines of their own: they run alone, after the others.
-CLOCKED = {"stereo-audio", "setup-queue", "mk3-launcher", "launcher-selection", "test_launcher_lifecycle.py",
-           "test_native_launcher.py", "test_host_close.py", "test_cmos_rename_retry.py", "test_native_json.py"}
-CASE_MEMORY, SCRIPT_MEMORY, CLOSURE_MEMORY = 600 << 20, 1 << 30, 2 << 30   # one unit; a script's build; a whole-program one
-# The longest scripts by the clock (20/12, over 100 s each side by side), in the order they start: none is left for the end.
-LONGEST = ("test_first_fight_video.py", "test_save_state.py", "test_reference.py", "test_architectural_dispatch.py",
-           "test_valid_cmos_startup.py", "test_valid_host_edges.py", "test_first_fight_ops.py", "test_live_suspend.py",
-           "test_start_release.py", "test_valid_cmos_draw_generator.py")
-SPLIT = {"test_reference.py": 8, "test_architectural_dispatch.py": 6, "test_save_state.py": 5}   # independent tests: this many processes
+# Not test_host_close.py nor the settings half of test_launcher_lifecycle.py: no check of theirs depends on the time (22/12, 8 of 8 on busy cores).
+CLOCKED = {"stereo-audio", "setup-queue", "mk3-launcher", "launcher-selection", "mk2-test_launcher_lifecycle-2",
+           "test_native_launcher.py", "test_cmos_rename_retry.py", "test_native_json.py"}
+CASE_MEMORY, SCRIPT_MEMORY = 600 << 20, 1 << 30   # one unit; a script's build
+CLOSURE_MEMORY = 2 * CASE_MEMORY   # a whole-program build, two units at a time: 93 s with a cold cache (22/12), the tests give it 240
+# The longest scripts by the clock (22/12, side by side), in the order they start: none is left for the end. A split script's
+# part goes by its own title. The light ones (PYTHON_ONLY) go before the other whole-program ones, or the first minute has idle cores.
+LONGEST = ("mk2-test_save_state-1", "mk2-test_save_state-5", "test_live_suspend.py", "test_valid_host_edges.py",
+           "test_valid_cmos_draw_generator.py", "test_host_runtime.py", "mk2-test_valid_cmos_startup-1", "test_reference.py",
+           "mk2-test_valid_cmos_startup-4", "test_first_fight_ops.py",
+           "test_start_release.py", "test_save_state.py", "test_architectural_dispatch.py", "test_first_fight_video.py")
+SPLIT = {"test_launcher_lifecycle.py": 2, "test_valid_cmos_startup.py": 4, "test_reference.py": 8, "test_architectural_dispatch.py": 6, "test_save_state.py": 5}   # independent tests: this many processes
+PYTHON_ONLY = {"test_reference.py", "test_valid_host_edges.py", "test_valid_cmos_draw_generator.py", "mk2-test_valid_cmos_startup-4"}   # no build: 0.2 to 0.9 GB each measured on 22/12
+FAST_LIMIT = 180   # seconds, the same rule for the commit battery, on the user's machine (CI is slower and has no ROM)
+FULL_LIMIT = 300   # seconds, the user's rule of 21/12/2026: over it the full battery fails
 SLACK = 4   # the hang guards were measured on an idle machine; side by side a test may take longer
 
 
@@ -614,19 +621,37 @@ def test_groups(script, count):
 
 def in_parallel(jobs):
     """Run (memory, work) jobs side by side, one per core, while their reservations fit 80% of the free memory; results in
-    the order given. Each job starts in that order: put the longest first."""
+    the order given. A free core takes the first job that fits: put the longest first. One job always runs."""
     from concurrent.futures import ThreadPoolExecutor
-    from tools.quality.cpp_build import MemoryGate, available_memory
-    gate = MemoryGate(int(available_memory() * 0.8))
+    from tools.quality.cpp_build import available_memory
+    free, waiting, running, turn = int(available_memory() * 0.8), list(range(len(jobs))), 0, threading.Condition()
+    results = [None] * len(jobs)
 
-    def held(job):
-        with gate(job[0]):
-            return job[1]()
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-        return list(pool.map(held, jobs))
+    def core():
+        nonlocal free, running
+        while True:
+            with turn:
+                while waiting and not (fits := [n for n in waiting if not running or jobs[n][0] <= free]):
+                    turn.wait()
+                if not waiting:
+                    return
+                waiting.remove(fits[0])
+                free, running = free - jobs[fits[0]][0], running + 1
+            try:
+                results[fits[0]] = jobs[fits[0]][1]()
+            finally:
+                with turn:
+                    free, running = free + jobs[fits[0]][0], running - 1
+                    turn.notify_all()
+    cores = min(len(jobs), os.cpu_count() or 1)
+    with ThreadPoolExecutor(max_workers=max(1, cores)) as pool:
+        for done in [pool.submit(core) for _ in range(cores)]:
+            done.result()
+    return results
 
 
 def fast(cc, sanitizer, scratch, graphics=False):
+    started = time.perf_counter()
     flags = [str(cc), "-std=c++17", "-O1" if sanitizer != "none" else "-O2", "-ffp-contract=off",
              "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "native/include"),
              "-I" + str(ROOT / "native/launcher")]
@@ -840,18 +865,25 @@ def fast(cc, sanitizer, scratch, graphics=False):
                                        "test_first_fight_adsp.py") else 30)
             title = "mk2-" + name.removesuffix(".py")
             groups = test_groups(script, SPLIT[name]) if name in SPLIT else [classes]
-            scripts += [(title if len(groups) == 1 else f"{title}-{n}", script, group, limit, name in CLOCKED)
-                        for n, group in enumerate(groups, 1)]
+            for n, group in enumerate(groups, 1):
+                part = title if len(groups) == 1 else f"{title}-{n}"
+                scripts.append((part, script, group, limit, bool(CLOCKED & {part, name})))
     if not graphics:
         scripts.append(("setup-cli", ROOT / "tools/setup/test_setup.py", [], 60, False))
 
+    def script_memory(name, script, limit):
+        return CASE_MEMORY if PYTHON_ONLY & {name, script.name} else CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY
+
     def run_script(name, script, classes, limit, slack=1):
-        memory = CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY
+        memory = script_memory(name, script, limit)
         result = command([sys.executable, "-B", script, *classes], folder(name), timeout=slack * limit,
                          env={"TRIUNIT_BUILD_MEMORY": str(memory), "TRIUNIT_OWNER": name})
         return report({"name": name, "passed": result["passed"], "script_sha256": sha(script), "run": compact(result)})
 
-    jobs += [(9999 - LONGEST.index(script.name) if script.name in LONGEST else limit, CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY,
+    def start(name, script, limit):
+        return next((9999 - LONGEST.index(key) for key in (name, script.name) if key in LONGEST), limit)
+
+    jobs += [(start(name, script, limit), script_memory(name, script, limit),
               lambda row=(name, script, classes, limit): run_script(*row, SLACK))
              for name, script, classes, limit, clocked in scripts if not clocked]
     order = sorted(range(len(jobs)), key=lambda n: -jobs[n][0])   # then the longest hang guards
@@ -859,7 +891,47 @@ def fast(cc, sanitizer, scratch, graphics=False):
     rows += [run_case(c, done[n]) if c[0] in alone else done[n] for n, c in enumerate(cases)]
     rows += [done[n] for n in range(len(cases), len(jobs))]
     rows += [run_script(*row[:4]) for row in scripts if row[4]]
+    if SYSTEM == "windows" and sanitizer == "none" and not graphics and not no_rom:
+        seconds = round(time.perf_counter() - started, 1)
+        # A changed header is compiled again once: that run is measured, not judged.
+        compiled = sum(row["build"].get("compiler_cache", {}).get("misses", 0) for row in rows if row.get("build"))
+        print(f"{seconds} s of {FAST_LIMIT}" + (f"; {compiled} units compiled again, the limit does not count" if compiled else ""))
+        rows.append({"name": "time-limit", "passed": bool(compiled) or seconds <= FAST_LIMIT, "seconds": seconds, "limit": FAST_LIMIT, "units_compiled": compiled})
     return rows
+
+
+def full(scratch, selftest=False):
+    """The replay proofs of the three games side by side, inside FULL_LIMIT; what they leave out is named. selftest: the seeded
+    faults those proofs must catch and the MK3 generator's kept units, for a change in a harness or in that generator."""
+    from concurrent.futures import ThreadPoolExecutor
+    proof = ROOT / "tools/quality/replay_check.py"
+    # MK1 and MK2 have the long single roads; MK3 divides well and fills the processors they leave.
+    jobs = [("mk2-routes", [proof, "mk2"]), ("mk1-routes", [proof, "mk1"]), ("mk3-routes", [proof, "mk3", "--low"])]
+    if selftest:
+        jobs = [*((f"seeded-faults-{n}", [ROOT / "tools/quality/test_replay_check.py", *names]) for n, names in
+                  enumerate(test_groups(ROOT / "tools/quality/test_replay_check.py", 5), 1)),
+                ("mk3-kept-units", [ROOT / "tools/mk3/test_kept_units.py"])]
+    started = time.perf_counter()
+
+    def run(job):
+        name, arguments = job
+        own = scratch / name
+        own.mkdir()
+        result = command([sys.executable, "-B", *arguments], own, timeout=2 * FULL_LIMIT, env={"TRIUNIT_OWNER": name})
+        text = result["stdout"].replace("\r\n", "\n")
+        try:
+            missing = json.loads(text[text.index("{\n"):]).get("not_checked", "")
+        except ValueError:
+            missing = ""
+        print(f"{'PASS' if result['passed'] else 'FAIL'} {name} {result['wall_seconds']:.0f} s" + (f"; NOT CHECKED: {missing}" if missing else ""), flush=True)
+        if not result["passed"]:
+            print(text[-4000:], flush=True)
+        return {"name": name, "passed": result["passed"], "not_checked": missing.split(), "run": compact(result)}
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        rows = list(pool.map(run, jobs))
+    seconds = round(time.perf_counter() - started, 1)
+    print(f"{seconds} s of {FULL_LIMIT}" + ("" if selftest else "; the seeded faults of these proofs: run.py selftest"))
+    return rows + [{"name": "time-limit", "passed": seconds <= FULL_LIMIT, "seconds": seconds, "limit": FULL_LIMIT}]
 
 
 def smoke(scratch):
@@ -945,7 +1017,7 @@ def headless(scratch, repetitions):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", nargs="?", default="fast",
-                        choices=("fast", "integration", "smoke", "headless", "benchmark"))
+                        choices=("fast", "full", "selftest", "integration", "smoke", "headless", "benchmark"))
     parser.add_argument("--compiler", type=Path,
                         help="explicit compiler; default is CLANG64 for address, MinGW GCC otherwise")
     parser.add_argument("--sanitizer", choices=("none", "undefined", "address"), default="none")
@@ -985,6 +1057,8 @@ def main():
                                   "native/src/mk5_audio_output.cpp", "native/tests/mk5_audio_queue_contract.cpp")]
                 receipt["dependencies"] = {p.relative_to(ROOT).as_posix(): sha(p) for p in source_paths}
                 receipt["cases"] = fast(args.compiler, args.sanitizer, scratch, args.suite == "integration")
+            elif args.suite in ("full", "selftest"):
+                receipt["cases"] = full(scratch, args.suite == "selftest")
             elif args.suite in ("headless", "benchmark"):
                 rows, identity = headless(scratch, args.repetitions if args.suite == "benchmark" else 1)
                 receipt.update(cases=rows, workload=identity)

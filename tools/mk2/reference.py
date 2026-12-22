@@ -5,6 +5,7 @@ import hashlib
 import os
 import struct
 from functools import cache
+from operator import itemgetter
 
 REFERENCE_LOG_LIMIT_BYTES = 2048 * 1024 * 1024
 
@@ -298,9 +299,9 @@ def dispatcher_fetch_bits(opcode, write):
 
 def dispatcher_bus_row(pc, address, value, cycle, size, source, write, opcode_reader):
     opcode = opcode_reader(source)
-    if opcode not in DISPATCHER_INSTRUCTION_BITS:
+    bits = DISPATCHER_INSTRUCTION_BITS.get(opcode)
+    if bits is None:
         raise ValueError(f"Unknown dispatcher bus opcode {opcode:04x}")
-    bits = DISPATCHER_INSTRUCTION_BITS[opcode]
     delta = (pc - source) & 0xffffffff
     if not write and source <= address < source + bits:
         stage = (16 if address == source or opcode in (0x0d3f, 0x0d5f, 0x0d82, 0x0d89, 0xc000, 0xc080) else
@@ -868,6 +869,16 @@ def reject_mame_diagnostic(line):
         raise ValueError("MAME diagnostic: " + line.strip()[:240])
 
 
+PHASES = ("factory", "post_factory", "sound_command", "input_wait", "input_poll", "input_idle", "sport_wrap", "button_exit", "video_irq", "startup", "dispatcher", "task_resume", "task_queue", "task_palette", "task_draw")
+
+
+@cache
+def log_phase(tag):
+    """The bus phase a log line belongs to, by its first word, and that phase's line prefix."""
+    phase = next((name for name in PHASES if tag.startswith("MK2_" + name.upper() + "_")), "factory")
+    return phase, "MK2_" + phase.upper() + "_"
+
+
 def parse_log(text, factory_opcode=None):
     checkpoints, writes, board_writes, board_io, board_ram = {}, [], [], {}, []
     inputs, powerup_writes, powerup_io, display, pending = [], [], {}, None, None
@@ -875,31 +886,83 @@ def parse_log(text, factory_opcode=None):
     video_writes, video_pending, video_io, video_display, video_dma = [], None, {}, None, None
     text_reads, text_writes, text_pixblt, text_io, text_display, text_dma = [], [], [], {}, None, None
     text_bus = []
-    phases = {name: {"bus": [], "io": {}, "display": None, "dma": None} for name in ("factory", "post_factory", "sound_command", "input_wait", "input_poll", "input_idle", "sport_wrap", "button_exit", "video_irq", "startup", "dispatcher", "task_resume", "task_queue", "task_palette", "task_draw")}
+    phases = {name: {"bus": [], "io": {}, "display": None, "dma": None} for name in PHASES}
     post_pixblt, input_pixblt, poll_pixblt, graphics_dma = [], [], [], []
     transport = {phase: [0, 0, 0] for phase in ("dispatcher", "task_resume", "task_queue", "task_palette", "task_draw")}
     for line in (text.splitlines() if isinstance(text, str) else text):
         line = line.rstrip("\r\n")
-        reject_mame_diagnostic(line)
-        phase = ("task_draw" if line.startswith("MK2_TASK_DRAW_") else
-                 "task_palette" if line.startswith("MK2_TASK_PALETTE_") else
-                 "task_queue" if line.startswith("MK2_TASK_QUEUE_") else
-                 "task_resume" if line.startswith("MK2_TASK_RESUME_") else
-                 "dispatcher" if line.startswith("MK2_DISPATCHER_") else
-                 "startup" if line.startswith("MK2_STARTUP_") else
-                 "video_irq" if line.startswith("MK2_VIDEO_IRQ_") else
-                 "button_exit" if line.startswith("MK2_BUTTON_EXIT_") else
-                 "sport_wrap" if line.startswith("MK2_SPORT_WRAP_") else
-                 "input_idle" if line.startswith("MK2_INPUT_IDLE_") else
-                 "input_poll" if line.startswith("MK2_INPUT_POLL_") else
-                 "input_wait" if line.startswith("MK2_INPUT_WAIT_") else
-                 "sound_command" if line.startswith("MK2_SOUND_COMMAND_") else
-                 "post_factory" if line.startswith("MK2_POST_FACTORY_") else "factory")
+        if not line.startswith("MK2_"):
+            reject_mame_diagnostic(line)
+            continue
+        phase, prefix = log_phase(line[:line.find(" ") + 1])
         if pending is not None and line.startswith("MK2_") and not line.startswith("MK2_POWERUP_WRITE "):
             raise ValueError("Interrupted 32-bit powerup write lanes")
         if video_pending is not None and line.startswith("MK2_") and not line.startswith("MK2_VIDEO_WRITE "):
             raise ValueError("Interrupted 32-bit video write lanes")
-        if line.startswith("MK2_CPU "):
+        # The branches exclude each other: the lines a log has by the hundred thousand come first.
+        if line.startswith((prefix + "READ ", prefix + "WRITE ")):
+            fields = line.split()
+            if len(fields) != 7: raise ValueError("Invalid factory bus observation")
+            pc, address, value = [int(v, 16) for v in fields[1:4]]
+            cycle, size, source = int(fields[4]), int(fields[5]), int(fields[6], 16)
+            if (not 0xff800000 <= source <= 0xfffffff0 or source & 15 or
+                    not 0 <= pc <= 0xffffffff or pc & 15 or
+                    ((pc - source) & 0xffffffff) not in (16, 32, 48, 64, 80) or
+                    size != 16 or not 0 <= address <= 0xfffffff0 or address & 15 or
+                    not 0 <= value <= 0xffff):
+                raise ValueError("Unexpected factory bus PC, width, address or value")
+            if factory_opcode is None: raise ValueError("Missing authenticated factory opcode reader")
+            if phase in transport:
+                row = dispatcher_bus_row(pc, address, value, cycle, size, source, fields[0].endswith("_WRITE"), factory_opcode)
+                transport[phase][0] += 1
+                if row is None: transport[phase][1] += 1
+                else:
+                    phases[phase]["bus"].append(row)
+                    if row[0] == 114 and address >= 0xff800000: transport[phase][2] += 1
+                continue
+            opcode = factory_opcode(source)
+            fetch_bits = (dispatcher_fetch_bits(opcode, fields[0].endswith("_WRITE")) if phase == "dispatcher" else
+                          video_irq_fetch_bits(opcode, fields[0].endswith("_WRITE")) if phase in ("video_irq", "startup", "dispatcher") else factory_fetch_bits(opcode))
+            if ((pc - source) & 0xffffffff) != fetch_bits:
+                raise ValueError(f"Unexpected factory fetched PC {pc:08x} for CURPC {source:08x}, opcode {opcode:04x}")
+            phases[phase]["bus"].append([114 if fields[0] == prefix + "READ" else 119, source, address, value, cycle, size])
+        elif line.startswith("MK2_VIDEO_WRITE "):
+            fields = line.split()
+            if len(fields) != 6: raise ValueError("Invalid video write")
+            pc, address, value = [int(v, 16) for v in fields[1:4]]
+            cycle, size = int(fields[4]), int(fields[5])
+            if pc not in VIDEO_FETCH or size != 16 or not 0 <= value <= 0xffff:
+                raise ValueError("Unexpected video write")
+            fetch, width = VIDEO_FETCH[pc]
+            row = [pc - fetch, address, value, cycle, size]
+            if width == 16:
+                if video_pending is not None: raise ValueError("Interrupted 32-bit video write")
+                video_writes.append(row)
+            elif video_pending is None: video_pending = row
+            else:
+                if row[0] != video_pending[0] or row[1] != video_pending[1] + 16 or row[3] != video_pending[3]:
+                    raise ValueError("Mismatched 32-bit video write lanes")
+                video_writes.append([row[0], video_pending[1], video_pending[2] | (value << 16), cycle, 32])
+                video_pending = None
+        elif line.startswith("MK2_POWERUP_WRITE "):
+            fields = line.split()
+            if len(fields) != 6: raise ValueError("Invalid powerup write")
+            pc, address, value = [int(v, 16) for v in fields[1:4]]
+            cycle, size = int(fields[4]), int(fields[5])
+            if pc not in POWERUP_FETCH or size != 16 or not 0 <= value <= 0xffff:
+                raise ValueError("Unexpected powerup write")
+            fetch, width = POWERUP_FETCH[pc]
+            row = [pc - fetch, address, value, cycle, size]
+            if width == 16:
+                if pending is not None: raise ValueError("Interrupted 32-bit powerup write")
+                powerup_writes.append(row)
+            elif pending is None: pending = row
+            else:
+                if (row[0] != pending[0] or row[1] != pending[1] + 16 or row[3] != pending[3]):
+                    raise ValueError("Mismatched 32-bit powerup write lanes")
+                powerup_writes.append([row[0], pending[1], pending[2] | (value << 16), cycle, 32])
+                pending = None
+        elif line.startswith("MK2_CPU "):
             fields = line.split()
             if len(fields) != 36 or fields[1] not in POINTS or fields[1] in checkpoints:
                 raise ValueError("Invalid or duplicate MK2 checkpoint")
@@ -959,45 +1022,19 @@ def parse_log(text, factory_opcode=None):
             if len(fields) != 2 or text_dma is not None: raise ValueError("Invalid text DMA observation")
             text_dma = int(fields[1], 16)
             if not 0 <= text_dma <= 0xffff: raise ValueError("Invalid text DMA word")
-        elif line.startswith(("MK2_" + phase.upper() + "_READ ", "MK2_" + phase.upper() + "_WRITE ")):
-            fields = line.split()
-            if len(fields) != 7: raise ValueError("Invalid factory bus observation")
-            pc, address, value = [int(v, 16) for v in fields[1:4]]
-            cycle, size, source = int(fields[4]), int(fields[5]), int(fields[6], 16)
-            if (not 0xff800000 <= source <= 0xfffffff0 or source & 15 or
-                    not 0 <= pc <= 0xffffffff or pc & 15 or
-                    ((pc - source) & 0xffffffff) not in (16, 32, 48, 64, 80) or
-                    size != 16 or not 0 <= address <= 0xfffffff0 or address & 15 or
-                    not 0 <= value <= 0xffff):
-                raise ValueError("Unexpected factory bus PC, width, address or value")
-            if factory_opcode is None: raise ValueError("Missing authenticated factory opcode reader")
-            if phase in transport:
-                row = dispatcher_bus_row(pc, address, value, cycle, size, source, fields[0].endswith("_WRITE"), factory_opcode)
-                transport[phase][0] += 1
-                if row is None: transport[phase][1] += 1
-                else:
-                    phases[phase]["bus"].append(row)
-                    if row[0] == 114 and address >= 0xff800000: transport[phase][2] += 1
-                continue
-            opcode = factory_opcode(source)
-            fetch_bits = (dispatcher_fetch_bits(opcode, fields[0].endswith("_WRITE")) if phase == "dispatcher" else
-                          video_irq_fetch_bits(opcode, fields[0].endswith("_WRITE")) if phase in ("video_irq", "startup", "dispatcher") else factory_fetch_bits(opcode))
-            if ((pc - source) & 0xffffffff) != fetch_bits:
-                raise ValueError(f"Unexpected factory fetched PC {pc:08x} for CURPC {source:08x}, opcode {opcode:04x}")
-            phases[phase]["bus"].append([114 if fields[0] == "MK2_" + phase.upper() + "_READ" else 119, source, address, value, cycle, size])
-        elif line.startswith("MK2_" + phase.upper() + "_IO "):
+        elif line.startswith(prefix + "IO "):
             fields = line.split()
             if len(fields) != 3: raise ValueError("Invalid factory IO observation")
             index, value = [int(v, 16) for v in fields[1:]]
             if index not in range(28) or index in phases[phase]["io"] or not 0 <= value <= 0xffff:
                 raise ValueError("Invalid or duplicate factory IO observation")
             phases[phase]["io"][index] = value
-        elif line.startswith("MK2_" + phase.upper() + "_DISPLAY "):
+        elif line.startswith(prefix + "DISPLAY "):
             fields = line.split()
             if len(fields) != 3 or phases[phase]["display"] is not None: raise ValueError("Invalid factory display observation")
             phases[phase]["display"] = [int(v, 16) for v in fields[1:]]
             if any(not 0 <= v <= 0xffff for v in phases[phase]["display"]): raise ValueError("Invalid factory display word")
-        elif line.startswith("MK2_" + phase.upper() + "_DMA "):
+        elif line.startswith(prefix + "DMA "):
             fields = line.split()
             if len(fields) != 2 or phases[phase]["dma"] is not None: raise ValueError("Invalid factory DMA observation")
             phases[phase]["dma"] = int(fields[1], 16)
@@ -1047,24 +1084,6 @@ def parse_log(text, factory_opcode=None):
             if pc != 0xffa5c230 or size != 16 or not 0 <= value <= 0xffff:
                 raise ValueError("Unexpected boot input read")
             inputs.append([pc - 48, address, value, cycle, size])
-        elif line.startswith("MK2_POWERUP_WRITE "):
-            fields = line.split()
-            if len(fields) != 6: raise ValueError("Invalid powerup write")
-            pc, address, value = [int(v, 16) for v in fields[1:4]]
-            cycle, size = int(fields[4]), int(fields[5])
-            if pc not in POWERUP_FETCH or size != 16 or not 0 <= value <= 0xffff:
-                raise ValueError("Unexpected powerup write")
-            fetch, width = POWERUP_FETCH[pc]
-            row = [pc - fetch, address, value, cycle, size]
-            if width == 16:
-                if pending is not None: raise ValueError("Interrupted 32-bit powerup write")
-                powerup_writes.append(row)
-            elif pending is None: pending = row
-            else:
-                if (row[0] != pending[0] or row[1] != pending[1] + 16 or row[3] != pending[3]):
-                    raise ValueError("Mismatched 32-bit powerup write lanes")
-                powerup_writes.append([row[0], pending[1], pending[2] | (value << 16), cycle, 32])
-                pending = None
         elif line.startswith("MK2_POWERUP_IO "):
             fields = line.split()
             if len(fields) != 3: raise ValueError("Invalid powerup IO observation")
@@ -1078,24 +1097,6 @@ def parse_log(text, factory_opcode=None):
             display = [int(v, 16) for v in fields[1:]]
             if any(not 0 <= value <= 0xffff for value in display):
                 raise ValueError("Invalid 16-bit display value")
-        elif line.startswith("MK2_VIDEO_WRITE "):
-            fields = line.split()
-            if len(fields) != 6: raise ValueError("Invalid video write")
-            pc, address, value = [int(v, 16) for v in fields[1:4]]
-            cycle, size = int(fields[4]), int(fields[5])
-            if pc not in VIDEO_FETCH or size != 16 or not 0 <= value <= 0xffff:
-                raise ValueError("Unexpected video write")
-            fetch, width = VIDEO_FETCH[pc]
-            row = [pc - fetch, address, value, cycle, size]
-            if width == 16:
-                if video_pending is not None: raise ValueError("Interrupted 32-bit video write")
-                video_writes.append(row)
-            elif video_pending is None: video_pending = row
-            else:
-                if row[0] != video_pending[0] or row[1] != video_pending[1] + 16 or row[3] != video_pending[3]:
-                    raise ValueError("Mismatched 32-bit video write lanes")
-                video_writes.append([row[0], video_pending[1], video_pending[2] | (value << 16), cycle, 32])
-                video_pending = None
         elif line.startswith("MK2_VIDEO_IO "):
             fields = line.split()
             if len(fields) != 3: raise ValueError("Invalid video IO observation")
@@ -1156,7 +1157,21 @@ def parse_log(text, factory_opcode=None):
                 (phase + "_display", capture["display"]), (phase + "_dma_command", capture["dma"]))}}
 
 
+def malformed_rows(rows, width, checked):
+    """A 16-bit access has `width` columns and ends in 16; the six-column ones start with the kind, read (114) or write (119).
+    checked: the (list, width) pairs this comparison already found well formed, by identity."""
+    if (id(rows), width) in checked: return False
+    try:   # one pass: side by side the processors wait for the memory these rows are in
+        shapes = set(zip(map(len, rows), map(itemgetter(0), rows), map(itemgetter(-1), rows)))
+    except IndexError:
+        return True
+    if any(size != width or last != 16 or width == 6 and first not in (114, 119) for size, first, last in shapes): return True
+    checked.add((id(rows), width))
+    return False
+
+
 def compare(native, observed):
+    checked = set()
     for label, result in (("native", native), ("reference", observed)):
         if (set(result.get("checkpoints", {})) != set(POINTS) or
                 len(result.get("writes", [])) != 6 or len(result.get("boot_words", [])) != BOOT_WORDS or
@@ -1165,7 +1180,7 @@ def compare(native, observed):
                 len(result.get("board_ram", [])) != len(STORED_RAM_ADDRESSES) or
                 any(len(row) != 2 for row in result.get("board_ram", [])) or
                 [row[0] for row in result.get("board_ram", [])] != STORED_RAM_ADDRESSES or
-                any(len(row) != 5 or row[-1] != 16 for row in result.get("board_writes", []))):
+                malformed_rows(result.get("board_writes", []), 5, checked)):
             return {"passed": False, "first_difference": label + " incomplete"}
         for key, size in (("boot_input_reads", 2), ("powerup_writes", POWERUP_WRITE_COUNT),
                           ("main_ram", 65536), ("powerup_board_io", 28), ("powerup_display", 2),
@@ -1218,7 +1233,7 @@ def compare(native, observed):
                 return {"passed": False, "first_difference": label + " incomplete " + key}
         if len(result.get("task_draw_graphics_dma", [])) != 3 or any(len(row) != 3 for row in result["task_draw_graphics_dma"]):
             return {"passed": False, "first_difference": label + " incomplete task-draw graphics DMA observations"}
-        if any(len(row) != 5 for key in ("boot_input_reads", "powerup_writes", "video_writes") for row in result[key]):
+        if any(set(map(len, result[key])) != {5} for key in ("boot_input_reads", "powerup_writes", "video_writes")):
             return {"passed": False, "first_difference": label + " incomplete powerup event"}
         if any(key not in result for key in ("task_draw_dma_command", "task_draw_dma_palette", "task_palette_dma_command", "task_palette_dma_palette", "task_queue_dma_command", "task_queue_dma_palette", "video_dma_command", "dma_palette", "text_dma_command", "text_dma_palette",
                                               "factory_dma_command", "factory_dma_palette", "post_factory_dma_command", "post_factory_dma_palette",
@@ -1226,16 +1241,16 @@ def compare(native, observed):
             return {"passed": False, "first_difference": label + " incomplete video latch"}
         for key, count in (("text_reads", TEXT_READ_COUNT), ("text_writes", TEXT_WRITE_COUNT)):
             if (len(result.get(key, [])) != count or
-                    any(len(row) != 5 or row[-1] != 16 for row in result[key])):
+                    malformed_rows(result[key], 5, checked)):
                 return {"passed": False, "first_difference": label + " incomplete " + key}
         if (len(result.get("text_bus", [])) != TEXT_READ_COUNT + TEXT_WRITE_COUNT or
-                any(len(row) != 6 or row[0] not in (114, 119) or row[-1] != 16 for row in result["text_bus"])):
+                malformed_rows(result["text_bus"], 6, checked)):
             return {"passed": False, "first_difference": label + " incomplete text_bus"}
         for phase, count in (("factory", FACTORY_BUS_COUNT), ("post_factory", POST_FACTORY_BUS_COUNT),
                          ("sound_command", SOUND_COMMAND_BUS_COUNT), ("input_wait", INPUT_WAIT_BUS_COUNT), ("input_poll", INPUT_POLL_BUS_COUNT), ("input_idle", INPUT_IDLE_BUS_COUNT), ("sport_wrap", SPORT_WRAP_BUS_COUNT), ("button_exit", BUTTON_EXIT_BUS_COUNT), ("video_irq", VIDEO_IRQ_BUS_COUNT), ("startup", STARTUP_BUS_COUNT), ("dispatcher", DISPATCHER_BUS_COUNT), ("task_resume", TASK_RESUME_BUS_COUNT), ("task_queue", TASK_QUEUE_BUS_COUNT), ("task_palette", TASK_PALETTE_BUS_COUNT), ("task_draw", TASK_DRAW_BUS_COUNT)):
             key = phase + "_bus"
             if (len(result.get(key, [])) != count or
-                    any(len(row) != 6 or row[0] not in (114, 119) or row[-1] != 16 for row in result[key])):
+                    malformed_rows(result[key], 6, checked)):
                 return {"passed": False, "first_difference": label + " incomplete " + key}
         if (len(result.get("input_poll_pixblt", [])) != INPUT_POLL_PIXBLT_COUNT or
                 len(result.get("input_poll_pixblt_dsp", [])) != INPUT_POLL_PIXBLT_COUNT or
@@ -1296,7 +1311,7 @@ def compare(native, observed):
                     "task_queue_bus", "task_palette_bus", "task_draw_bus", *[phase + "_" + key for phase in ("task_queue", "task_palette", "task_draw") for key, _ in TASK_QUEUE_IMAGE_SIZES]):
         if len(native[section]) != len(observed[section]):
             return {"passed": False, "first_difference": section + " length"}
-        if native[section] == observed[section]: continue
+        if native[section] is observed[section] or native[section] == observed[section]: continue
         for index, (left, right) in enumerate(zip(native[section], observed[section])):
             if left != right:
                 return {"passed": False, "first_difference": f"{section}[{index}]"}

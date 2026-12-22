@@ -1,4 +1,5 @@
 """Replay actual host requests through the bounded native experiment, with compact output."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -33,9 +34,11 @@ class HostRuntimeTests(unittest.TestCase):
                     '-lbcrypt','-o',exe],scratch,timeout=240,env=env)
                 receipt['build']=quality.compact(build)
                 self.assertTrue(build['passed'],build['stdout'])
-                for mode in ('neutral','high_punch','low_punch','right','prolonged_neutral','chunked_neutral',
-                             'right_high_punch_held','right_low_punch_held'):
-                    result=quality.command([exe,quality.ROOT/'roms/mk2',mode],scratch,timeout=180,env=env)
+                modes=('neutral','high_punch','low_punch','right','prolonged_neutral','chunked_neutral',
+                       'right_high_punch_held','right_low_punch_held')
+                with ThreadPoolExecutor(4) as pool:   # one process each, under 100 MB
+                    results=list(pool.map(lambda mode:quality.command([exe,quality.ROOT/'roms/mk2',mode],scratch,timeout=180,env=env),modes))
+                for mode,result in zip(modes,results):
                     receipt['replays'][mode]={'execution':quality.compact(result)}
                     self.assertTrue(result['passed'],result)
                     observed=json.loads(result['stdout'])
