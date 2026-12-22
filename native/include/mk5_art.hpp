@@ -818,20 +818,31 @@ inline void Might(const Frame& f, const Planes& p, Work& w) {
         }
     });
 }
-// The Lair's back wall on the screen, by the sides of its mouths (black): the column of the wall at the frame's column 0,
-// counted from the first mouth's left side. In widescreen that wall goes at about half the camera's pace, not at the RAM's.
-inline int LairWall(const Planes& p, int fall) {
-    static constexpr int kAt[][2] = {{192, 161}, {282, 123}, {372, 85}, {462, 40}, {553, -6}, {643, -52}, {733, -99}};   // the world column of column 0, that side's column
-    static constexpr int kLeft[] = {-259, 0, 254, 513}, kWide = 187, kReach = 24;
-    const int off = (534 - int(p.width)) / 2, world = p.world - off; size_t k = 1; while (k + 1 < std::size(kAt) && world > kAt[k][0]) ++k;
-    const int about = kAt[k - 1][1] + (world - kAt[k - 1][0]) * (kAt[k][1] - kAt[k - 1][1]) / (kAt[k][0] - kAt[k - 1][0]);
-    int best = kReach + 1;
-    for (int y = 111 + fall; y <= 113 + fall; ++y) if (y >= 0 && y < int(p.height)) for (int x = 1; x < int(p.width); ++x) {
-        const auto black = [](uint8_t kd) { return kd == kAir || kd == kEye; }; const uint8_t was = Under(p, size_t(y) * p.width + x - 1), now = Under(p, size_t(y) * p.width + x);
-        const int side = was == kBack && black(now) ? 0 : black(was) && now == kBack ? kWide : -1; if (side < 0) continue;
-        for (const int l : kLeft) if (const int away = x + off - side - l - about; std::abs(away) < std::abs(best)) best = away;
+// A far wall on the screen, by the sides of its landmarks (runs of the kinds `mark` takes, kWide columns wide, kLeft their left
+// sides on the wall): the wall's column at the frame's column 0. at: the world column of column 0, about where the wall's
+// column 0 is then; a far wall's pace is one in widescreen and another in 4:3.
+template <size_t N, size_t M, class Mark> int WallBySides(const Planes& p, int top, int rows, const int (&at)[N][2], const int (&left)[M], int wide, int reach, Mark&& mark) {
+    const int off = (534 - int(p.width)) / 2, world = p.world - off; size_t k = 1; while (k + 1 < N && world > at[k][0]) ++k;
+    const int about = at[k - 1][1] + (world - at[k - 1][0]) * (at[k][1] - at[k - 1][1]) / (at[k][0] - at[k - 1][0]);
+    int best = reach + 1;
+    for (int y = top; y < top + rows; ++y) if (y >= 0 && y < int(p.height)) for (int x = 1; x < int(p.width); ++x) {
+        const int side = mark(Under(p, size_t(y) * p.width + x - 1), Under(p, size_t(y) * p.width + x)); if (!side) continue;   // 1: a mark's left side, 2: its right one
+        for (const int l : left) if (const int away = x + off - (side == 2 ? wide : 0) - l - about; std::abs(away) < std::abs(best)) best = away;
     }
-    return off - (about + (std::abs(best) <= kReach ? best : 0));   // at the frame's own column 0
+    return off - (about + (std::abs(best) <= reach ? best : 0));   // at the frame's own column 0
+}
+// The Lair's back wall by its mouths (black), counted from the first one's left side.
+inline int LairWall(const Planes& p, int fall) {
+    static constexpr int kWide[][2] = {{192, 161}, {282, 123}, {372, 85}, {462, 40}, {553, -6}, {643, -52}, {733, -99}}, kNarrow[][2] = {{127, 229}, {372, 85}, {617, -59}}, kLeft[] = {-259, 0, 254, 513};
+    const auto mark = [](uint8_t was, uint8_t now) { const auto black = [](uint8_t kd) { return kd == kAir || kd == kEye; }; return was == kBack && black(now) ? 1 : black(was) && now == kBack ? 2 : 0; };
+    return p.width == 534 ? WallBySides(p, 111 + fall, 3, kWide, kLeft, 187, 24, mark) : WallBySides(p, 111 + fall, 3, kNarrow, kLeft, 187, 24, mark);
+}
+// The Courtyard's parapet by the two gaps in its row of guards, counted from the frame's column 0 where a fight starts. It goes at half
+// the camera's pace in 4:3, at a third in widescreen.
+inline int CourtyardParapet(const Planes& p, int fall) {
+    static constexpr int kWide[][2] = {{186, 63}, {366, 0}, {546, -59}}, kNarrow[][2] = {{66, 150}, {366, 0}, {666, -150}}, kLeft[] = {103, 380};
+    const auto mark = [](uint8_t was, uint8_t now) { return was == kColumn && now == kSolid ? 1 : was == kSolid && now == kColumn ? 2 : 0; };
+    return p.width == 534 ? WallBySides(p, 170 + fall, 1, kWide, kLeft, 34, 12, mark) : WallBySides(p, 170 + fall, 1, kNarrow, kLeft, 34, 12, mark);
 }
 // The frame handed to the GPU's pass: the planes keep the arcade's colours. A pixel whose scenery is not known (no owner
 // under it) takes its neighbour's.
@@ -841,7 +852,7 @@ inline void Hand(const Frame& f, const Planes& p, Work& w) {
     if (w.held != f.arena) { w.held = f.arena; w.wall.held = false; }
     const bool throne = f.arena == mk5look::Arena::throne; const int rest = throne ? 209 : f.arena == mk5look::Arena::lair ? 157 : f.arena == mk5look::Arena::pit ? 204 : f.arena == mk5look::Arena::shrine ? 190 : f.arena == mk5look::Arena::courtyard ? 205 : 184;
     s.fall = FirstRow(p, throne ? kRug : kGround, rest) - rest;
-    s.wall = throne ? Follow(p, w.wall, s.fall, f.wall - 507 + p.world - f.cam) : f.arena == mk5look::Arena::lair ? LairWall(p, s.fall) : f.wall + p.world - f.cam;
+    s.wall = throne ? Follow(p, w.wall, s.fall, f.wall - 507 + p.world - f.cam) : f.arena == mk5look::Arena::lair ? LairWall(p, s.fall) : f.arena == mk5look::Arena::courtyard ? CourtyardParapet(p, s.fall) : f.wall + p.world - f.cam;
     s.wall -= off;
     // The Pit's strikes: Storm's times and places.
     const uint32_t turn = f.tick / 240, h = Hash(turn, 0), age = f.tick % 240 - (turn ? h % 200 : 0);   // unsigned: before it too

@@ -325,6 +325,18 @@ int main(int argc, char** argv) try {
         check(under[150 * w + 9] == back[150 * w + 9] - 0x80000000u && shown[10 * w + 3] != before[10 * w + 3] && shown[220 * w + 3] != before[220 * w + 3] && (back[220 * w + 3] >> 31),
               "art: the scenery under a fighter and the frame's take the look; the backdrop keeps its flag");
     }
+    {   // the far walls by their landmarks, at places read off the game's own frames: in widescreen and in 4:3 they scroll at different paces
+        constexpr unsigned h = 254; const auto frame = [](unsigned w, uint8_t wall, uint8_t gap, int row, std::vector<std::array<int, 2>> gaps) {
+            std::vector<uint8_t> mask(w * h, uint8_t(wall * 17)); for (const auto& g : gaps) for (int y = row; y < row + 3; ++y) for (int x = g[0]; x < g[1]; ++x) mask[size_t(y) * w + size_t(x)] = uint8_t(gap * 17);
+            return mask; };
+        const auto parapet = [&](unsigned w, int world, std::vector<std::array<int, 2>> gaps) { const auto m = frame(w, mk5art::kColumn, mk5art::kSolid, 169, std::move(gaps)); const int off = int(534 - w) / 2;
+            return mk5art::CourtyardParapet({nullptr, nullptr, nullptr, nullptr, m.data(), w, h, world + off}, 0) - off; };
+        check(parapet(534, 238, {{27, 29}, {147, 181}, {214, 216}, {389, 391}, {424, 458}}) == -44 && parapet(400, 133, {{31, 33}, {151, 185}, {218, 220}, {393, 395}}) == -115, "art: the Courtyard's parapet by its gaps, not by the slits beside them");
+        check(parapet(534, 366, {}) == 0 && parapet(400, 366, {}) == 0, "art: no gap in sight, the parapet where the camera puts it");
+        const auto lair = [&](unsigned w, int world, int left) { const auto m = frame(w, mk5art::kBack, mk5art::kAir, 111, {{left, left + 187}}); const int off = int(534 - w) / 2;
+            return mk5art::LairWall({nullptr, nullptr, nullptr, nullptr, m.data(), w, h, world + off}, 0) - off; };
+        check(lair(534, 244, 139) == -139 && lair(400, 127, 162) == -229, "art: the Lair's back wall by its mouths");
+    }
     {   // every arena's, on a frame of every kind, wide and 4:3: a fighter and a shadow stay, the scenery changes; the game's black (its fades) stays
         // black, so no colour of the pass's own escapes them; and what a pass keeps from another arena or size changes nothing.
         mk5art::Work kept;
