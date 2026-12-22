@@ -191,7 +191,7 @@ inline int Stride(int W) { return ((W + 3) / 4 + 3) & ~3; }
 inline void Spread(const View& v, float sigma, Kinds in, int rows = INT_MAX) {
     const int W = v.W, w = (W + 3) / 4, h = (v.H + 3) / 4, S = Stride(W), r = std::max(1, int(sigma * .75f)); std::vector<float>& t = v.w.spread; t.resize(size_t(S) * h * 2); float* a = t.data(); float* b = a + size_t(S) * h;
     std::array<float, 32> k{}; float sum = 0; for (int i = 0; i <= r; ++i) { k[size_t(i)] = std::exp(-float(i * i) * 8 / (sigma * sigma)); sum += k[size_t(i)] * (i ? 2.f : 1.f); }
-    const auto fold = [](int i, int n) { return i < 0 ? -1 - i : i >= n ? 2 * n - 1 - i : i; };
+    const auto fold = [](int i, int n) { while (i < 0 || i >= n) i = i < 0 ? -1 - i : 2 * n - 1 - i; return i; };   // again and again: a small picture is shorter than r
     float pad[kWidest / 4 + 80];
     for (int y = 0; y < h; ++y) {
         const int from = y * 4, to = std::min(from + 4, v.H), last = std::min(to, rows); float* line = b + size_t(y) * S; int x = 0;
