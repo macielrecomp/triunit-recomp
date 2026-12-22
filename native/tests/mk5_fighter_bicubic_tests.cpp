@@ -192,7 +192,28 @@ static void check_large(){
         throw std::runtime_error("A layer's key follows its place or misses its size");
 }
 
+// What lies over a painted stage, made cell by cell in a tile kept between frames, is the whole 4x frame made at once.
+static void painted_stage_test(){
+    using namespace mk5presentation;constexpr unsigned W=70,H=50;uint32_t state=7;const auto next=[&]{state=state*1664525u+1013904223u;return state>>8;};
+    LargeTile kept;std::vector<uint32_t> whole,texture(size_t(W)*H*16,0xdeadbeef),buffer=texture;std::vector<LargeBox> shown{{0,0,int(W)*4,int(H)*4}},copies;size_t sent=0;
+    for(unsigned trial=0;trial<60;++trial){
+        mk5stage::StagePass stage;stage.arena=1;stage.kinds.assign(size_t(W)*H,3);std::vector<uint32_t> colours(stage.kinds.size());for(auto& c:colours)c=next()|0xff000000u;
+        for(unsigned n=next()%40;n;--n)stage.kinds[size_t(next()%(trial%3?9:H))*W+next()%W]|=mk5stage::kStageFront;
+        FighterFrame f;f.opaque_order.assign(stage.kinds.size(),0);std::vector<uint8_t> large;
+        for(unsigned n=next()%4;n;--n){FighterLayer l{int(next()%90)-10,int(next()%70)-10,2+next()%14,2+next()%14,next()%3!=0,{},2+next()%6};l.pixels.resize(size_t(l.width)*l.height);for(auto& q:l.pixels)q=next()%3?0xff000000u|next():0;f.layers.push_back(std::move(l));large.push_back(next()%4==0);}
+        SceneBase4x(stage,colours,W,H,whole);ComposeFighters4x(whole,W,H,f.layers,f.opaque_order,large,true);
+        SceneOver4x(stage,colours,W,H,&f,large,kept);
+        if(kept.pixels!=whole)throw std::runtime_error("The 4x frame over a painted stage, cell by cell, is not the whole one");
+        WriteLarge({kept},shown,copies,[&](int x,int y){return buffer.data()+size_t(y)*W*4+x;});
+        for(const auto& b:copies){sent+=size_t(b.right-b.left)*size_t(b.bottom-b.top);for(int y=b.top;y<b.bottom;++y)std::copy_n(buffer.data()+size_t(y)*W*4+b.left,b.right-b.left,texture.data()+size_t(y)*W*4+b.left);}
+        copies.clear();
+        if(texture!=whole)throw std::runtime_error("The kept 4x picture over a painted stage is not the frame's");
+    }
+    if(sent>=60*texture.size())throw std::runtime_error("The empty parts over a painted stage were sent");
+}
+
 int main(int argc,char**){
+    painted_stage_test();
     try{
         using namespace mk5presentation;
         const auto first=pose(0,1,7,5,3),second=pose(4,2,4,6,11);

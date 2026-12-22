@@ -222,9 +222,9 @@ struct Mk5Window::Impl {
         std::thread maker;std::atomic<uint32_t> ready{0};std::atomic<bool> stop{false};
         SDL_GPUTexture *noise=nullptr,*figures=nullptr,*scene=nullptr,*floor=nullptr,*out=nullptr,*colours=nullptr,*kinds=nullptr;std::array<SDL_GPUTexture*,4> prep{};
         SDL_GPUSampler *clamp=nullptr,*wrap=nullptr;SDL_GPUTransferBuffer* upload=nullptr;
-        unsigned width=0,height=0,pw=0,ph=0;bool noise_ready=false,due=false;uint64_t frames=0;   // due: the pass is not in `out` yet
+        unsigned width=0,height=0,pw=0,ph=0,ow=0,oh=0;float rung=1;std::atomic<unsigned> step{0};bool noise_ready=false,due=false;uint64_t frames=0;   // due: the pass is not in `out` yet
         mk5stage::StagePass pass;
-        // The guard's verdict (mk5stagegpu::Guard): SDL has no GPU clock, so a thread looks at the fence of a painted frame's work,
+        // The ladder's rung (step) and the guard's verdict (mk5stagegpu::Ladder): SDL has no GPU clock, so a thread looks at the fence of a painted frame's work,
         // submitted apart from the pass over the window's image (which may wait for the display). `lock` holds `sent`.
         std::thread watch;std::mutex lock;std::condition_variable wake;SDL_GPUFence* sent=nullptr;
     };
@@ -442,12 +442,12 @@ struct Mk5Window::Impl {
             }catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());}
             if(vs)SDL_ReleaseGPUShader(device,vs);});
         if(guarded)g.watch=std::thread([this,&g]{
-            mk5stagegpu::Guard guard;std::unique_lock<std::mutex> held(g.lock);
+            mk5stagegpu::Ladder ladder;std::unique_lock<std::mutex> held(g.lock);
             for(;;){
                 g.wake.wait(held,[&]{return g.stop||g.sent;});if(g.stop)return;
-                held.unlock();const uint64_t until=clock_ns()+uint64_t(mk5stagegpu::kLateUs)*1000;bool done=false;
-                while(!(done=SDL_QueryGPUFence(device,g.sent))&&clock_ns()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                SDL_ReleaseGPUFence(device,g.sent);guard.Judge(!done);held.lock();g.sent=nullptr;
+                held.unlock();const uint64_t from=clock_ns(),until=from+uint64_t(mk5stagegpu::kLateUs)*8000;
+                while(!SDL_QueryGPUFence(device,g.sent)&&clock_ns()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                SDL_ReleaseGPUFence(device,g.sent);ladder.Judge(unsigned((clock_ns()-from)/1000));g.step=ladder.rung;held.lock();g.sent=nullptr;
             }});
     }
     void release_stage_gpu(){
@@ -464,18 +464,21 @@ struct Mk5Window::Impl {
     }
     // The picture's size (mk5_stage_gpu.hpp Resize): the scene no finer than its masks, Post brings it to the screen's size.
     void size_stage(unsigned w,unsigned h){
-        auto& g=*stage_gpu;if(g.out&&g.width==w&&g.height==h)return;
+        auto& g=*stage_gpu;const float rung=mk5stagegpu::kRungs[g.step];if(g.out&&g.width==w&&g.height==h&&g.rung==rung)return;
+        const unsigned mw=mk5stagegpu::Rung(mk5stage::gpu_width*4,rung),mh=mk5stagegpu::Rung(mk5stagegpu::kHeight*4,rung);
+        if(g.rung!=rung)for(auto*& t:g.prep){if(t){SDL_ReleaseGPUTexture(device,t);}t=nullptr;t=target_of(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,mw,mh,6);}
+        g.width=w;g.height=h;g.rung=rung;g.ow=w=mk5stagegpu::Rung(w,rung);g.oh=h=mk5stagegpu::Rung(h,rung);
         for(auto** t:{&g.scene,&g.floor,&g.out}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
         constexpr auto half=SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-        g.ph=std::min(h,mk5stagegpu::kHeight*4);g.pw=g.ph==h?w:std::max(1u,w*g.ph/h);unsigned mips=1;while(mips<9&&(std::max(g.pw,g.ph)>>mips))++mips;
+        g.ph=std::min(h,mh);g.pw=g.ph==h?w:std::max(1u,w*g.ph/h);unsigned mips=1;while(mips<9&&(std::max(g.pw,g.ph)>>mips))++mips;
         g.scene=target_of(half,g.pw,g.ph,mips);g.floor=target_of(half,g.pw,g.ph,mips);g.out=target_of(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,w,h);
-        g.width=w;g.height=h;g.due=true;
+        g.due=true;
     }
     // mk5_stage_gpu.hpp Draw: the frame's scenery into masks, the fighters' picture for the wet floors, the scene, its floor, the
     // finished picture. large: the 8x fighters are shown.
     void paint_stage(SDL_GPUCommandBuffer* cmd,bool large){
         auto& g=*stage_gpu;const auto& s=g.pass;const auto& of=g.stage[s.arena];const unsigned w=mk5stage::gpu_width,h=mk5stagegpu::kHeight;
-        float constants[24]{};mk5stagegpu::Constants(constants,s,w,true,large);
+        float constants[24]{};mk5stagegpu::Constants(constants,s,w,true,large,g.rung);
         const auto draw_into=[&](SDL_GPUGraphicsPipeline* state,std::initializer_list<SDL_GPUTexture*> to,unsigned tw,unsigned th,std::initializer_list<SDL_GPUTexture*> in){
             constants[0]=float(tw);constants[1]=float(th);SDL_PushGPUFragmentUniformData(cmd,0,constants,sizeof constants);
             std::array<SDL_GPUColorTargetInfo,4> color{};Uint32 n=0;for(auto* t:to){color[n].texture=t;color[n].load_op=SDL_GPU_LOADOP_DONT_CARE;color[n++].store_op=SDL_GPU_STOREOP_STORE;}
@@ -485,12 +488,12 @@ struct Mk5Window::Impl {
             SDL_BindGPUFragmentSamplers(pass,0,bound.data(),Uint32(bound.size()));SDL_DrawGPUPrimitives(pass,3,1,0,0);SDL_EndGPURenderPass(pass);};
         const auto mips=[&](SDL_GPUTexture* t){SDL_GenerateMipmapsForGPUTexture(cmd,t);};   // linear blits, a level from the one before: the Pipeline's Down
         if(!g.noise_ready){draw_into(g.lattice,{g.noise},1024,1024,{});g.noise_ready=true;}
-        draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},w*4,h*4,{g.colours});for(auto* t:g.prep)mips(t);
+        draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},mk5stagegpu::Rung(w*4,g.rung),mk5stagegpu::Rung(h*4,g.rung),{g.colours});for(auto* t:g.prep)mips(t);
         draw_into(g.actors,{g.figures},w*2,h*2,{stage_texture,large?large_texture:nullptr});mips(g.figures);
         const auto scene=[&](SDL_GPUGraphicsPipeline* state,SDL_GPUTexture* to,unsigned tw,unsigned th,SDL_GPUTexture* a,SDL_GPUTexture* b){
             draw_into(state,{to},tw,th,{g.prep[0],nullptr,g.prep[1],g.prep[2],g.prep[3],g.figures,a,b,g.noise});};
         scene(of[0],g.scene,g.pw,g.ph,nullptr,nullptr);mips(g.scene);scene(of[1],g.floor,g.pw,g.ph,g.scene,nullptr);mips(g.floor);
-        scene(of[2],g.out,g.width,g.height,g.scene,g.floor);g.due=false;++g.frames;
+        scene(of[2],g.out,g.ow,g.oh,g.scene,g.floor);g.due=false;++g.frames;
     }
     // The TV frame at the output size: the user's own picture (MK1_BEZEL_IMAGE, mk5_window.cpp's load_user_bezel), else
     // the one drawn in code (mk5_bezel.hpp) on every core, as mk5_window.cpp's load_bezel.
@@ -1177,7 +1180,7 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"physical_aspect\":\""<<(i.across*3==i.down*4?"4:3":"wide")<<"\""
      <<",\"scalefx\":"<<(i.main_pipeline?i.look.scalefx:0)<<",\"smaa\":"<<(i.main_pipeline&&i.look.smaa?"true":"false")
      <<",\"cas\":"<<(i.main_pipeline?i.look.cas:0)<<",\"bilateral\":"<<(i.main_pipeline?i.look.bilateral:0)
-     <<",\"stage_frames\":"<<i.stage_frames<<",\"stage_gpu\":"<<(i.stage_gpu?i.stage_gpu->ready.load():0u)<<",\"stage_gpu_frames\":"<<(i.stage_gpu?i.stage_gpu->frames:0u)<<",\"stage_gpu_slow\":"<<int(mk5stage::gpu_slow)<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
+     <<",\"stage_frames\":"<<i.stage_frames<<",\"stage_gpu\":"<<(i.stage_gpu?i.stage_gpu->ready.load():0u)<<",\"stage_gpu_frames\":"<<(i.stage_gpu?i.stage_gpu->frames:0u)<<",\"stage_gpu_scale\":"<<(i.stage_gpu?mk5stagegpu::kRungs[i.stage_gpu->step]:1.f)<<",\"stage_gpu_slow\":"<<int(mk5stage::gpu_slow)<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
      <<",\"prepare_ms\":"<<i.prepare_timing.json()
      <<",\"high_refresh\":"<<(i.high_refresh&&i.main_pipeline?"true":"false")<<",\"display_hz\":"<<i.display_hz<<",\"repeated_frames\":"<<i.repeats<<",\"repeat_misses\":"<<i.repeat_misses
      <<",\"acquire_ms\":"<<i.acquire_timing.json()<<",\"repeat_acquire_ms\":"<<i.repeat_acquire_timing.json()

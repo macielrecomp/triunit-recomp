@@ -458,9 +458,10 @@ struct Mk5Window::Impl {
         std::vector<uint8_t> emissive;   // per frame pixel, 1 over an emissive pen (mk5look23::kEmit*; empty: none)
         mk5presentation::FighterFrame fighters;
         std::vector<mk5presentation::LargeTile> tiles;   // the fighters drawn at 8x (prepare_frame)
+        std::vector<mk5presentation::LargeTile> over;   // what lies over a stage painted on the GPU: one tile, the 4x frame (mostly empty); else scaled
         mk5draw::Frame draws;mk5presentation::PieceFrame pieces;   // the scenery drawn at 8x (MK1_SCENERY_8X)
         unsigned width=0,height=0;
-        bool ready=false,scenery=false,actors=false;
+        bool ready=false,scenery=false,actors=false,painted=false;   // painted: its stage is the GPU's (prepare_frame)
     } pending,prepared,staged;
     HANDLE wake=nullptr,pace_timer=nullptr,compose_wake=nullptr;
     LONGLONG frequency=0,interval=0,next_due=0;
@@ -470,13 +471,19 @@ struct Mk5Window::Impl {
     std::array<uint64_t,8> late_at{};size_t late_next=0;std::atomic<bool> large_stopped{false};unsigned guard=0,guard_late=0;uint64_t guard_at=0;
     // One UI-owned submission at a time. The producer never waits on a GPU fence.
     ComPtr<ID3D12Device> device;ComPtr<ID3D12CommandQueue> queue;
+    // At the display's rate (ahead) the picture is painted off the screen, on a queue of its own (paint_queue), and the window's
+    // queue, which goes before it, only copies the newest finished picture: a new frame no longer holds the display's next refresh.
+    // Otherwise paint_queue is the window's own and draw() paints its image.
+    bool ahead=false;ComPtr<ID3D12CommandQueue> paint_queue;std::array<ComPtr<ID3D12Resource>,2> pictures;std::array<UINT64,2> picture_shown{};
+    int picture=-1,painting=-1;bool picture_new=false;LONGLONG paint_cost=0;   // the newest finished one, the one being painted (-1: none), whether it is still to be shown; the window thread's time for one
+    ComPtr<ID3D12CommandAllocator> show_allocator;ComPtr<ID3D12GraphicsCommandList> show_commands;ComPtr<ID3D12Fence> show_fence;UINT64 show_value=0;
     ComPtr<IDXGISwapChain3> swap;
     ComPtr<ID3D12DescriptorHeap> rtv_heap,srv_heap;
     std::array<ComPtr<ID3D12Resource>,2> targets;
     ComPtr<ID3D12Resource> texture,upload_buffer,readback;
     ComPtr<ID3D12Resource> stage_texture,stage_upload;
     // The stages painted on the GPU (mk5_stage_gpu.hpp): MK1's Remastered frames, not while the picture is validated against the CPU's (MK1_STAGE_GPU=1 there: the tests').
-    std::unique_ptr<mk5stagegpu::Pipeline> stage_gpu;bool stage_gpu_wanted=false,stage_gpu_shown=false,stage_gpu_guarded=true;mk5stagegpu::Guard stage_guard;std::wstring stage_shot;std::atomic<unsigned> stage_gpu_us{0};   // MK1_STAGE_SHOT=<file>: each frame as shown: width, height, 32-bit rows (diagnostics)
+    std::unique_ptr<mk5stagegpu::Pipeline> stage_gpu;bool stage_gpu_wanted=false,stage_gpu_shown=false,stage_gpu_guarded=true;mk5stagegpu::Ladder stage_ladder;std::wstring stage_shot;std::atomic<unsigned> stage_gpu_us{0};std::atomic<float> stage_gpu_rung{1};   // MK1_STAGE_SHOT=<file>: each frame as shown: width, height, 32-bit rows (diagnostics)
     std::array<ComPtr<ID3D12Resource>,2> prefiltered;
     ComPtr<ID3D12Resource> bezel_texture,bezel_upload;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT bezel_upload_layout{};
@@ -484,12 +491,13 @@ struct Mk5Window::Impl {
     ComPtr<ID3D12Resource> overlay_texture,overlay_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT overlay_layout{};
     bool overlay_ready=false,overlay_pending=false,overlay_shown=false;mk5training::History history;
     // The 8x fighters: a texture of the whole frame at 8x that receives only the fighters' drawn parts. large_boxes: those in
-    // the upload buffer; large_copies: the boxes the texture has not received yet (emptied parts and new ones).
+    // the upload buffer; large_copies: the boxes the texture has not received yet (emptied parts and new ones). over_*: the same of
+    // the 4x picture while the GPU paints the stage under it.
     std::unique_ptr<LargeStore> large_store;
     mk5presentation::HudPictures hud_pictures,screen_text;   // F3: the HUD's 8x pictures by content (the composing thread's)
     mk5presentation::ScreenPictures screen_pictures;   // F5: pictures on screens outside a fight (the composing thread's)
     ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
-    std::vector<mk5presentation::LargeBox> large_boxes,large_copies;bool large_ready=false,large_shown=false;
+    std::vector<mk5presentation::LargeBox> large_boxes,large_copies,over_boxes,over_copies;bool large_ready=false,large_shown=false;
     std::vector<mk5presentation::LargeTile> validation_large;
     // The scenery at 8x (mk5_pieces_8x.hpp; MK1_SCENERY_8X=1 with MK1_FIGHTERS_8X): the blocks' pictures in an atlas kept on
     // the GPU, filled as blocks show and started over when full; per frame the writers' map and the placements.
@@ -704,12 +712,17 @@ struct Mk5Window::Impl {
             gpu_reuse_wait_max_us=std::max(gpu_reuse_wait_max_us.load(),us);
         }
     }
+    bool shown_done(DWORD timeout){
+        if(!show_value||show_fence->GetCompletedValue()>=show_value)return true;
+        return SUCCEEDED(show_fence->SetEventOnCompletion(show_value,fence_event))&&WaitForSingleObject(fence_event,timeout)==WAIT_OBJECT_0&&show_fence->GetCompletedValue()>=show_value;
+    }
     void retire_gpu() noexcept {
+        if(!shown_done(5000)&&SUCCEEDED(device->GetDeviceRemovedReason()))in_flight=true;   // its list goes the way of a stalled painting's
         if(!in_flight)return;
         // Signal once more after any failed original signal. Never release memory
         // still used by a live GPU. A stalled device is retired off the UI thread.
-        const UINT64 completion=++fence_value;const HRESULT signal=queue->Signal(fence.Get(),completion);
-        if(SUCCEEDED(signal) && await_gpu(5000))return;
+        const UINT64 completion=++fence_value;const HRESULT signal=paint_queue->Signal(fence.Get(),completion);
+        if(SUCCEEDED(signal) && await_gpu(5000) && shown_done(0))return;
         if(FAILED(device->GetDeviceRemovedReason()))return;
         try{
             std::vector<ComPtr<IUnknown>> keep;
@@ -717,15 +730,17 @@ struct Mk5Window::Impl {
             hold(queue.Get());hold(swap.Get());hold(rtv_heap.Get());hold(srv_heap.Get());
             for(auto& target:targets)hold(target.Get());
             for(auto& target:prefiltered)hold(target.Get());
+            for(auto& target:pictures)hold(target.Get());
+            hold(paint_queue.Get());hold(show_allocator.Get());hold(show_commands.Get());
             hold(texture.Get());hold(upload_buffer.Get());hold(readback.Get());hold(allocator.Get());hold(commands.Get());hold(root.Get());hold(pipeline.Get());
             hold(stage_texture.Get());hold(stage_upload.Get());hold(large_texture.Get());hold(large_upload.Get());
             hold(bezel_texture.Get());hold(bezel_upload.Get());hold(bezel_pipeline.Get());hold(overlay_texture.Get());hold(overlay_upload.Get());hold(overlay_pipeline.Get());hold(prefilter_pipeline.Get());hold(source_capture.memory.Get());
-            auto retained_device=device;auto retained_queue=queue;auto retained_fence=fence;
+            auto retained_device=device;auto retained_queue=paint_queue;auto retained_fence=fence;auto retained_show=show_fence;const UINT64 last_shown=show_value;
             auto retained_scalefx=scalefx;auto retained_smaa=smaa;
-            std::thread([keep=std::move(keep),retained_device,retained_queue,retained_fence,retained_scalefx,retained_smaa,completion,signal]() mutable {
+            std::thread([keep=std::move(keep),retained_device,retained_queue,retained_fence,retained_show,last_shown,retained_scalefx,retained_smaa,completion,signal]() mutable {
                 HRESULT result=signal;while(SUCCEEDED(retained_device->GetDeviceRemovedReason())){
                     if(FAILED(result))result=retained_queue->Signal(retained_fence.Get(),completion);
-                    if(SUCCEEDED(result) && retained_fence->GetCompletedValue()>=completion)break;
+                    if(SUCCEEDED(result) && retained_fence->GetCompletedValue()>=completion && (!retained_show||retained_show->GetCompletedValue()>=last_shown))break;
                     Sleep(100);
                 }
                 keep.clear();retained_scalefx.reset();retained_smaa.reset();
@@ -739,6 +754,8 @@ struct Mk5Window::Impl {
             queue.Detach();swap.Detach();rtv_heap.Detach();srv_heap.Detach();
             for(auto& target:targets)target.Detach();
             for(auto& target:prefiltered)target.Detach();
+            for(auto& target:pictures)target.Detach();
+            paint_queue.Detach();show_allocator.Detach();show_commands.Detach();show_fence.Detach();
             texture.Detach();upload_buffer.Detach();readback.Detach();bezel_texture.Detach();bezel_upload.Detach();overlay_texture.Detach();overlay_upload.Detach();overlay_pipeline.Detach();
             stage_texture.Detach();stage_upload.Detach();large_texture.Detach();large_upload.Detach();
             allocator.Detach();commands.Detach();root.Detach();pipeline.Detach();bezel_pipeline.Detach();prefilter_pipeline.Detach();fence.Detach();device.Detach();
@@ -757,7 +774,14 @@ struct Mk5Window::Impl {
         if(tearing)swap_flags|=DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
         checked(D3D12CreateDevice(nullptr,D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&device)),"D3D12 hardware device");
         D3D12_COMMAND_QUEUE_DESC q{};q.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;
-        checked(device->CreateCommandQueue(&q,IID_PPV_ARGS(&queue)),"D3D12 direct queue");
+        ahead=high_refresh&&!validate_graphics;if(ahead)q.Priority=D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
+        checked(device->CreateCommandQueue(&q,IID_PPV_ARGS(&queue)),"D3D12 direct queue");paint_queue=queue;
+        if(ahead){
+            q.Priority=D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;checked(device->CreateCommandQueue(&q,IID_PPV_ARGS(&paint_queue)),"D3D12 paint queue");
+            checked(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&show_fence)),"D3D12 show fence");
+            checked(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&show_allocator)),"D3D12 show allocator");
+            checked(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,show_allocator.Get(),nullptr,IID_PPV_ARGS(&show_commands)),"D3D12 show list");checked(show_commands->Close(),"D3D12 show close");
+        }
         checked(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"D3D12 fence");
         fence_event=CreateEventW(nullptr,FALSE,FALSE,nullptr);if(!fence_event)throw std::runtime_error("D3D12 fence event failed");
         checked(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)),"D3D12 command allocator");
@@ -775,7 +799,7 @@ struct Mk5Window::Impl {
         const unsigned hz=EnumDisplaySettingsW(monitor.szDevice,ENUM_CURRENT_SETTINGS,&desktop)&&desktop.dmDisplayFrequency>1?desktop.dmDisplayFrequency:60;
         repeat_clock.interval=frequency/std::min(360u,hz); // presentation only; never guest rate
         checked(factory->MakeWindowAssociation(hwnd.load(),DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_WINDOW_CHANGES),"DXGI window association");
-        D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=UINT(targets.size())+prefilter_passes()+1;
+        D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;heap.NumDescriptors=picture_rtv()+UINT(pictures.size());
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtv_heap)),"D3D12 RTV heap");rtv_stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=kEmitSrv+1;heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         checked(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&srv_heap)),"D3D12 SRV heap");
@@ -835,7 +859,7 @@ struct Mk5Window::Impl {
             state.PS={ps->GetBufferPointer(),ps->GetBufferSize()};state.RTVFormats[0]=DXGI_FORMAT_R10G10B10A2_UNORM;
             checked(device->CreateGraphicsPipelineState(&state,IID_PPV_ARGS(&hdr_pipeline)),"D3D12 HDR10 pipeline");
         }
-        if(stage_gpu_wanted)stage_gpu=std::make_unique<mk5stagegpu::Pipeline>(device.Get(),queue.Get(),[](uint32_t bit){mk5stage::gpu_stages.fetch_or(bit);});
+        if(stage_gpu_wanted)stage_gpu=std::make_unique<mk5stagegpu::Pipeline>(device.Get(),paint_queue.Get(),[](uint32_t bit){mk5stage::gpu_stages.fetch_or(bit);});
         if(scalefx_amount)scalefx=std::make_shared<mk5sfx::Pipeline>(device.Get());
         if(smaa_enabled)smaa=std::make_shared<mk5smaa::Pipeline>(device.Get());
     }
@@ -874,6 +898,7 @@ struct Mk5Window::Impl {
         hdr_settings.decode=color_mode==1?mk5color::arcade_decode(crt.mode):0;
     }
     UINT scene_rtv()const{return UINT(targets.size())+prefilter_passes();}
+    UINT picture_rtv()const{return scene_rtv()+1;}
     bool physical_pixels()const{return crt.phosphor()||scale_mode!=0;}
     unsigned prefilter_passes()const{return unsigned(bilateral_amount!=0)+unsigned(cas_amount!=0);}
     unsigned source_scale()const{return scalefx_amount?3:1;}
@@ -954,7 +979,8 @@ struct Mk5Window::Impl {
         fit_borderless();
         RECT client{};GetClientRect(hwnd.load(),&client);
         if(client.right<=0 || client.bottom<=0 || IsIconic(hwnd.load()))return;
-        wait_gpu();for(auto& target:targets)target.Reset();
+        wait_gpu();if(!shown_done(5000)){checked(device->GetDeviceRemovedReason(),"D3D12 device removed");throw std::runtime_error("D3D12 show fence timed out after 5 seconds");}
+        for(auto& target:targets)target.Reset();
         checked(swap->ResizeBuffers(0,UINT(client.right),UINT(client.bottom),DXGI_FORMAT_UNKNOWN,swap_flags),"DXGI ResizeBuffers");
         configure_frame_queue();
         auto handle=rtv_heap->GetCPUDescriptorHandleForHeapStart();
@@ -968,6 +994,10 @@ struct Mk5Window::Impl {
         }
         dpi=GetDpiForWindow(hwnd.load());
         dpi_aware=GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd.load()))==DPI_AWARENESS_PER_MONITOR_AWARE;
+        if(ahead){
+            auto p=d;p.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;picture=painting=-1;picture_new=false;
+            for(UINT i=0;i<pictures.size();++i){pictures[i]=make_resource(D3D12_HEAP_TYPE_DEFAULT,p,D3D12_RESOURCE_STATE_PRESENT);device->CreateRenderTargetView(pictures[i].Get(),nullptr,rtv_at(picture_rtv()+i));}
+        }
         if(hdr){
             checked(swap->SetColorSpace1(kHdrSpace),"DXGI HDR10 color space");
             d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -1194,10 +1224,11 @@ struct Mk5Window::Impl {
                 else ++at[kLeftWaiting];
             }
         }
-        if(painted(frame)){
+        frame.painted=painted(frame);
+        if(frame.painted){
             auto& stage=frame.fighters.dressing.stage;mk5stagegpu::TakeShadows(stage,frame.fighters.opaque_order,frame.draws);
-            mk5presentation::SceneBase4x(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width,frame.height,frame.scaled);
-            if(frame.actors)mk5presentation::ComposeFighters4x(frame.scaled,frame.width,frame.height,frame.fighters.layers,frame.fighters.opaque_order,chosen,true);
+            frame.scaled.clear();frame.over.resize(1);
+            mk5presentation::SceneOver4x(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width,frame.height,frame.actors?&frame.fighters:nullptr,chosen,frame.over[0]);
         }
         else if(frame.actors)mk5presentation::ComposeFighterFrame4x(frame.fighters,frame.width,frame.height,frame.scaled,chosen);
         else if(frame.scenery){mk5stage::Bicubic4x(frame.pixels,frame.backdrop,frame.width,frame.height,frame.scaled);mk5stage::DrawDressing4x(frame.scaled,frame.width,frame.height,frame.fighters.dressing);}
@@ -1244,15 +1275,16 @@ struct Mk5Window::Impl {
         const unsigned w=staged.width,h=staged.height;
         fighters_scaled=staged.actors;
         scenery_scaled=staged.scenery;
-        stage_scaled=scenery_scaled || fighters_scaled || !staged.scaled.empty();   // F5: a screen's pictures over its pixels repeated
+        stage_gpu_shown=staged.painted;
+        stage_scaled=stage_gpu_shown || scenery_scaled || fighters_scaled || !staged.scaled.empty();   // F5: a screen's pictures over its pixels repeated
         // The native filter chain uses the reconstructed base to avoid drawing a second actor edge.
         const auto& image=fighters_scaled?staged.fighters.underlay:staged.pixels;
         wait_gpu();
-        stage_gpu_shown=painted(staged);if(stage_gpu_shown)stage_gpu->Upload(staged.fighters.dressing.stage);
+        if(stage_gpu_shown)stage_gpu->Upload(staged.fighters.dressing.stage);
         const bool hardware_srgb=crt.phosphor()&&!decode_phosphor();
         if(w!=image_width || h!=image_height){
             texture.Reset();upload_buffer.Reset();texture_ready=false;scaled_ready=false;
-            stage_texture.Reset();stage_upload.Reset();stage_texture_ready=false;
+            stage_texture.Reset();stage_upload.Reset();stage_texture_ready=false;over_copies.clear();
             large_texture.Reset();large_upload.Reset();large_boxes.clear();large_copies.clear();
             D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=w;d.Height=h;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_B8G8R8A8_UNORM;d.SampleDesc.Count=1;
             if(hardware_srgb)d.Format=DXGI_FORMAT_B8G8R8A8_TYPELESS;
@@ -1297,7 +1329,10 @@ struct Mk5Window::Impl {
                 stage_upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(bytes),D3D12_RESOURCE_STATE_GENERIC_READ);
                 set_srv(kStageSrv,stage_texture.Get(),hardware_srgb?DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:d.Format);
             }
-            write_upload(stage_upload.Get(),stage_layout,staged.scaled,stage_w,stage_h);
+            // A painted stage: only what lies over it goes, box by box (8.7 MB a frame else, nearly all of it empty).
+            if(!stage_gpu_shown||!stage_texture_ready)over_boxes.assign(1,{0,0,int(stage_w),int(stage_h)});   // all of it to be written over
+            if(stage_gpu_shown)write_boxes(stage_upload.Get(),stage_layout,staged.over,over_boxes,over_copies);
+            else{write_upload(stage_upload.Get(),stage_layout,staged.scaled,stage_w,stage_h);over_copies.clear();}
         }
         // The 8x fighters: this frame's drawn parts are written in the upload buffer and what last frame's leave is emptied; draw() copies both.
         large_shown=!staged.tiles.empty();
@@ -1311,12 +1346,8 @@ struct Mk5Window::Impl {
                 large_upload=make_resource(D3D12_HEAP_TYPE_UPLOAD,buffer_desc(bytes),D3D12_RESOURCE_STATE_GENERIC_READ);
                 set_srv(kLargeSrv,large_texture.Get(),d.Format);
             }
-            void* mapped=nullptr;D3D12_RANGE none{0,0};checked(large_upload->Map(0,&none,&mapped),"D3D12 8x fighter upload map");
-            const auto row=[&](UINT x,UINT y){return static_cast<unsigned char*>(mapped)+large_layout.Offset+size_t(y)*large_layout.Footprint.RowPitch+size_t(x)*4;};
-            if(created||large_copies.size()>1024)large_copies.assign(1,{0,0,int(large_w),int(large_h)});   // the whole texture, once
-            if(created)for(UINT y=0;y<large_h;++y)std::memset(row(0,y),0,size_t(large_w)*4);
-            mk5presentation::WriteLarge(staged.tiles,large_boxes,large_copies,[&](int x,int y){return row(UINT(x),UINT(y));});
-            large_upload->Unmap(0,nullptr);
+            if(created)large_boxes.assign(1,{0,0,int(large_w),int(large_h)});   // the whole texture, once
+            write_boxes(large_upload.Get(),large_layout,staged.tiles,large_boxes,large_copies);
         }
         pieces_shown=!staged.pieces.places.empty();pieces_unscaled+=pieces_shown&&!stage_scaled;
         faded_shown=std::any_of(staged.pieces.places.begin(),staged.pieces.places.end(),[](const auto& p){return p.dim<256;});
@@ -1428,6 +1459,22 @@ struct Mk5Window::Impl {
         void* mapped=nullptr;D3D12_RANGE none{0,0};checked(buffer->Map(0,&none,&mapped),"D3D12 upload map");
         for(unsigned y=0;y<h;++y)std::memcpy(static_cast<unsigned char*>(mapped)+layout.Offset+size_t(y)*layout.Footprint.RowPitch,image.data()+size_t(y)*w,size_t(w)*sizeof(T));
         buffer->Unmap(0,nullptr);
+    }
+    // The tiles into an upload buffer that holds the whole picture (WriteLarge); copies: the boxes copy_boxes sends.
+    static void write_boxes(ID3D12Resource* buffer,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,const std::vector<mk5presentation::LargeTile>& tiles,
+                            std::vector<mk5presentation::LargeBox>& shown,std::vector<mk5presentation::LargeBox>& copies){
+        if(copies.size()>1024)copies.assign(1,{0,0,int(layout.Footprint.Width),int(layout.Footprint.Height)});   // frames never drawn: the whole texture
+        void* mapped=nullptr;D3D12_RANGE none{0,0};checked(buffer->Map(0,&none,&mapped),"D3D12 upload map");
+        mk5presentation::WriteLarge(tiles,shown,copies,[&](int x,int y){return static_cast<unsigned char*>(mapped)+layout.Offset+size_t(y)*layout.Footprint.RowPitch+size_t(x)*4;});
+        buffer->Unmap(0,nullptr);
+    }
+    void copy_boxes(ID3D12Resource* image,ID3D12Resource* buffer,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,std::vector<mk5presentation::LargeBox>& copies,bool& ready){
+        if(copies.empty())return;
+        if(ready)barrier(image,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION dest{};dest.pResource=image;dest.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION source{};source.pResource=buffer;source.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;source.PlacedFootprint=layout;
+        for(const auto& b:copies){const D3D12_BOX box{UINT(b.left),UINT(b.top),0,UINT(b.right),UINT(b.bottom),1};commands->CopyTextureRegion(&dest,box.left,box.top,0,&source,&box);}
+        barrier(image,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);ready=true;copies.clear();
     }
     void copy_upload(ID3D12Resource* image,ID3D12Resource* buffer,
                      const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout,bool& ready){
@@ -1794,16 +1841,11 @@ struct Mk5Window::Impl {
         const bool source_changed=upload_pending;
         if(upload_pending){
             copy_upload(texture.Get(),upload_buffer.Get(),upload_layout,texture_ready);
-            if(stage_scaled)copy_upload(stage_texture.Get(),stage_upload.Get(),stage_layout,stage_texture_ready);
+            if(stage_gpu_shown)copy_boxes(stage_texture.Get(),stage_upload.Get(),stage_layout,over_copies,stage_texture_ready);
+            else if(stage_scaled)copy_upload(stage_texture.Get(),stage_upload.Get(),stage_layout,stage_texture_ready);
             if(overlay_pending){copy_upload(overlay_texture.Get(),overlay_upload.Get(),overlay_layout,overlay_ready);overlay_pending=false;}
             if(emissive_pending){copy_upload(emissive_texture.Get(),emissive_upload.Get(),emissive_layout,emissive_ready);emissive_pending=false;}
-            if(!large_copies.empty()){
-                if(large_ready)barrier(large_texture.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
-                D3D12_TEXTURE_COPY_LOCATION dest{};dest.pResource=large_texture.Get();dest.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                D3D12_TEXTURE_COPY_LOCATION source{};source.pResource=large_upload.Get();source.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;source.PlacedFootprint=large_layout;
-                for(const auto& b:large_copies){const D3D12_BOX box{UINT(b.left),UINT(b.top),0,UINT(b.right),UINT(b.bottom),1};commands->CopyTextureRegion(&dest,box.left,box.top,0,&source,&box);}
-                barrier(large_texture.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);large_ready=true;large_copies.clear();
-            }
+            copy_boxes(large_texture.Get(),large_upload.Get(),large_layout,large_copies,large_ready);
             if(pieces_shown){
                 if(!atlas_copies.empty()){
                     if(atlas_ready)barrier(atlas.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
@@ -1835,7 +1877,8 @@ struct Mk5Window::Impl {
             else if(scalefx)source_capture=scalefx->capture(commands.Get());
         }
         commands->SetPipelineState(pipeline.Get());
-        const UINT index=swap->GetCurrentBackBufferIndex();auto* target=targets[index].Get();
+        const UINT back=ahead?UINT(picture==0):swap->GetCurrentBackBufferIndex(),index=ahead?picture_rtv()+back:back;auto* target=ahead?pictures[back].Get():targets[back].Get();   // index: its view
+        if(ahead)checked(paint_queue->Wait(show_fence.Get(),picture_shown[back]),"D3D12 picture wait");   // its last copy to the screen
         auto* drawn=hdr?scene.Get():target;const auto rest=hdr?D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE:D3D12_RESOURCE_STATE_PRESENT;
         barrier(drawn,rest,D3D12_RESOURCE_STATE_RENDER_TARGET);
         const auto rtv=rtv_at(hdr?scene_rtv():index);
@@ -1860,10 +1903,10 @@ struct Mk5Window::Impl {
         crt_integer_vertical=crt.enabled()&&std::fmod(area.height,float(image_height))==0;
         bool stage_painted=false;
         if(stage_gpu_shown){
-            const bool made=stage_gpu->Resize(std::max(1u,unsigned(area.width+.5f)),std::max(1u,unsigned(area.height+.5f)));
+            if(source_changed){stage_gpu_us=stage_gpu->Microseconds();if(stage_gpu_guarded&&stage_gpu_us)stage_ladder.Judge(stage_gpu_us);stage_gpu_rung=mk5stagegpu::kRungs[stage_ladder.rung];}
+            const bool made=stage_gpu->Resize(std::max(1u,unsigned(area.width+.5f)),std::max(1u,unsigned(area.height+.5f)),stage_gpu_rung);
             if(made)set_srv(kStageGpuSrv,stage_gpu->Output(),DXGI_FORMAT_R8G8B8A8_UNORM);
             if(source_changed||made){
-                stage_gpu_us=stage_gpu->Microseconds();if(stage_gpu_guarded&&stage_gpu_us)stage_guard.Judge(stage_gpu_us>mk5stagegpu::kLateUs);
                 stage_painted=true;stage_gpu->Draw(commands.Get(),staged.fighters.dressing.stage,stage_texture.Get(),large_shown?large_texture.Get():nullptr);
                 commands->SetPipelineState(pipeline.Get());commands->SetGraphicsRootSignature(root.Get());commands->OMSetRenderTargets(1,&rtv,FALSE,nullptr);
             }
@@ -1909,7 +1952,7 @@ struct Mk5Window::Impl {
         if(stage_painted)stage_gpu->Finish(commands.Get());
         LARGE_INTEGER draw_before{},draw_after{};
         if(validate_graphics)QueryPerformanceCounter(&draw_before);
-        checked(commands->Close(),"D3D12 command close");ID3D12CommandList* list=commands.Get();in_flight=true;++fence_value;queue->ExecuteCommandLists(1,&list);checked(queue->Signal(fence.Get(),fence_value),"D3D12 queue fence signal");
+        checked(commands->Close(),"D3D12 command close");ID3D12CommandList* list=commands.Get();in_flight=true;++fence_value;paint_queue->ExecuteCommandLists(1,&list);checked(paint_queue->Signal(fence.Get(),fence_value),"D3D12 queue fence signal");
         // Queue Present as soon as the GPU has work. Wait before reusing the allocator or upload buffers.
         if(validate_graphics){
             wait_gpu();QueryPerformanceCounter(&draw_after);
@@ -1932,14 +1975,32 @@ struct Mk5Window::Impl {
             if(pieces_shown&&cycled_shown)++cycle_validation_frames;
             if(!stage_scaled)plain_validated=true;
         }
+        if(scenery_scaled&&source_changed)++stage_frames;
+        if(fighters_scaled&&source_changed)++fighter_frames;
+        if(large_shown&&source_changed)++large_frames;
+        if(ahead){painting=int(back);checked(fence->SetEventOnCompletion(fence_value,wake),"D3D12 painted event");}
+        else present(repeat);
+    }
+    // The newest finished picture on the screen (ahead): a copy, which goes before what is being painted.
+    void show(){
+        end_loading();
+        if(!shown_done(5000)){checked(device->GetDeviceRemovedReason(),"D3D12 device removed");throw std::runtime_error("D3D12 show fence timed out after 5 seconds");}
+        checked(show_allocator->Reset(),"D3D12 show allocator reset");checked(show_commands->Reset(show_allocator.Get(),nullptr),"D3D12 show list reset");
+        auto* from=pictures[size_t(picture)].Get();auto* to=targets[swap->GetCurrentBackBufferIndex()].Get();
+        const auto turn=[&](ID3D12Resource* r,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b){mk5sfx::barrier(show_commands.Get(),r,a,b);};
+        turn(from,D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_COPY_SOURCE);turn(to,D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_COPY_DEST);
+        show_commands->CopyResource(to,from);
+        turn(from,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_PRESENT);turn(to,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PRESENT);
+        checked(show_commands->Close(),"D3D12 show list close");ID3D12CommandList* list=show_commands.Get();queue->ExecuteCommandLists(1,&list);
+        picture_shown[size_t(picture)]=++show_value;checked(queue->Signal(show_fence.Get(),show_value),"D3D12 show fence signal");
+        present(!picture_new);if(!repaint)picture_new=false;
+    }
+    void present(bool repeat){
         const bool adaptive=sync_mode!=0&&tearing&&!exclusive;
         const auto before=GetTickCount64();HRESULT hr=swap->Present(adaptive?0:1,adaptive?DXGI_PRESENT_ALLOW_TEARING:0);last_present_result=uint32_t(hr);
         max_present_ms=std::max<uint64_t>(max_present_ms.load(),GetTickCount64()-before);
         if(hr==DXGI_STATUS_OCCLUDED){++occluded_presents;occluded_retry=GetTickCount64()+kOccludedRetryMs;repaint=true;return;}
         checked(hr,"DXGI Present");++displayed;if(repeat)++repeats;
-        if(scenery_scaled&&source_changed)++stage_frames;
-        if(fighters_scaled&&source_changed)++fighter_frames;
-        if(large_shown&&source_changed)++large_frames;
         repaint=false;occluded_retry=0;
         DXGI_FRAME_STATISTICS refresh{};const bool counted=displayed>=60&&SUCCEEDED(swap->GetFrameStatistics(&refresh))&&refresh.SyncRefreshCount;
         LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(stats_mutex);if(displayed>=60)display_timing.observe(stamp.QuadPart,frequency);
@@ -1989,14 +2050,24 @@ struct Mk5Window::Impl {
                         // Never block the producer on DXGI. Acquire a present slot
                         // before taking the newest mailbox frame, not after it.
                         if(!present_slot)present_slot=WaitForSingleObject(frame_ready,0)==WAIT_OBJECT_0;
-                        if(present_slot&&(!high_refresh||due||!texture||repaint)){bool fresh=upload();if(texture&&(fresh||repaint||due)){draw(!fresh&&due);present_slot=false;}}
+                        if(ahead){
+                            if(painting>=0&&fence->GetCompletedValue()>=fence_value){picture=painting;painting=-1;picture_new=true;}
+                            const bool shown=present_slot&&picture>=0&&(due||repaint);
+                            if(shown){show();present_slot=false;QueryPerformanceCounter(&now);}
+                            // The next frame is taken when it does not hold a refresh that is about to come; after one, always.
+                            if(painting<0&&(shown||!texture||picture<0||LONGLONG(repeat_clock.next)-now.QuadPart>paint_cost)){
+                                const bool fresh=upload();
+                                if(texture&&(fresh||picture<0)){draw(false);LARGE_INTEGER end{};QueryPerformanceCounter(&end);paint_cost=end.QuadPart-now.QuadPart;}
+                            }
+                        }
+                        else if(present_slot&&(!high_refresh||due||!texture||repaint)){bool fresh=upload();if(texture&&(fresh||repaint||due)){draw(!fresh&&due);present_slot=false;}}
                     }
                 }
                 const auto now=GetTickCount64();
                 const DWORD cooldown=occluded_retry>now?DWORD(occluded_retry-now):0;
                 const bool visible=!leave_exclusive&&!IsIconic(hwnd.load())&&!cooldown;
                 const bool wait_slot=visible&&!present_slot;
-                const bool wait_refresh=visible&&present_slot&&high_refresh&&texture;
+                const bool wait_refresh=visible&&present_slot&&high_refresh&&texture&&(!ahead||picture>=0);
                 if(wait_refresh){
                     LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);
                     arm_pace_timer(refresh_timer,LONGLONG(repeat_clock.next)-stamp.QuadPart,frequency);
@@ -2177,7 +2248,7 @@ std::string Mk5Window::presentation_json(bool live)const{
     std::lock_guard<std::mutex> lock(impl->stats_mutex);
     std::ostringstream s;s<<"{\"renderer\":\"D3D12-DXGI-flip\",\"vsync\":"<<((impl->sync_mode==0||!impl->tearing||impl->exclusive)?"true":"false")<<",\"sync_requested\":"<<impl->sync_mode<<",\"tearing_supported\":"<<(impl->tearing?"true":"false")<<",\"vrr_driver_monitor_verified\":false,\"fullscreen_start\":"<<(impl->fullscreen?"true":"false")<<",\"bezel\":"<<(impl->bezel?"true":"false")<<",\"color_mode\":"<<impl->color_mode<<",\"brightness\":"<<impl->brightness<<",\"gamepads_connected\":"<<impl->controller_count<<",\"gamepad_poll_ms\":4,\"native_frame_ms\":18.27925,\"high_refresh\":"<<(impl->high_refresh?"true":"false")<<",\"run_ahead\":\""<<(!impl->controls.runAhead?"off":impl->ahead_stopped?"stopped":"on")<<"\""<<",\"fighters_8x_guard\":\""<<(!impl->large_store?std::string("off"):std::array<const char*,4>{"on","testing@","stopped@","restored@"}[impl->guard]+(impl->guard?std::to_string(impl->guard_at):std::string()))<<"\""<<",\"audio_reserve_percent\":"<<mk5audio::output_reserve_percent.load()<<",\"repeated_frames\":"<<impl->repeats<<",\"producer_intervals\":"<<impl->producer_timing.json()<<",\"producer_work_ms\":"<<impl->work_timing.json()<<",\"late_frames\":"<<impl->late_frames<<",\"present_call_intervals\":"<<impl->display_timing.json()<<",\"ui_thread_isolated\":true,\"exclusive\":"<<(impl->exclusive?"true":"false")
       <<",\"submitted_frames\":"<<impl->frames<<",\"displayed_frames\":"<<impl->displayed<<",\"coalesced_host_frames\":"<<impl->coalesced
-      <<",\"stage_gpu_us\":"<<impl->stage_gpu_us<<",\"stage_gpu_slow\":"<<int(mk5stage::gpu_slow)<<",\"frame_queue_limit\":"<<impl->frame_queue_limit
+      <<",\"stage_gpu_us\":"<<impl->stage_gpu_us<<",\"stage_gpu_scale\":"<<impl->stage_gpu_rung<<",\"stage_gpu_slow\":"<<int(mk5stage::gpu_slow)<<",\"frame_queue_limit\":"<<impl->frame_queue_limit
       <<",\"frame_preparation_ms\":"<<impl->prepare_timing.json()
       <<",\"mode_transitions\":"<<impl->toggles<<",\"mode_errors\":"<<impl->mode_errors<<",\"last_mode_hresult\":"<<impl->last_mode_error
       <<",\"occluded_present_attempts\":"<<impl->occluded_presents<<",\"last_present_hresult\":"<<impl->last_present_result<<",\"max_present_ms\":"<<impl->max_present_ms

@@ -104,16 +104,17 @@ inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned 
 
 // The parts of a tile with a pixel: runs of cells of 64, a run the row above has too made one box with it. An ice burst's
 // tile is 4 million pixels, nearly all empty; sent whole it took the memory from the game's thread (20/12/2026: 18.4 ms a
-// frame against 15.3 without the 8x fighters).
-inline void DrawnBoxes(LargeTile& tile){
-    constexpr unsigned cell=64;
+// frame against 15.3 without the 8x fighters). maybe: a byte a cell, 0 for one known to be empty; none: every cell is looked at.
+inline constexpr unsigned kDrawnCell=64;
+inline void DrawnBoxes(LargeTile& tile,const std::vector<uint8_t>& maybe={}){
+    constexpr unsigned cell=kDrawnCell;const unsigned across=(tile.width+cell-1)/cell;
     tile.drawn.clear();
     for(unsigned top=0;top<tile.height;top+=cell){
         const unsigned bottom=std::min(top+cell,tile.height);
         const auto before=tile.drawn.size();int from=-1;
         for(unsigned left=0;left<tile.width+cell;left+=cell){
             uint32_t any=0;
-            if(left<tile.width)for(unsigned y=top;y<bottom&&!any;++y){
+            if(left<tile.width&&(maybe.empty()||maybe[size_t(top/cell)*across+left/cell]))for(unsigned y=top;y<bottom&&!any;++y){
                 const auto* p=tile.pixels.data()+size_t(y)*tile.width;
                 for(unsigned x=left,end=std::min(left+cell,tile.width);x<end;++x)any|=p[x];
             }
@@ -124,6 +125,27 @@ inline void DrawnBoxes(LargeTile& tile){
             if(above!=tile.drawn.begin()+ptrdiff_t(before))above->bottom=run.bottom;else tile.drawn.push_back(run);
         }
     }
+}
+
+// SceneBase4x and the fighters over it, into a tile kept from frame to frame: only the cells drawn last time are emptied and only
+// those with something in them written and looked at (the whole 4x frame is 8.7 MB, nearly all of it empty).
+inline void SceneOver4x(const mk5stage::StagePass& stage,const std::vector<uint32_t>& colours,unsigned width,unsigned height,const FighterFrame* fighters,const std::vector<uint8_t>& large,LargeTile& tile){
+    constexpr unsigned scale=mk5stage::scale,step=kDrawnCell/scale;if(stage.kinds.size()!=size_t(width)*height||colours.size()!=stage.kinds.size())throw std::logic_error("MK5 stage pass geometry");
+    if(tile.width!=width*scale||tile.height!=height*scale||tile.pixels.size()!=stage.kinds.size()*scale*scale){tile.width=width*scale;tile.height=height*scale;tile.pixels.assign(stage.kinds.size()*scale*scale,0);}
+    else for(const auto& b:tile.drawn)for(int y=b.top;y<b.bottom;++y)std::fill_n(tile.pixels.data()+size_t(y)*tile.width+b.left,b.right-b.left,0u);
+    const unsigned across=(width+step-1)/step,down=(height+step-1)/step;std::vector<uint8_t> maybe(size_t(across)*down,0);
+    for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x){
+        const size_t i=size_t(y)*width+x;if(!(stage.kinds[i]&mk5stage::kStageFront))continue;
+        maybe[size_t(y/step)*across+x/step]=1;for(unsigned row=0;row<scale;++row)std::fill_n(tile.pixels.data()+(size_t(y)*scale+row)*tile.width+x*scale,scale,0x01000000u|(colours[i]&0xffffff));
+    }
+    if(fighters){
+        for(size_t k=0;k<fighters->layers.size();++k)if(k>=large.size()||!large[k]){
+            const auto& l=fighters->layers[k];const int m=l.smooth?fighter_margin:0,right=std::min(int(width),l.x+int(l.width)+m),bottom=std::min(int(height),l.y+int(l.height)+m);
+            for(int y=std::max(0,l.y-m)/int(step);y*int(step)<bottom;++y)for(int x=std::max(0,l.x-m)/int(step);x*int(step)<right;++x)maybe[size_t(y)*across+unsigned(x)]=1;
+        }
+        ComposeFighters4x(tile.pixels,width,height,fighters->layers,fighters->opaque_order,large,true);
+    }
+    DrawnBoxes(tile,maybe);
 }
 
 // Brings a picture of the 8x frame that holds the boxes `shown` and nothing else to these tiles. row(x,y): its pixel's

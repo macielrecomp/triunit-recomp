@@ -6,6 +6,7 @@
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_stage_gpu_shader.hpp"
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -30,7 +31,12 @@ Texture2D<uint> tKind:register(t9);
 int2 at(int2 p){return clamp(p,int2(0,0),int2(SZ)-1);}
 uint slot(int2 p){uint k=tKind.Load(int3(at(p),0))&15;return (uKinds[k>>3]>>((k&7)*4))&15;}
 struct Prep{float4 a:SV_Target0,b:SV_Target1,c:SV_Target2,d:SV_Target3;};
-Prep Masks(float4 sp:SV_Position){float2 p=sp.xy/4-.5;int2 b=int2(floor(p));float m[11];[unroll]for(int i=0;i<11;++i)m[i]=0;float shade=0,sum=0,ws=0;float3 col=0,near_=0;float best=1e9;
+Prep Masks(float4 sp:SV_Position){float2 p=sp.xy*SZ/res-.5;int2 b=int2(floor(p));
+    // One kind all round (most of the frame): what the sums below give, without them
+    uint every=47,any_=0;[loop]for(int v=-2;v<=3;++v)[loop]for(int u=-2;u<=3;++u){uint k=tKind.Load(int3(at(b+int2(u,v)),0))&47;every&=k;any_|=k;}
+    [branch]if(every==any_){uint s=slot(b);Prep o;float3 c=0;if(s!=0){float2 f=p-b;float3 l=tAlb.Load(int3(at(b),0)).rgb,r=tAlb.Load(int3(at(b+int2(1,0)),0)).rgb,x=tAlb.Load(int3(at(b+int2(0,1)),0)).rgb,y=tAlb.Load(int3(at(b+int2(1,1)),0)).rgb;c=lerp(lerp(l,r,f.x),lerp(x,y,f.x),f.y)/max(uLight,.05);}
+        o.a=float4(sat(c),s==9);o.b=float4(s==0,s==1,s==2,s==3);o.c=float4(s==4,s==5,s==6,s==7);o.d=float4(s==8,(any_&32)!=0,0,0);return o;}
+    float m[11];[unroll]for(int i=0;i<11;++i)m[i]=0;float shade=0,sum=0,ws=0;float3 col=0,near_=0;float best=1e9;
     [loop]for(int y=-2;y<=3;++y)[loop]for(int x=-2;x<=3;++x){int2 q=b+int2(x,y);float2 d=float2(q)-p;float w=exp(-dot(d,d)/(2*.71*.71));uint raw=tKind.Load(int3(at(q),0));uint s=slot(q);sum+=w;
         [unroll]for(uint i=0;i<11;++i)m[i]+=s==i?w:0;shade+=(raw&32)?w:0;
         if(s!=0){float3 c=tAlb.Load(int3(at(q),0)).rgb;float2 t=sat(1-abs(d));float v=t.x*t.y;col+=c*v;ws+=v;float r=dot(d,d);if(r<best){best=r;near_=c;}}}
@@ -42,12 +48,12 @@ Prep Down4(float4 sp:SV_Position){float2 u=sp.xy/res;Prep o;o.a=tAlb.SampleLevel
 float4 Down(float4 sp:SV_Position):SV_Target{return tAlb.SampleLevel(S,sp.xy/res,0);}
 )HLSL";
 // The passes' constants (cbuffer U) but the first two, a pass's own: its target's size.
-inline constexpr unsigned kConstants=21;
-inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large){
+inline constexpr unsigned kConstants=22;
+inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.fade;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
     c[11]=kStage[s.arena].floor[0];c[12]=s.strike;c[13]=float(s.bolt);c[14]=float(s.shape);c[15]=float(s.fall);
-    const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;}   // the scroll of row y: [16] + [17] y
+    const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);}   // the scroll of row y: [16] + [17] y
 // A shadow is the scene's own (the record names its pixels; a fixed one is a sign's letters): its fighter's layer leaves it out.
 inline void TakeShadows(mk5stage::StagePass& stage,std::vector<uint64_t>& opaque_order,const mk5draw::Frame& f){
     if(f.serial&&f.writer.size()==stage.kinds.size())for(size_t i=0;i<f.writer.size();++i)
@@ -65,6 +71,26 @@ struct Guard{
 };
 constexpr unsigned GuardAt(unsigned every){Guard g;for(unsigned n=1;n<=1000;++n)if(g.Frame(n%every==0))return n;return 0;}   // late one frame in `every`
 static_assert(GuardAt(1)==kLateFrames&&!GuardAt(2)&&!GuardAt(3));
+// Before the guard, a weak GPU paints the stage's own passes smaller (rung: the masks', the scene's and the picture's size, of
+// the full one), the fighters and the HUD as sharp as before. Ten late frames beyond those in time: down to the rung whose
+// pixels fit in kAimUs; 300 in a row that would fit there one rung up (5.5 s): back up. A GPU never late stays at the full size.
+inline constexpr float kRungs[]={1,.75f,.5625f,.42f};inline constexpr unsigned kLastRung=unsigned(std::size(kRungs))-1,kAimUs=10000,kStepFrames=10,kCalmFrames=300;
+inline unsigned Rung(unsigned size,float rung){return std::max(1u,unsigned(float(size)*rung+.5f));}
+struct Ladder{
+    unsigned rung=0,late=0,calm=0,least=0;Guard guard;   // least: the fastest of the late frames counted
+    constexpr float At(unsigned us,unsigned to)const{const float r=kRungs[to]/kRungs[rung];return float(us)*r*r;}
+    constexpr void Frame(unsigned us){
+        if(us>kLateUs){calm=0;if(rung==kLastRung)return;least=late?std::min(least,us):us;if(++late<kStepFrames)return;
+            unsigned to=rung+1;while(to<kLastRung&&At(least,to)>kAimUs)++to;rung=to;late=0;return;}
+        if(late)--late;
+        if(!rung||At(us,rung-1)>kAimUs)calm=0;else if(++calm>=kCalmFrames){--rung;calm=0;}
+    }
+    void Judge(unsigned us){if(rung==kLastRung)guard.Judge(us>kLateUs);Frame(us);}
+};
+// The rung after n frames of a GPU that needs `full` us at the full size, `fixed` of them whatever the size.
+constexpr unsigned LadderAt(unsigned full,unsigned fixed,unsigned n,Ladder l={}){for(;n;--n){const float r=kRungs[l.rung];l.Frame(fixed+unsigned(float(full-fixed)*r*r));}return l.rung;}
+static_assert(LadderAt(14900,0,3000)==0&&LadderAt(16000,3000,3000)==1&&LadderAt(30000,3000,11)==2&&LadderAt(30000,3000,3000)==2&&LadderAt(90000,3000,11)==3&&LadderAt(90000,3000,3000)==3);
+static_assert(LadderAt(5000,1000,3*kCalmFrames,{kLastRung,0,0,0,{}})==0);   // the GPU is free again
 #ifdef _WIN32
 using Microsoft::WRL::ComPtr;using mk5sfx::barrier;using mk5sfx::buffer;
 inline void check(HRESULT hr){if(FAILED(hr))throw std::runtime_error("MK5 stage GPU failure: "+std::to_string(uint32_t(hr)));}
@@ -76,7 +102,7 @@ class Pipeline{
     ComPtr<ID3D12PipelineState> lattice_,masks_,actors_,down4_,down_hdr_,down_;
     struct Shaders{ComPtr<ID3D12PipelineState> scene,floor,post;};std::array<Shaders,kStages+1> stage_;std::atomic<uint32_t> ready_{0};
     std::vector<std::thread> makers_;std::atomic<bool> stop_{false};
-    Image lat_,prep_[4],fig_,a_,b_,out_;ComPtr<ID3D12Resource> colours_,kinds_,upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT colour_at_{},kind_at_{};bool fresh_=true,pending_=false;
+    Image lat_,prep_[4],fig_,a_,b_,out_;ComPtr<ID3D12Resource> colours_,kinds_,upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT colour_at_{},kind_at_{};bool fresh_=true,pending_=false;unsigned w_=0,h_=0;float rung_=1;
     float constants_[kConstants]{};ComPtr<ID3D12QueryHeap> clock_;ComPtr<ID3D12Resource> clocked_;UINT64 frequency_=0;bool timed_=false;
     static std::string Text(const char* stage){return std::string(kLib)+kGround+kPrep+(stage?std::string(stage)+kPasses:std::string());}
     ComPtr<ID3D12PipelineState> Make(const std::string& text,const char* entry,std::initializer_list<DXGI_FORMAT> formats){
@@ -146,14 +172,16 @@ public:
         unsigned char* to=nullptr;D3D12_RANGE none{};check(upload_->Map(0,&none,reinterpret_cast<void**>(&to)));
         for(unsigned y=0;y<kHeight;++y){std::memcpy(to+colour_at_.Offset+size_t(y)*colour_at_.Footprint.RowPitch,s.colours.data()+size_t(y)*width_,width_*4);std::memcpy(to+kind_at_.Offset+size_t(y)*kind_at_.Footprint.RowPitch,s.kinds.data()+size_t(y)*width_,width_);}
         upload_->Unmap(0,nullptr);pending_=true;}
-    // The picture's size: true when the output is a new resource (its view must be made again).
-    bool Resize(unsigned w,unsigned h){
-        if(out_.at&&out_.width==w&&out_.height==h)return false;// the scene no finer than its masks: Post brings it to the screen's size
-        const unsigned ph=std::min(h,kHeight*4),pw=ph==h?w:std::max(1u,w*ph/h);unsigned mips=1;while(mips<9&&(std::max(pw,ph)>>mips))++mips;
+    // The picture's size on the screen and the ladder's rung: true when the output is a new resource (its view must be made again).
+    bool Resize(unsigned w,unsigned h,float rung){
+        if(out_.at&&w_==w&&h_==h&&rung_==rung)return false;
+        if(rung_!=rung)for(auto& i:prep_)Target(i,Rung(width_*4,rung),Rung(kHeight*4,rung),6,DXGI_FORMAT_R8G8B8A8_UNORM);
+        w_=w;h_=h;rung_=rung;w=Rung(w,rung);h=Rung(h,rung);   // the scene no finer than its masks: Post brings it to the output's size
+        const unsigned ph=std::min(h,prep_[0].height),pw=ph==h?w:std::max(1u,w*ph/h);unsigned mips=1;while(mips<9&&(std::max(pw,ph)>>mips))++mips;
         Target(a_,pw,ph,mips,DXGI_FORMAT_R16G16B16A16_FLOAT);Target(b_,pw,ph,mips,DXGI_FORMAT_R16G16B16A16_FLOAT);Target(out_,w,h,1,DXGI_FORMAT_R8G8B8A8_UNORM);return true;}
     // actors: the 4x picture with coverage in its alpha (scene_base); large: the 8x fighters, or nullptr.
     void Draw(ID3D12GraphicsCommandList* c,const mk5stage::StagePass& s,ID3D12Resource* actors,ID3D12Resource* large){
-        c->EndQuery(clock_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);table_=0;const auto& st=stage_[s.arena];Constants(constants_,s,width_,actors!=nullptr,large!=nullptr);
+        c->EndQuery(clock_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);table_=0;const auto& st=stage_[s.arena];Constants(constants_,s,width_,actors!=nullptr,large!=nullptr,rung_);
         ID3D12DescriptorHeap* heap=srv_.Get();c->SetDescriptorHeaps(1,&heap);c->SetGraphicsRootSignature(root_.Get());c->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         if(fresh_){Pass(c,lattice_.Get(),{&lat_},0,{});fresh_=false;}
         if(pending_){pending_=false;const auto copy=[&](ID3D12Resource* to,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& from){barrier(c,to,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
