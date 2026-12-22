@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -348,8 +349,19 @@ inline void DrawSconces4x(std::vector<uint32_t>& image,unsigned width,unsigned h
             if(part>0)pixel=Over(pixel,texel,s.light,part);
         }});}
 }
+// A stage the window paints on the GPU (mk5_stage_gpu.hpp), arena 0: none. Per frame pixel the scenery's own arcade colour
+// and its kind (mk5art::Kind), under a fighter too; kStageFront: something that is neither scenery nor a fighter's layer
+// shows there (the HUD, blood); kStageShadow: a fighter's shadow lies on it.
+inline constexpr uint8_t kStageFront=0x10,kStageShadow=0x20;
+struct StagePass { unsigned arena=0;int world=0,wall=0;uint32_t tick=0;float fade=1,light=1;int fall=0,bolt=0;uint32_t shape=0;float strike=0;std::vector<uint32_t> colours;std::vector<uint8_t> kinds;
+                   explicit operator bool()const{return arena!=0;} };   // world: the world column of the wide frame's column 0 (in 4:3 too); wall: the back wall's scroll there; fall: how far
+                   // the view is moved down; strike: the Pit's lightning now, its column and shape
+// gpu_width: the columns of the frames the game's window may paint so (MK1 Remastered's: 534, or 400 in 4:3; set before the window opens; 0: none). gpu_stages: those it
+// is ready for (bit arena - 1); the others, and all before that, the CPU's passes draw.
+// gpu_slow: this machine's GPU does not keep up with them (mk5stagegpu::Guard): the CPU's passes draw them all from then on.
+inline unsigned gpu_width=0;inline std::atomic<uint32_t> gpu_stages{0};inline std::atomic<bool> gpu_slow{false};
 // What a stage draws over its 4x scenery, under the fighters.
-struct Dressing { RainFall rain;std::vector<Sconce> sconces; };
+struct Dressing { RainFall rain;std::vector<Sconce> sconces;StagePass stage; };
 inline void DrawDressing4x(std::vector<uint32_t>& image,unsigned width,unsigned height,const Dressing& dressing){
     DrawSconces4x(image,width,height,dressing.sconces);DrawRain4x(image,width,height,dressing.rain);
 }

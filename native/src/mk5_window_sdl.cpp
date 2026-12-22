@@ -13,6 +13,8 @@
 // composed into tiles of an 8x texture of the frame, with mk5_window.cpp's guard for a session that runs late.
 // The TV frame is the one drawn in code or the user's own picture (MK1_BEZEL_IMAGE, mk5_user_bezel.hpp); a picture that
 // cannot be used leaves the drawn frame, and the log says why (on Windows the game stops).
+// The MK1 stages painted on the GPU (mk5_stage_gpu.hpp): paint_stage makes the passes of that header's Pipeline, from the
+// shaders tools/window/shaders.py builds of its texts; the CPU's passes draw a stage whose shaders are not there.
 // HDR (MK1_HDR) is macOS's EDR: the frame drawn into a BGRA8 scene, then mk5_hdr.hpp's pass (tools/window/shaders.py edr)
 // into an extended linear swap chain, with the ARCADE curve, the highlights and the emissive masks of Windows; paper white
 // is the system's SDR white (1) and the peak its headroom now, so MK1_HDR_PAPER_WHITE and MK1_HDR_PEAK are not used here.
@@ -31,14 +33,17 @@
 #include "mk5_sdl_input.hpp"
 #include "mk5_smaa_shader.hpp"   // SMAA's area and search tables (the upstream LUTs)
 #include "mk5_stage_bicubic.hpp"
+#include "mk5_stage_gpu.hpp"
 #include "mk5_timing.hpp"
 #include "mk5_user_bezel.hpp"
 #include "mk5_video.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,6 +55,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <mutex>
 #include <thread>
 #include <unordered_set>
 
@@ -85,7 +91,7 @@ std::string env(const char* name){const char* v=std::getenv(name);return v?std::
 // The presentation settings of mk5_window.cpp (Impl::settings), read and checked as there.
 struct Look {
     mk5video::Sampling filter=mk5video::Sampling::nearest;unsigned scale_mode=0,scalefx=0,cas=0,bilateral=0;
-    mk5crt::Settings crt;bool bezel=true,fill=false,smaa=false;std::string bezel_image;int color_mode=0,brightness=100,hdr_mode=0;unsigned highlights=0;
+    mk5crt::Settings crt;bool bezel=true,fill=false,smaa=false;std::string bezel_image;bool painted=false;int color_mode=0,brightness=100,hdr_mode=0;unsigned highlights=0;
     void load(){
         const auto sampling=env("MK1_FILTER");const auto& names=mk5video::sampling_names;
         const auto found=std::find(names.begin(),names.end(),sampling);
@@ -117,7 +123,8 @@ struct Look {
     unsigned prefilter_passes()const{return unsigned(bilateral!=0)+unsigned(cas!=0);}
     bool chain()const{return scalefx||smaa||prefilter_passes();}
     // mk5_window.cpp's decode_phosphor: once a pass sits before it or the sampler filters, Phosphor decodes in the shader.
-    bool decode_phosphor()const{return crt.phosphor()&&(chain()||filter!=mk5video::Sampling::nearest);}
+    // Here also where a stage may be painted on the GPU (painted): its passes read the 4x picture as it is, not through sRGB.
+    bool decode_phosphor()const{return crt.phosphor()&&(chain()||painted||filter!=mk5video::Sampling::nearest);}
 };
 // generated/tools/game-shaders (tools/window/shaders.py) above the game's executable: the release and a checkout keep
 // the games under build/native or generated/<game>. MK5_GAME_SHADERS names another folder (work on the shaders).
@@ -166,8 +173,9 @@ struct Mk5Window::Impl {
     mk5timing::Stats producer_timing,work_timing;
     mk5training::History history;std::vector<uint32_t> overlay;
     std::array<unsigned,4> viewport{};
-    // The presentation pass (empty `shaders`: the nearest blit). The 7 textures of mk5crt::shader: the frame, then the
-    // Remastered ones (4x stage, 8x fighters, writers, places, atlas, shadows), here 1x1 stand-ins its flags never read.
+    // The presentation pass (empty `shaders`: the nearest blit). The 8 textures of mk5crt::shader: the frame, then the
+    // Remastered ones (4x stage, 8x fighters, writers, places, atlas, shadows, the stage painted on the GPU), here 1x1
+    // stand-ins its flags never read.
     Look look;std::filesystem::path shaders;std::string shader_error;
     SDL_GPUGraphicsPipeline *main_pipeline=nullptr,*overlay_pipeline=nullptr,*bezel_pipeline=nullptr;SDL_GPUSampler* linear=nullptr;
     SDL_GPUTexture *overlay_texture=nullptr,*bezel_texture=nullptr;std::array<SDL_GPUTexture*,6> standins{};bool standins_ready=false;
@@ -203,9 +211,24 @@ struct Mk5Window::Impl {
     struct LargeCopy{Uint32 offset;Box box;};std::vector<LargeCopy> large_copies;
     unsigned guard=0,guard_late=0;uint64_t guard_at=0,late_next=0;std::array<uint64_t,8> late_at{};bool large_stopped=false;
     uint64_t large_frames=0;
+    mk5presentation::FighterFrame held;mk5draw::Frame held_draws;   // Present's copies: prepare takes a frame apart
     // HDR (macOS EDR): the scene (BGRA8, the output's size) the passes draw into, the EDR pass, the emissive mask (R8, the
     // frame's size, ARCADE only). hdr_state: 0 off, 1 on, 2 no HDR display (auto), 3 no extended linear swap chain.
-    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false,large=false;};   // what prepare() made of a frame
+    struct Shown{const std::vector<uint32_t>* image=nullptr;bool stage=false,fighters=false,pieces=false,large=false,painted=false;};   // what prepare() made of a frame
+    // The MK1 stages painted on the GPU (mk5_stage_gpu.hpp Pipeline): each stage's three pipelines, made on a thread of their
+    // own from the session's start (ready: bit arena - 1), the passes' images, and the frame's pass.
+    struct StageGpu{
+        SDL_GPUGraphicsPipeline *lattice=nullptr,*masks=nullptr,*actors=nullptr;std::array<std::array<SDL_GPUGraphicsPipeline*,3>,mk5stagegpu::kStages+1> stage{};
+        std::thread maker;std::atomic<uint32_t> ready{0};std::atomic<bool> stop{false};
+        SDL_GPUTexture *noise=nullptr,*figures=nullptr,*scene=nullptr,*floor=nullptr,*out=nullptr,*colours=nullptr,*kinds=nullptr;std::array<SDL_GPUTexture*,4> prep{};
+        SDL_GPUSampler *clamp=nullptr,*wrap=nullptr;SDL_GPUTransferBuffer* upload=nullptr;
+        unsigned width=0,height=0,pw=0,ph=0;bool noise_ready=false,due=false;uint64_t frames=0;   // due: the pass is not in `out` yet
+        mk5stage::StagePass pass;
+        // The guard's verdict (mk5stagegpu::Guard): SDL has no GPU clock, so a thread looks at the fence of a painted frame's work,
+        // submitted apart from the pass over the window's image (which may wait for the display). `lock` holds `sent`.
+        std::thread watch;std::mutex lock;std::condition_variable wake;SDL_GPUFence* sent=nullptr;
+    };
+    std::unique_ptr<StageGpu> stage_gpu;std::string stage_shot;   // MK1_STAGE_SHOT, as mk5_window.cpp's (SDR; rows in the swap chain's format)
     // MK1_HIGH_REFRESH: the frame last drawn (its textures stay) and the display's cadence; repeats: presents of it again.
     struct Last{SDL_GPUTexture* input=nullptr;Shown shown;unsigned w=0,h=0;bool over=false,lit=false,valid=false;} last;
     bool high_refresh=false;unsigned display_hz=0;mk5timing::Cadence repeat_clock;uint64_t repeats=0,repeat_misses=0;
@@ -249,7 +272,11 @@ struct Mk5Window::Impl {
         // window's size, here too: before the audio starts.
         try{
             shaders=shader_folder();if(shaders.empty())throw std::runtime_error("generated/tools/game-shaders not found");
-            make_pipelines();
+            // Not on Mesa's software Vulkan (llvmpipe: no GPU driver, a virtual machine), unless asked: it can take minutes to
+            // compile one of the stages' shaders.
+            const std::string asked=env("MK1_STAGE_GPU"),gpu=SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device),SDL_PROP_GPU_DEVICE_NAME_STRING,"");
+            look.painted=mk5stage::gpu_width&&asked!="0"&&(asked=="1"||gpu.find("llvmpipe")==std::string::npos);
+            make_pipelines();if(look.painted)make_stage_gpu(asked!="1");
             if(look.bezel){int pw=0,ph=0;SDL_GetWindowSizeInPixels(window,&pw,&ph);prepare_bezel(unsigned(std::max(1,pw)),unsigned(std::max(1,ph)));}
         }catch(const std::exception& error){release_shaded();shaders.clear();shader_error=error.what();
             for(char& ch:shader_error)if(ch=='"'||ch=='\\'||static_cast<unsigned char>(ch)<0x20)ch='\'';}   // into presentation_json as it is
@@ -269,7 +296,7 @@ struct Mk5Window::Impl {
             std::array<uint32_t,256> linear_of{};for(unsigned v=0;v<256;++v)linear_of[v]=uint32_t(std::lround(255*std::pow(v/255.0,2.2)));
             for(auto& v:canvas)v=0xff000000u|(linear_of[(v>>16)&255]<<16)|(linear_of[(v>>8)&255]<<8)|linear_of[v&255];
         }
-        try{draw(canvas,unsigned(vw),unsigned(vh),{},{},{});}catch(const std::exception&){}
+        try{draw(canvas,unsigned(vw),unsigned(vh),{},held,{},held_draws);}catch(const std::exception&){}
         displayed=coalesced=0;   // no game frame
     }
     SDL_GPUShader* shader(const std::string& name,SDL_GPUShaderStage stage,unsigned samplers,unsigned uniforms,const char* entry=nullptr){
@@ -286,27 +313,28 @@ struct Mk5Window::Impl {
         if(!made)throw std::runtime_error("game shader "+name+": "+SDL_GetError());
         return made;
     }
-    SDL_GPUGraphicsPipeline* pipeline(SDL_GPUShader* vs,SDL_GPUShader* ps,bool blend,SDL_GPUTextureFormat target=SDL_GPU_TEXTUREFORMAT_INVALID){
-        SDL_GPUColorTargetDescription color{};color.format=target!=SDL_GPU_TEXTUREFORMAT_INVALID?target:SDL_GetGPUSwapchainTextureFormat(device,window);
+    SDL_GPUGraphicsPipeline* pipeline(SDL_GPUShader* vs,SDL_GPUShader* ps,bool blend,SDL_GPUTextureFormat target=SDL_GPU_TEXTUREFORMAT_INVALID,unsigned targets=1){
+        std::array<SDL_GPUColorTargetDescription,4> colors{};auto& color=colors[0];color.format=target!=SDL_GPU_TEXTUREFORMAT_INVALID?target:SDL_GetGPUSwapchainTextureFormat(device,window);
         if(blend){auto& b=color.blend_state;b.enable_blend=true;b.color_blend_op=b.alpha_blend_op=SDL_GPU_BLENDOP_ADD;
-            b.src_color_blendfactor=b.src_alpha_blendfactor=SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-            b.dst_color_blendfactor=b.dst_alpha_blendfactor=SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;}
+            b.src_color_blendfactor=SDL_GPU_BLENDFACTOR_SRC_ALPHA;b.dst_color_blendfactor=SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            b.src_alpha_blendfactor=SDL_GPU_BLENDFACTOR_ZERO;b.dst_alpha_blendfactor=SDL_GPU_BLENDFACTOR_ONE;}   // the alpha stays the picture's (HDR: its light)
+        colors.fill(SDL_GPUColorTargetDescription(color));
         SDL_GPUGraphicsPipelineCreateInfo state{};state.vertex_shader=vs;state.fragment_shader=ps;
         state.primitive_type=SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;state.rasterizer_state.fill_mode=SDL_GPU_FILLMODE_FILL;
-        state.rasterizer_state.cull_mode=SDL_GPU_CULLMODE_NONE;state.target_info.color_target_descriptions=&color;state.target_info.num_color_targets=1;
+        state.rasterizer_state.cull_mode=SDL_GPU_CULLMODE_NONE;state.target_info.color_target_descriptions=colors.data();state.target_info.num_color_targets=targets;
         auto* made=SDL_CreateGPUGraphicsPipeline(device,&state);
         if(!made)throw std::runtime_error(std::string("game pipeline: ")+SDL_GetError());
         return made;
     }
     // The session's variant: its CRT mode, sampler and ARCADE in SDR, the defines mk5_window.cpp compiles it with.
     void make_pipelines(){
-        // ARCADE: in the main pass in SDR; in HDR the EDR pass grades it, in float (mk5_window.cpp's MK5_ARCADE 2: the main
-        // pass then has no ARCADE text, as a0).
-        const std::string variant="crt-m"+std::to_string(int(look.crt.mode))+"-s"+std::to_string(int(look.filter))+"-a"+(look.color_mode==1&&!hdr?"1":"0")+".fragment";
+        // ARCADE: in the main pass in SDR (1); in HDR the EDR pass grades it, in float (2: the main pass then leaves in its
+        // alpha what a painted stage has of light), as mk5_window.cpp's MK5_ARCADE.
+        const std::string variant="crt-m"+std::to_string(int(look.crt.mode))+"-s"+std::to_string(int(look.filter))+"-a"+(look.color_mode!=1?"0":hdr?"2":"1")+".fragment";
         SDL_GPUShader* vs=shader("crt.vertex",SDL_GPU_SHADERSTAGE_VERTEX,0,0);
         SDL_GPUShader *ps=nullptr,*over=nullptr,*frame=nullptr;
         try{
-            ps=shader(variant,SDL_GPU_SHADERSTAGE_FRAGMENT,7,1);over=shader("overlay.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+            ps=shader(variant,SDL_GPU_SHADERSTAGE_FRAGMENT,8,1);over=shader("overlay.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
             frame=shader("bezel.fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,1,0);
             const auto drawn=hdr?SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM:SDL_GPU_TEXTUREFORMAT_INVALID;   // HDR: into the scene
             main_pipeline=pipeline(vs,ps,false,drawn);overlay_pipeline=pipeline(vs,over,true,drawn);bezel_pipeline=pipeline(vs,frame,false,drawn);
@@ -354,9 +382,9 @@ struct Mk5Window::Impl {
         s.address_mode_u=s.address_mode_v=s.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
         point=SDL_CreateGPUSampler(device,&s);if(!point)throw std::runtime_error(std::string("game sampler: ")+SDL_GetError());
     }
-    SDL_GPUTexture* target_of(SDL_GPUTextureFormat format,unsigned w,unsigned h){
+    SDL_GPUTexture* target_of(SDL_GPUTextureFormat format,unsigned w,unsigned h,unsigned mips=1){
         SDL_GPUTextureCreateInfo t{};t.type=SDL_GPU_TEXTURETYPE_2D;t.format=format;t.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER|SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-        t.width=w;t.height=h;t.layer_count_or_depth=1;t.num_levels=1;
+        t.width=w;t.height=h;t.layer_count_or_depth=1;t.num_levels=mips;
         auto* made=SDL_CreateGPUTexture(device,&t);if(!made)throw std::runtime_error(std::string("game chain texture: ")+SDL_GetError());
         return made;
     }
@@ -387,6 +415,83 @@ struct Mk5Window::Impl {
         SDL_GPUTransferBufferCreateInfo b{};b.usage=SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;b.size=Uint32(bytes);
         auto* made=SDL_CreateGPUTransferBuffer(device,&b);if(!made){fail("upload buffer");}return made;
     }
+    // The stages' images and pipelines (mk5_stage_gpu.hpp Pipeline). A failure leaves the CPU's passes on, for the session.
+    void make_stage_gpu(bool guarded){
+        namespace gpu=mk5stagegpu;constexpr auto rgba=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,half=SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        stage_gpu=std::make_unique<StageGpu>();auto& g=*stage_gpu;const unsigned w=mk5stage::gpu_width,h=gpu::kHeight;
+        try{
+            g.noise=target_of(SDL_GPU_TEXTUREFORMAT_R16_UNORM,1024,1024);for(auto*& t:g.prep)t=target_of(rgba,w*4,h*4,6);g.figures=target_of(rgba,w*2,h*2,6);
+            g.colours=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"stage colours");g.kinds=texture_of(SDL_GPU_TEXTUREFORMAT_R8_UINT,w,h,"stage kinds");g.upload=upload_of(size_t(w)*h*5);
+            for(auto** made:{&g.clamp,&g.wrap}){
+                SDL_GPUSamplerCreateInfo s{};s.min_filter=s.mag_filter=SDL_GPU_FILTER_LINEAR;s.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;s.max_lod=1000;
+                s.address_mode_u=s.address_mode_v=s.address_mode_w=made==&g.wrap?SDL_GPU_SAMPLERADDRESSMODE_REPEAT:SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+                *made=SDL_CreateGPUSampler(device,&s);if(!*made)throw std::runtime_error(std::string("game sampler: ")+SDL_GetError());}
+        }catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());release_stage_gpu();return;}
+        g.maker=std::thread([this,&g]{
+            SDL_GPUShader* vs=nullptr;
+            try{
+                vs=shader("stage.vertex",SDL_GPU_SHADERSTAGE_VERTEX,0,0,"VS");
+                const auto make=[&](const std::string& name,const char* entry,SDL_GPUTextureFormat format,unsigned targets=1){
+                    SDL_GPUShader* ps=shader(name+".fragment",SDL_GPU_SHADERSTAGE_FRAGMENT,10,1,entry);
+                    try{auto* made=pipeline(vs,ps,false,format,targets);SDL_ReleaseGPUShader(device,ps);return made;}catch(...){SDL_ReleaseGPUShader(device,ps);throw;}};
+                g.lattice=make("stage-lattice","Lattice",SDL_GPU_TEXTUREFORMAT_R16_UNORM);g.masks=make("stage-masks","Masks",rgba,4);g.actors=make("stage-actors","Actors",rgba);
+                for(unsigned k=1;k<=gpu::kStages&&!g.stop;++k){
+                    const std::string name="stage-"+std::to_string(k);
+                    g.stage[k]={make(name+"-scene","Scene",half),make(name+"-floor","Floor",half),make(name+"-post","Post",rgba)};
+                    g.ready.fetch_or(1u<<(k-1),std::memory_order_release);mk5stage::gpu_stages.fetch_or(1u<<(k-1));}
+            }catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());}
+            if(vs)SDL_ReleaseGPUShader(device,vs);});
+        if(guarded)g.watch=std::thread([this,&g]{
+            mk5stagegpu::Guard guard;std::unique_lock<std::mutex> held(g.lock);
+            for(;;){
+                g.wake.wait(held,[&]{return g.stop||g.sent;});if(g.stop)return;
+                held.unlock();const uint64_t until=clock_ns()+uint64_t(mk5stagegpu::kLateUs)*1000;bool done=false;
+                while(!(done=SDL_QueryGPUFence(device,g.sent))&&clock_ns()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                SDL_ReleaseGPUFence(device,g.sent);guard.Judge(!done);held.lock();g.sent=nullptr;
+            }});
+    }
+    void release_stage_gpu(){
+        if(!stage_gpu)return;
+        auto& g=*stage_gpu;{std::lock_guard<std::mutex> held(g.lock);g.stop=true;}
+        g.wake.notify_one();if(g.maker.joinable())g.maker.join();if(g.watch.joinable())g.watch.join();
+        mk5stage::gpu_stages=0;if(g.sent)SDL_ReleaseGPUFence(device,g.sent);
+        for(auto* p:{g.lattice,g.masks,g.actors})if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
+        for(const auto& stage:g.stage)for(auto* p:stage)if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
+        for(auto* t:{g.noise,g.figures,g.scene,g.floor,g.out,g.colours,g.kinds,g.prep[0],g.prep[1],g.prep[2],g.prep[3]})if(t)SDL_ReleaseGPUTexture(device,t);
+        for(auto* s:{g.clamp,g.wrap})if(s)SDL_ReleaseGPUSampler(device,s);
+        if(g.upload)SDL_ReleaseGPUTransferBuffer(device,g.upload);
+        stage_gpu.reset();
+    }
+    // The picture's size (mk5_stage_gpu.hpp Resize): the scene no finer than its masks, Post brings it to the screen's size.
+    void size_stage(unsigned w,unsigned h){
+        auto& g=*stage_gpu;if(g.out&&g.width==w&&g.height==h)return;
+        for(auto** t:{&g.scene,&g.floor,&g.out}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
+        constexpr auto half=SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        g.ph=std::min(h,mk5stagegpu::kHeight*4);g.pw=g.ph==h?w:std::max(1u,w*g.ph/h);unsigned mips=1;while(mips<9&&(std::max(g.pw,g.ph)>>mips))++mips;
+        g.scene=target_of(half,g.pw,g.ph,mips);g.floor=target_of(half,g.pw,g.ph,mips);g.out=target_of(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,w,h);
+        g.width=w;g.height=h;g.due=true;
+    }
+    // mk5_stage_gpu.hpp Draw: the frame's scenery into masks, the fighters' picture for the wet floors, the scene, its floor, the
+    // finished picture. large: the 8x fighters are shown.
+    void paint_stage(SDL_GPUCommandBuffer* cmd,bool large){
+        auto& g=*stage_gpu;const auto& s=g.pass;const auto& of=g.stage[s.arena];const unsigned w=mk5stage::gpu_width,h=mk5stagegpu::kHeight;
+        float constants[24]{};mk5stagegpu::Constants(constants,s,w,true,large);
+        const auto draw_into=[&](SDL_GPUGraphicsPipeline* state,std::initializer_list<SDL_GPUTexture*> to,unsigned tw,unsigned th,std::initializer_list<SDL_GPUTexture*> in){
+            constants[0]=float(tw);constants[1]=float(th);SDL_PushGPUFragmentUniformData(cmd,0,constants,sizeof constants);
+            std::array<SDL_GPUColorTargetInfo,4> color{};Uint32 n=0;for(auto* t:to){color[n].texture=t;color[n].load_op=SDL_GPU_LOADOP_DONT_CARE;color[n++].store_op=SDL_GPU_STOREOP_STORE;}
+            std::array<SDL_GPUTextureSamplerBinding,10> bound;bound.fill({standins[0],g.clamp});size_t k=0;for(auto* t:in){if(t){bound[k].texture=t;}++k;}
+            bound[1].sampler=g.wrap;bound[9].texture=g.kinds;   // s1 repeats; t9 the kinds
+            SDL_GPURenderPass* pass=SDL_BeginGPURenderPass(cmd,color.data(),n,nullptr);SDL_BindGPUGraphicsPipeline(pass,state);
+            SDL_BindGPUFragmentSamplers(pass,0,bound.data(),Uint32(bound.size()));SDL_DrawGPUPrimitives(pass,3,1,0,0);SDL_EndGPURenderPass(pass);};
+        const auto mips=[&](SDL_GPUTexture* t){SDL_GenerateMipmapsForGPUTexture(cmd,t);};   // linear blits, a level from the one before: the Pipeline's Down
+        if(!g.noise_ready){draw_into(g.lattice,{g.noise},1024,1024,{});g.noise_ready=true;}
+        draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},w*4,h*4,{g.colours});for(auto* t:g.prep)mips(t);
+        draw_into(g.actors,{g.figures},w*2,h*2,{stage_texture,large?large_texture:nullptr});mips(g.figures);
+        const auto scene=[&](SDL_GPUGraphicsPipeline* state,SDL_GPUTexture* to,unsigned tw,unsigned th,SDL_GPUTexture* a,SDL_GPUTexture* b){
+            draw_into(state,{to},tw,th,{g.prep[0],nullptr,g.prep[1],g.prep[2],g.prep[3],g.figures,a,b,g.noise});};
+        scene(of[0],g.scene,g.pw,g.ph,nullptr,nullptr);mips(g.scene);scene(of[1],g.floor,g.pw,g.ph,g.scene,nullptr);mips(g.floor);
+        scene(of[2],g.out,g.width,g.height,g.scene,g.floor);g.due=false;++g.frames;
+    }
     // The TV frame at the output size: the user's own picture (MK1_BEZEL_IMAGE, mk5_window.cpp's load_user_bezel), else
     // the one drawn in code (mk5_bezel.hpp) on every core, as mk5_window.cpp's load_bezel.
     void prepare_bezel(unsigned w,unsigned h){
@@ -416,6 +521,7 @@ struct Mk5Window::Impl {
     }
     void release_shaded(){
         if(!device)return;
+        release_stage_gpu();
         for(auto* p:{main_pipeline,overlay_pipeline,bezel_pipeline})if(p)SDL_ReleaseGPUGraphicsPipeline(device,p);
         main_pipeline=overlay_pipeline=bezel_pipeline=nullptr;
         if(hdr_pipeline){SDL_ReleaseGPUGraphicsPipeline(device,hdr_pipeline);hdr_pipeline=nullptr;}
@@ -486,7 +592,7 @@ struct Mk5Window::Impl {
     // 8x fighters' tiles. Returns the frame's own picture (the fighters' underlay
     // where the frame has their layers: the chain and the 1x pass read it, as there).
     Shown prepare(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
-                  const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
+                  mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
         const uint64_t before=clock_ns();const size_t area=size_t(w)*h;
         const bool actors=!fighters.layers.empty()&&fighters.underlay.size()==area;
         const bool scenery=actors?fighters.backdrop.size()==area:backdrop.size()==area;
@@ -501,7 +607,14 @@ struct Mk5Window::Impl {
         mk5presentation::PlaceHudMask(mask,w,h,colours,fighters,game,hud_pictures,pieces,true);
         mk5presentation::PlaceScreenText(mask,w,h,colours,game,screen_text,pieces);
         hud_made=hud_pictures.made+screen_text.made;
-        if(actors)mk5presentation::ComposeFighterFrame4x(fighters,w,h,scaled,chosen);
+        auto& stage=fighters.dressing.stage;
+        const bool painted=stage_gpu&&stage.arena&&stage.arena<=mk5stagegpu::kStages&&(stage_gpu->ready.load(std::memory_order_acquire)>>(stage.arena-1)&1)&&
+                           w==mk5stage::gpu_width&&h==mk5stagegpu::kHeight&&stage.kinds.size()==area&&stage.colours.size()==area;
+        if(painted){
+            draws.Resolve();mk5stagegpu::TakeShadows(stage,fighters.opaque_order,draws);mk5presentation::SceneBase4x(stage,colours,w,h,scaled);
+            if(actors)mk5presentation::ComposeFighters4x(scaled,w,h,fighters.layers,fighters.opaque_order,chosen,true);
+        }
+        else if(actors)mk5presentation::ComposeFighterFrame4x(fighters,w,h,scaled,chosen);
         else if(scenery){mk5stage::Bicubic4x(pixels,backdrop,w,h,scaled);mk5stage::DrawDressing4x(scaled,w,h,fighters.dressing);}
         else if(!pieces.places.empty()){   // a screen without scenery whose pictures are drawn at 8x: its pixels repeated
             constexpr unsigned k=mk5stage::scale;const unsigned sw=w*k;scaled.resize(size_t(sw)*h*k);
@@ -510,8 +623,12 @@ struct Mk5Window::Impl {
         else scaled.clear();
         if(std::find(chosen.begin(),chosen.end(),1)!=chosen.end())mk5presentation::ComposeFighters8x(fighters,w,h,large,chosen,tiles);
         else tiles.clear();
+        if(painted){
+            std::swap(stage_gpu->pass,stage);stage_gpu->due=true;const auto& s=stage_gpu->pass;auto* to=static_cast<unsigned char*>(SDL_MapGPUTransferBuffer(device,stage_gpu->upload,true));if(!to)fail("map");
+            std::memcpy(to,s.colours.data(),area*4);std::memcpy(to+area*4,s.kinds.data(),area);SDL_UnmapGPUTransferBuffer(device,stage_gpu->upload);
+        }
         if(frames>=60)prepare_timing.duration(clock_ns()-before,frequency);
-        Shown shown{&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area,!tiles.empty()};
+        Shown shown{&colours,actors||scenery||!scaled.empty(),actors,!pieces.places.empty()&&pieces.writers.size()==area,!tiles.empty(),painted};
         if(shown.stage&&scaled.size()!=area*mk5stage::scale*mk5stage::scale)shown.stage=false;   // no stage: the 1x pass alone
         return shown;
     }
@@ -691,8 +808,8 @@ struct Mk5Window::Impl {
     // mk5_window.cpp's draw for an SDR frame: the presentation pass over the game area, the
     // training overlay over it, then the TV frame (its rounded glass corners cover the picture's).
     void draw_shaded(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
-                     const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
-        const Shown shown=prepare(pixels,w,h,backdrop,fighters,mask);
+                     mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
+        const Shown shown=prepare(pixels,w,h,backdrop,fighters,mask,draws);
         frame_texture(w,h);chain_images(w,h);
         void* mapped=SDL_MapGPUTransferBuffer(device,upload,true);if(!mapped)fail("map");
         std::memcpy(mapped,shown.image->data(),size_t(w)*h*4);SDL_UnmapGPUTransferBuffer(device,upload);
@@ -726,16 +843,17 @@ struct Mk5Window::Impl {
             SDL_UnmapGPUTransferBuffer(device,emissive_upload);
         }
         SDL_GPUCommandBuffer* cmd=SDL_AcquireGPUCommandBuffer(device);if(!cmd)fail("command buffer");
+        SDL_GPUCommandBuffer* work=shown.painted?SDL_AcquireGPUCommandBuffer(device):cmd;if(!work)fail("command buffer");   // the uploads and the stage
         SDL_GPUTexture* target=nullptr;Uint32 tw=0,th=0;
         const uint64_t asked=clock_ns();
-        if(!SDL_AcquireGPUSwapchainTexture(cmd,window,&target,&tw,&th))fail("swapchain");
+        if(!(stage_shot.empty()?SDL_AcquireGPUSwapchainTexture:SDL_WaitAndAcquireGPUSwapchainTexture)(cmd,window,&target,&tw,&th))fail("swapchain");
         if(frames>=60)acquire_timing.duration(clock_ns()-asked,frequency);
         const bool framed=fit_output(target,tw,th);
         if(large_texture&&!large_cleared){   // a new 8x texture: zeros, before its first tiles
             SDL_GPUColorTargetInfo clear{};clear.texture=large_texture;clear.load_op=SDL_GPU_LOADOP_CLEAR;clear.store_op=SDL_GPU_STOREOP_STORE;
-            clear.clear_color={0,0,0,0};SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd,&clear,1,nullptr));large_cleared=true;
+            clear.clear_color={0,0,0,0};SDL_EndGPURenderPass(SDL_BeginGPURenderPass(work,&clear,1,nullptr));large_cleared=true;
         }
-        SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(work);
         copy_to(copy,upload,texture,w,h,true);
         for(const auto& c:large_copies){
             SDL_GPUTextureTransferInfo source{};source.transfer_buffer=large_upload;source.offset=c.offset;source.pixels_per_row=c.box.w;source.rows_per_layer=c.box.h;
@@ -745,6 +863,11 @@ struct Mk5Window::Impl {
         large_copies.clear();
         if(shown.stage)copy_to(copy,stage_upload,stage_texture,stage_w,stage_h,true);
         if(shown.pieces)copy_pieces(copy,w,h);
+        if(shown.painted){
+            copy_to(copy,stage_gpu->upload,stage_gpu->colours,w,h,true);
+            SDL_GPUTextureTransferInfo source{};source.transfer_buffer=stage_gpu->upload;source.offset=w*h*4;
+            SDL_GPUTextureRegion region{};region.texture=stage_gpu->kinds;region.w=w;region.h=h;region.d=1;SDL_UploadToGPUTexture(copy,&source,&region,true);
+        }
         if(over)copy_to(copy,overlay_upload,overlay_texture,w,h,true);
         if(lit)copy_to(copy,emissive_upload,emissive_texture,w,h,true);
         if(framed&&bezel_dirty){copy_to(copy,bezel_upload,bezel_texture,unsigned(tv.width),unsigned(tv.height),false);bezel_dirty=false;}
@@ -766,11 +889,32 @@ struct Mk5Window::Impl {
             smaa_lut_ready=true;
         }
         SDL_EndGPUCopyPass(copy);
-        if(!target||!tw||!th){++coalesced;if(!SDL_SubmitGPUCommandBuffer(cmd)){fail("submit");}return;}
-        last={look.chain()?run_chain(cmd,w,h):texture,shown,w,h,over,lit,true};
-        render(cmd,target,tw,th,framed);
+        if(!target||!tw||!th){++coalesced;if((work!=cmd&&!SDL_SubmitGPUCommandBuffer(work))||!SDL_SubmitGPUCommandBuffer(cmd)){fail("submit");}return;}
+        last={look.chain()?run_chain(work,w,h):texture,shown,w,h,over,lit,true};
+        SDL_GPUTexture* shot=stage_shot.empty()||hdr?nullptr:target_of(SDL_GetGPUSwapchainTextureFormat(device,window),tw,th);
+        render(cmd,shot?shot:target,tw,th,framed,work);
+        if(work!=cmd){
+            SDL_GPUFence* fence=SDL_SubmitGPUCommandBufferAndAcquireFence(work);if(!fence)fail("submit");
+            auto& g=*stage_gpu;std::lock_guard<std::mutex> held(g.lock);   // one frame watched at a time
+            if(g.sent||!g.watch.joinable()||mk5stage::gpu_slow)SDL_ReleaseGPUFence(device,fence);else{g.sent=fence;g.wake.notify_one();}
+        }
         ++displayed;repeat_clock.presented(clock_ns());
-        if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
+        if(shot)submit_shot(cmd,shot,target,tw,th);
+        else if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
+    }
+    // MK1_STAGE_SHOT (diagnostics): the picture drawn apart (a swap chain image cannot be read), then shown and written.
+    void submit_shot(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* shot,SDL_GPUTexture* target,Uint32 tw,Uint32 th){
+        SDL_GPUBlitInfo blit{};blit.source.texture=shot;blit.destination.texture=target;blit.source.w=blit.destination.w=tw;blit.source.h=blit.destination.h=th;
+        blit.load_op=SDL_GPU_LOADOP_DONT_CARE;blit.filter=SDL_GPU_FILTER_NEAREST;SDL_BlitGPUTexture(cmd,&blit);
+        SDL_GPUTransferBufferCreateInfo b{};b.usage=SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;b.size=tw*th*4;
+        auto* back=SDL_CreateGPUTransferBuffer(device,&b);if(!back)fail("shot buffer");
+        SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(cmd);SDL_GPUTextureRegion from{};from.texture=shot;from.w=tw;from.h=th;from.d=1;
+        SDL_GPUTextureTransferInfo to{};to.transfer_buffer=back;SDL_DownloadFromGPUTexture(copy,&from,&to);SDL_EndGPUCopyPass(copy);
+        SDL_GPUFence* fence=SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);if(!fence||!SDL_WaitForGPUFences(device,true,&fence,1))fail("shot");
+        SDL_ReleaseGPUFence(device,fence);const void* pixels=SDL_MapGPUTransferBuffer(device,back,false);if(!pixels)fail("map");
+        const uint32_t size[2]={tw,th};std::ofstream file(std::filesystem::u8path(stage_shot),std::ios::binary);
+        file.write(reinterpret_cast<const char*>(size),sizeof size);file.write(static_cast<const char*>(pixels),std::streamsize(size_t(tw)*th*4));
+        SDL_UnmapGPUTransferBuffer(device,back);SDL_ReleaseGPUTransferBuffer(device,back);SDL_ReleaseGPUTexture(device,shot);
     }
     // The producer's wait for its next frame. With MK1_HIGH_REFRESH the last frame is presented again at the display's
     // cadence meanwhile (mk5_window.cpp's repeat_clock), but not within half a refresh of the deadline: the new frame's
@@ -810,14 +954,14 @@ struct Mk5Window::Impl {
             SDL_GPUCopyPass* copy=SDL_BeginGPUCopyPass(cmd);
             copy_to(copy,bezel_upload,bezel_texture,unsigned(tv.width),unsigned(tv.height),false);bezel_dirty=false;SDL_EndGPUCopyPass(copy);
         }
-        render(cmd,target,tw,th,framed);
+        render(cmd,target,tw,th,framed,cmd);
         ++displayed;++repeats;repeat_clock.presented(clock_ns());
         if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
         return true;
     }
     // draw_shaded's passes for the frame in `last`: the presentation pass over the game area, the training overlay, the TV
-    // frame, then (HDR) the EDR pass.
-    void render(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* target,Uint32 tw,Uint32 th,bool framed){
+    // frame, then (HDR) the EDR pass. work: where a painted stage goes, submitted before cmd (or cmd).
+    void render(SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* target,Uint32 tw,Uint32 th,bool framed,SDL_GPUCommandBuffer* work){
         const unsigned w=last.w,h=last.h;const Shown& shown=last.shown;SDL_GPUTexture* input=last.input;
         const bool wide=across*3!=down*4,over=last.over,lit=last.lit;
         // mk5_window.cpp's game area: a whole-line height under a CRT (not for a wide frame), Phosphor's raster, the glass
@@ -829,11 +973,12 @@ struct Mk5Window::Impl {
         area=mk5video::scaled_viewport(bounds,area,w,h,wide?0:look.scale_mode,across,down);
         if(wide&&look.fill&&!look.crt.phosphor())area=bounds;
         viewport={unsigned(area.x),unsigned(area.y),unsigned(area.width),unsigned(area.height)};
+        if(shown.painted){size_stage(std::max(1u,unsigned(area.width+.5f)),std::max(1u,unsigned(area.height+.5f)));if(stage_gpu->due)paint_stage(work,shown.large);}
         const auto& c=look.crt;
         const float settings[32]={float(h),0,float(w),0,c.scanline_strength,c.beam_min,c.beam_max,c.mask_strength,
             c.mask_scale,c.horizontal_blend,c.halation,c.gamma_in,c.gamma_out,c.gain,c.curvature,area.height/float(h),
             c.horizontal_sharpness,float(look.color_mode),float(look.brightness)/100,look.scalefx?3.f:0.f,area.x,area.y,area.width,area.height,
-            float(look.decode_phosphor()),0,0,float(shown.stage),float(shown.fighters),float(shown.large),float(shown.pieces&&shown.stage),0};
+            float(look.decode_phosphor()),0,0,float(shown.stage),float(shown.fighters),float(shown.large),float(shown.pieces&&shown.stage),float(shown.painted)};
         SDL_PushGPUFragmentUniformData(cmd,0,settings,sizeof settings);
         SDL_GPUColorTargetInfo color{};color.texture=hdr?scene:target;color.load_op=SDL_GPU_LOADOP_CLEAR;color.store_op=SDL_GPU_STOREOP_STORE;
         color.clear_color={0,0,0,1};
@@ -842,9 +987,9 @@ struct Mk5Window::Impl {
         const SDL_Rect whole{0,0,int(tw),int(th)};SDL_SetGPUScissor(pass,&whole);
         SDL_BindGPUGraphicsPipeline(pass,main_pipeline);
         const auto either=[](SDL_GPUTexture* t,SDL_GPUTexture* standin){return t?t:standin;};   // the flags read only what is shown
-        const std::array<SDL_GPUTextureSamplerBinding,7> bound{{{input,linear},{shown.stage?stage_texture:standins[0],linear},{shown.large?large_texture:standins[1],linear},
+        const std::array<SDL_GPUTextureSamplerBinding,8> bound{{{input,linear},{shown.stage?stage_texture:standins[0],linear},{shown.large?large_texture:standins[1],linear},
             {either(writer_texture,standins[2]),linear},{either(place_texture,standins[3]),linear},{either(atlas,standins[4]),linear},
-            {either(shadow_texture,standins[5]),linear}}};
+            {either(shadow_texture,standins[5]),linear},{shown.painted?stage_gpu->out:standins[0],linear}}};
         SDL_BindGPUFragmentSamplers(pass,0,bound.data(),Uint32(bound.size()));
         SDL_DrawGPUPrimitives(pass,3,1,0,0);
         if(over){
@@ -884,8 +1029,8 @@ struct Mk5Window::Impl {
         SDL_DrawGPUPrimitives(pass,3,1,0,0);SDL_EndGPURenderPass(pass);
     }
     void draw(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
-              const mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask){
-        if(main_pipeline){draw_shaded(pixels,w,h,backdrop,fighters,mask);return;}
+              mk5presentation::FighterFrame& fighters,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
+        if(main_pipeline){draw_shaded(pixels,w,h,backdrop,fighters,mask,draws);return;}
         if(w!=width||h!=height){
             if(texture)SDL_ReleaseGPUTexture(device,texture);
             if(upload)SDL_ReleaseGPUTransferBuffer(device,upload);
@@ -923,7 +1068,7 @@ struct Mk5Window::Impl {
         if(!SDL_SubmitGPUCommandBuffer(cmd))fail("submit");
     }
     void present(const std::vector<uint32_t>& pixels,unsigned w,unsigned h,const std::vector<uint32_t>& backdrop,
-                 const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const std::vector<uint8_t>& mask){
+                 mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const std::vector<uint8_t>& mask,mk5draw::Frame& draws){
         if(!running)return;
         if(!w||!h||pixels.size()!=size_t(w)*h)throw std::runtime_error("MK5 window requires complete RGB frame");
         if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
@@ -957,7 +1102,7 @@ struct Mk5Window::Impl {
         }
         if(controls.training){for(unsigned p=0;p<2;++p)history.Push(p,mk5training::held[p]);mk5training::Draw(overlay,w,h,history,boxes);}
         else overlay.clear();
-        draw(pixels,w,h,backdrop,fighters,mask);
+        draw(pixels,w,h,backdrop,fighters,mask,draws);
         const uint64_t stamp=clock_ns();if(frames>=60)producer_timing.observe(stamp,frequency);
         work_from=stamp;++frames;
     }
@@ -969,7 +1114,7 @@ Mk5Window::Mk5Window(bool,unsigned across,unsigned down):impl(std::make_unique<I
     if(const char* text=std::getenv("MK1_CONTROLS");text&&*text&&(std::string(text).size()>=4096||!mk5controls::parse(text,impl->controls)))
         throw std::runtime_error("MK1_CONTROLS is invalid");
     impl->frequency=1000000000ull;impl->interval=(impl->frequency*146234+4000000)/8000000;
-    impl->look.load();
+    impl->look.load();impl->stage_shot=env("MK1_STAGE_SHOT");
     mk5look23::emissive_wanted=false;   // open() sets it: HDR with ARCADE only (mk5_window.cpp graphics)
     // MK1_FIGHTERS_8X: the folder of the fighters' 8x pictures (Hi-Res Art); absent: every fighter is drawn at 4x.
     if(const auto folder=env("MK1_FIGHTERS_8X");!folder.empty())
@@ -992,18 +1137,19 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
 bool Mk5Window::RunAhead()const{return impl->controls.runAhead&&!impl->ahead_stopped;}
 bool Mk5Window::Training()const{return impl->controls.training;}
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,const std::vector<uint32_t>& backdrop,
-                        const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const mk5draw::Frame&,
+                        const mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,const mk5draw::Frame& draws,
                         const std::vector<uint8_t>& emissive){
     if(!emissive.empty()&&emissive.size()!=pixels.size())throw std::runtime_error("MK5 window requires a complete emissive mask");
-    impl->present(pixels,width,height,backdrop,fighters,boxes,emissive);
+    impl->held=fighters;impl->held_draws=draws;
+    impl->present(pixels,width,height,backdrop,impl->held,boxes,emissive,impl->held_draws);
 }
-// Nothing is swapped: the caller's buffers keep this frame, which the contract allows (no frame's content to read).
+// The caller's buffers keep this frame, as prepare left it, which the contract allows (no frame's content to read).
 void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
-                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame&,
+                            mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws,
                             std::vector<uint8_t>* emissive){
     static const std::vector<uint8_t> none;const auto& mask=emissive?*emissive:none;
     if(!mask.empty()&&mask.size()!=pixels.size())throw std::runtime_error("MK5 window requires a complete emissive mask");
-    impl->present(pixels,width,height,backdrop,fighters,boxes,mask);
+    impl->present(pixels,width,height,backdrop,fighters,boxes,mask,draws);
 }
 void Mk5Window::Frontier(uint32_t pc){
     char title[128];std::snprintf(title,sizeof title,"TriUnit Recomp | fronteira 0x%08x | Esc para fechar",unsigned(pc));
@@ -1031,7 +1177,7 @@ std::string Mk5Window::presentation_json(bool)const{
      <<",\"physical_aspect\":\""<<(i.across*3==i.down*4?"4:3":"wide")<<"\""
      <<",\"scalefx\":"<<(i.main_pipeline?i.look.scalefx:0)<<",\"smaa\":"<<(i.main_pipeline&&i.look.smaa?"true":"false")
      <<",\"cas\":"<<(i.main_pipeline?i.look.cas:0)<<",\"bilateral\":"<<(i.main_pipeline?i.look.bilateral:0)
-     <<",\"stage_frames\":"<<i.stage_frames<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
+     <<",\"stage_frames\":"<<i.stage_frames<<",\"stage_gpu\":"<<(i.stage_gpu?i.stage_gpu->ready.load():0u)<<",\"stage_gpu_frames\":"<<(i.stage_gpu?i.stage_gpu->frames:0u)<<",\"stage_gpu_slow\":"<<int(mk5stage::gpu_slow)<<",\"piece_frames\":"<<i.piece_frames<<",\"piece_pixels\":"<<i.piece_pixels<<",\"hud_made\":"<<i.hud_made
      <<",\"prepare_ms\":"<<i.prepare_timing.json()
      <<",\"high_refresh\":"<<(i.high_refresh&&i.main_pipeline?"true":"false")<<",\"display_hz\":"<<i.display_hz<<",\"repeated_frames\":"<<i.repeats<<",\"repeat_misses\":"<<i.repeat_misses
      <<",\"acquire_ms\":"<<i.acquire_timing.json()<<",\"repeat_acquire_ms\":"<<i.repeat_acquire_timing.json()

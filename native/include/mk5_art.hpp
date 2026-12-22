@@ -52,6 +52,13 @@ inline constexpr Fact kFacts[] = {   // Palace Gates A (st_palace.py): the sheet
     {mk5look::Arena::lair, 0xffe953f0, kWall}, {mk5look::Arena::lair, 0xffe94c80, kWall}, {mk5look::Arena::lair, 0xffe945e0, kWall},
     {mk5look::Arena::lair, 0xffe948a0, kBack}, {mk5look::Arena::lair, 0xffe94e10, kStatue}, {mk5look::Arena::lair, 0xffe95220, kGround},
     {mk5look::Arena::lair, 0xffeaa470, kEye}, {mk5look::Arena::lair, 0xffe95800, kSolid},
+    // The Courtyard: only the GPU's pass paints it (mk5_stage_gpu.hpp)
+    {mk5look::Arena::courtyard, 0xffe848a0, kMountain}, {mk5look::Arena::courtyard, 0xffe80f50, kTemple}, {mk5look::Arena::courtyard, 0xffe858d0, kTemple},
+    {mk5look::Arena::courtyard, 0xffe831b0, kTemple}, {mk5look::Arena::courtyard, 0xffe854c0, kGround}, {mk5look::Arena::courtyard, 0xffe83860, kFlag},
+    {mk5look::Arena::courtyard, 0xffe850c0, kColumn}, {mk5look::Arena::courtyard, 0xffe82db0, kColumn}, {mk5look::Arena::courtyard, 0xffe84490, kStatue},
+    {mk5look::Arena::courtyard, 0xffe80950, kSolid}, {mk5look::Arena::courtyard, 0xffe83c70, kSolid}, {mk5look::Arena::courtyard, 0xffe84080, kSolid},
+    {mk5look::Arena::courtyard, 0xffe85ce0, kSolid}, {mk5look::Arena::courtyard, 0xffe860f0, kSolid}, {mk5look::Arena::courtyard, 0xffe83450, kSolid},
+    {mk5look::Arena::courtyard, 0xffe84cb0, kGround},   // the last: the floor's own piece at both walls
     // Test Your Might B (st_tym.py)
     {mk5look::Arena::tym, 0xffea9120, kMoon}, {mk5look::Arena::tym, 0xffe81770, kFlag}, {mk5look::Arena::tym, 0xffe97020, kBlock},
     {mk5look::Arena::tym, 0xffe81db0, kGround}, {mk5look::Arena::tym, 0xffe81360, kGround}, {mk5look::Arena::tym, 0xffe80d60, kSolid},
@@ -72,19 +79,23 @@ template <class Pointer> mk5look::Arena Stage(mk5look::Arena look, Pointer&& poi
 inline bool FromArcade(mk5look::Arena a) { return a != mk5look::Arena::palace && a != mk5look::Arena::tym; }
 // One frame's facts (a cache of the RAM, read with the look; not state).
 struct Frame {
+    bool gpu = false;   // painted by the window (mk5stage::gpu_stages), not by the passes below
     mk5look::Arena arena = mk5look::Arena::none;
     std::array<uint8_t, 128> kind{};
     int cam = 0, wall = 0; uint32_t tick = 0; float fade = 1, light = 1;   // wall: the back wall's scroll (Throne, Lair); light: the scenery's own fade (its slots' palettes against the ROM's); fade: the sky's
     explicit operator bool() const { return arena != mk5look::Arena::none; }
     uint8_t Of(uint16_t pen) const { return (pen & 0x7fff) == 0x003f ? uint8_t(kAir) : (pen & 0x8000) ? uint8_t(kNone) : kind[pen >> 8 & 0x7f]; }
-    uint8_t Booked(uint32_t palette, unsigned index) const { return uint8_t(index == 0x3f && palette == 0xffe9f870u ? kAir : OfPalette(arena, palette)); }   // a pen the wide layer booked
+    // The throne's statues: one kind for the CPU's passes, three for the GPU's (the dragons' gold, the disc behind the throne, the block).
+    uint8_t Named(uint32_t palette) const { return gpu && arena == mk5look::Arena::throne ? palette == 0xffe92810 ? kCloud : palette == 0xffe93030 ? kMoon : OfPalette(arena, palette) : OfPalette(arena, palette); }
+    uint8_t Booked(uint32_t palette, unsigned index) const { return uint8_t(index == 0x3f && palette == 0xffe9f870u ? uint8_t(kAir) : Named(palette)); }   // a pen the wide layer booked
 };
 template <class Pointer, class Rom, class Ram> Frame Read(mk5look::Arena arena, Pointer&& pointer, Rom&& rom, Ram&& ram, int cam, uint32_t tick, float fade, int wall = 0) {
-    Frame f; if (arena == mk5look::Arena::none || arena == mk5look::Arena::courtyard) return f;
+    Frame f; if (arena == mk5look::Arena::none) return f;
+    f.gpu = !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> (unsigned(arena) - 1) & 1); if (arena == mk5look::Arena::courtyard && !f.gpu) return f;
     f.arena = arena; f.cam = cam; f.wall = wall; f.tick = tick; f.fade = fade;
     unsigned was = 0, now = 0;
     for (unsigned s = 0; s < 128; ++s) if (const uint32_t p = pointer(s)) {
-        f.kind[s] = OfPalette(arena, p); if (!f.kind[s]) continue;
+        f.kind[s] = f.Named(p); if (!f.kind[s]) continue;
         const unsigned count = std::min(unsigned(rom(p)), 256u);
         for (unsigned k = 0; k < count; ++k) { was += mk5look::Sum(rom(p + 16 + 16 * k)); now += mk5look::Sum(ram(s * 256 + k)); }
     }
@@ -599,13 +610,13 @@ inline Rgbf Flame(float t) { return Ramp(t, {{0, {0, 0, 0}}, {.18f, {60, 8, 2}},
 // RAM says, for a frame with nothing before it (the first, a cut).
 inline int Follow(const Planes& p, WallTrack& t, int dy, int target) {
     constexpr int kRows = 23, kReach = 8, kLeft = 212, kRight = 310; const int W = int(p.width), H = int(p.height); std::vector<uint32_t> strip(size_t(kRows) * W);
-    std::array<int, 16> told{}; size_t tells = 0;
+    std::array<int, 16> told{}; size_t tells = 0; const auto block = [](uint8_t k) { return k == kStatue || k == kCloud || k == kMoon; };   // Frame::Named
     for (int r = 0; r < kRows; ++r) {
         const int y = 52 + 4 * r + dy; if (y < 0 || y >= H) continue; const size_t row = size_t(y) * W;
         for (int x = 0; x < W; ++x) if (Under(p, row + x) == kWall) strip[size_t(r) * W + x] = Source(p, row + x) | 0x80000000u;
         if (r < 4) for (int x = 1; x < W && tells < told.size(); ++x) {   // rows where the block is the only statue, its sides upright
             const uint8_t was = Under(p, row + x - 1), now = Under(p, row + x);
-            if (was == kWall && now == kStatue) told[tells++] = kLeft - x; else if (was == kStatue && now == kWall) told[tells++] = kRight - x;
+            if (was == kWall && block(now)) told[tells++] = kLeft - x; else if (block(was) && now == kWall) told[tells++] = kRight - x;
         }
     }
     const int moved = t.held ? target - t.target : 0; int shift = moved;
@@ -807,7 +818,46 @@ inline void Might(const Frame& f, const Planes& p, Work& w) {
         }
     });
 }
+// The Lair's back wall on the screen, by the sides of its mouths (black): the column of the wall at the frame's column 0,
+// counted from the first mouth's left side. In widescreen that wall goes at about half the camera's pace, not at the RAM's.
+inline int LairWall(const Planes& p, int fall) {
+    static constexpr int kAt[][2] = {{192, 161}, {282, 123}, {372, 85}, {462, 40}, {553, -6}, {643, -52}, {733, -99}};   // the world column of column 0, that side's column
+    static constexpr int kLeft[] = {-259, 0, 254, 513}, kWide = 187, kReach = 24;
+    const int off = (534 - int(p.width)) / 2, world = p.world - off; size_t k = 1; while (k + 1 < std::size(kAt) && world > kAt[k][0]) ++k;
+    const int about = kAt[k - 1][1] + (world - kAt[k - 1][0]) * (kAt[k][1] - kAt[k - 1][1]) / (kAt[k][0] - kAt[k - 1][0]);
+    int best = kReach + 1;
+    for (int y = 111 + fall; y <= 113 + fall; ++y) if (y >= 0 && y < int(p.height)) for (int x = 1; x < int(p.width); ++x) {
+        const auto black = [](uint8_t kd) { return kd == kAir || kd == kEye; }; const uint8_t was = Under(p, size_t(y) * p.width + x - 1), now = Under(p, size_t(y) * p.width + x);
+        const int side = was == kBack && black(now) ? 0 : black(was) && now == kBack ? kWide : -1; if (side < 0) continue;
+        for (const int l : kLeft) if (const int away = x + off - side - l - about; std::abs(away) < std::abs(best)) best = away;
+    }
+    return off - (about + (std::abs(best) <= kReach ? best : 0));   // at the frame's own column 0
+}
+// The frame handed to the GPU's pass: the planes keep the arcade's colours. A pixel whose scenery is not known (no owner
+// under it) takes its neighbour's.
+inline void Hand(const Frame& f, const Planes& p, Work& w) {
+    mk5stage::StagePass& s = w.dressing.stage; const size_t n = size_t(p.width) * p.height; s.arena = unsigned(f.arena); const int off = (534 - int(p.width)) / 2; s.world = p.world - off;   // counted on the wide frame, 4:3 or not
+    s.tick = f.tick; s.fade = f.fade; s.light = f.light;
+    if (w.held != f.arena) { w.held = f.arena; w.wall.held = false; }
+    const bool throne = f.arena == mk5look::Arena::throne; const int rest = throne ? 209 : f.arena == mk5look::Arena::lair ? 157 : f.arena == mk5look::Arena::pit ? 204 : f.arena == mk5look::Arena::shrine ? 190 : f.arena == mk5look::Arena::courtyard ? 205 : 184;
+    s.fall = FirstRow(p, throne ? kRug : kGround, rest) - rest;
+    s.wall = throne ? Follow(p, w.wall, s.fall, f.wall - 507 + p.world - f.cam) : f.arena == mk5look::Arena::lair ? LairWall(p, s.fall) : f.wall + p.world - f.cam;
+    s.wall -= off;
+    // The Pit's strikes: Storm's times and places.
+    const uint32_t turn = f.tick / 240, h = Hash(turn, 0), age = f.tick % 240 - (turn ? h % 200 : 0);   // unsigned: before it too
+    s.strike = age >= 18 ? 0 : age == 2 || age == 3 ? .35f : std::exp(-float(age) / 6); s.bolt = 438 + (turn ? int(h >> 8 & 63) - 32 : 0); s.shape = turn ? h % 997 : 0;
+    s.colours.resize(n); s.kinds.resize(n);
+    const uint32_t* under = p.behind ? p.behind : p.backdrop;
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t shown = p.mask[i] & 15, back = p.mask[i] >> 4, kind = back ? back : shown;
+        const bool covered = p.covered && p.covered[i], shadow = shown == kAir && back && back != kAir;
+        uint8_t k = kind; uint32_t c = back && under ? under[i] & 0xffffff : p.shown[i] & 0xffffff;
+        if (!kind && i) { const size_t from = i % p.width || i < p.width ? i - 1 : i - p.width; k = s.kinds[from] & 15; c = s.colours[from]; }
+        s.kinds[i] = uint8_t(k | (shadow ? mk5stage::kStageShadow : !shown && !covered ? mk5stage::kStageFront : 0)); s.colours[i] = c;
+    }
+}
 inline void Apply(const Frame& f, const Planes& p, Work& w) {
+    if (f.gpu) { w.dressing.rain = {}; w.dressing.sconces.clear(); Hand(f, p, w); return; }
     w.dressing = {};
     if (f.arena == mk5look::Arena::palace) Palace(f, p, w);
     else if (f.arena == mk5look::Arena::shrine) Shrine(f, p, w);

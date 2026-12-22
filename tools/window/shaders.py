@@ -5,7 +5,9 @@ native/include/mk5_crt_shader.hpp, with MK5_OKLAB_HLSL of mk5_color.hpp joined w
 the training overlay (bezel_shader, overlay_shader). Only the extracted copies get the register spaces SDL_GPU wants
 (SDL_gpu.h, SDL_CreateGPUShader): fragment textures and samplers in space2, uniforms in space3. The Windows window
 compiles the presentation pass per session with its defines (CRT mode, sampler, ARCADE); SDL_GPU has no compiler at run
-time, so every SDR variant is built here: 5 CRT modes x 4 samplers x ARCADE off/on (2, ARCADE in HDR, is the HDR pass's).
+time, so every variant is built here: 5 CRT modes x 4 samplers x ARCADE off, on in SDR, on in HDR (the HDR pass grades it;
+this one leaves in its alpha how much of a pixel is light), each with the scene painted on the GPU (MK5_STAGE), which
+its flag turns on. The MK1 stages' own passes (mk5_stage_gpu.hpp) are built too, but for its mips: SDL_GPU blits those.
 
 The release builds them with the pinned DXC (CI, .github/workflows/platforms.yml); glslang (Homebrew) builds the same
 texts for work on a Mac, where there is no DXC. SPIRV-Cross turns the SPIR-V into MSL for Metal, each resource at its
@@ -20,10 +22,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,6 +38,8 @@ SCALEFX = ROOT / "native/include/mk5_scalefx_shader.hpp"
 SMAA = ROOT / "native/include/mk5_smaa_shader.hpp"
 HDR = ROOT / "native/include/mk5_hdr.hpp"
 WINDOW = ROOT / "native/src/mk5_window.cpp"
+STAGE = ROOT / "native/include/mk5_stage_gpu.hpp"
+STAGE_HLSL = ROOT / "native/include/mk5_stage_gpu_shader.hpp"
 OUT = ROOT / "generated/tools/game-shaders"
 STAGES = {"vertex": ("vs_6_0", "vert"), "fragment": ("ps_6_0", "frag")}
 
@@ -79,6 +85,20 @@ def joined(text: str, start: str, macros: dict[str, str], folder: Path | None = 
             raise SystemExit(f"'{start}': unexpected text {text[at:at + 40]!r}")
 
 
+def stage_sources() -> dict[str, str]:
+    """The texts mk5stagegpu::Pipeline compiles (its Text()): "stage", the passes every stage shares, and "stage-<n>", n
+    the arena: its place in kStage."""
+    table = STAGE.read_text(encoding="utf-8")
+    hlsl = STAGE_HLSL.read_text(encoding="utf-8")
+
+    def part(name: str) -> str:
+        return joined(hlsl, f"inline constexpr char {name}[] = ", {})
+
+    shared = part("kLib") + part("kGround") + joined(table, "inline constexpr char kPrep[]=", {})
+    arenas = re.findall(r"\{(k[A-Z]\w*),Slots\(", table)
+    return {"stage": shared} | {f"stage-{n}": shared + part(name) + part("kPasses") for n, name in enumerate(arenas, 1)}
+
+
 def sources() -> dict[str, str]:
     oklab = _one(r'#define MK5_OKLAB_HLSL R"HLSL\((.*?)\)HLSL"', COLOR.read_text(encoding="utf-8"), "MK5_OKLAB_HLSL")
     window = WINDOW.read_text(encoding="utf-8")
@@ -87,7 +107,7 @@ def sources() -> dict[str, str]:
             "overlay": joined(window, "constexpr char overlay_shader[]=", {}),
             "scalefx": joined(SCALEFX.read_text(encoding="utf-8"), "constexpr char shader[]=", {}),
             "smaa": joined(SMAA.read_text(encoding="utf-8"), "inline constexpr char shader[] =", {}, ROOT / "native/include"),
-            "edr": edr(joined(HDR.read_text(encoding="utf-8"), "constexpr char shader[]=", {"MK5_OKLAB_HLSL": oklab}))}
+            "edr": edr(joined(HDR.read_text(encoding="utf-8"), "constexpr char shader[]=", {"MK5_OKLAB_HLSL": oklab}))} | stage_sources()
 
 
 # BT.2020 -> BT.709: the inverse of mk5_hdr.hpp's bt2020 (BT.709 -> BT.2020), as printed by numpy.linalg.inv.
@@ -134,9 +154,9 @@ def variants() -> list[Variant]:
     out = [Variant("crt.vertex", "crt", "vertex", "vs", 0, {"MK5_CRT_MODE": 0, "MK5_SAMPLE_MODE": 0, "MK5_ARCADE": 0})]
     for mode in range(5):
         for sample in range(4):
-            for arcade in range(2):
-                out.append(Variant(f"crt-m{mode}-s{sample}-a{arcade}.fragment", "crt", "fragment", "ps", 7,
-                                   {"MK5_CRT_MODE": mode, "MK5_SAMPLE_MODE": sample, "MK5_ARCADE": arcade}))
+            for arcade in range(3):
+                out.append(Variant(f"crt-m{mode}-s{sample}-a{arcade}.fragment", "crt", "fragment", "ps", 8,
+                                   {"MK5_CRT_MODE": mode, "MK5_SAMPLE_MODE": sample, "MK5_ARCADE": arcade, "MK5_STAGE": 1}))
     out.append(Variant("bezel.fragment", "bezel", "fragment", "ps", 1))
     out.append(Variant("overlay.fragment", "overlay", "fragment", "ps", 1))
     # The chain before the presentation pass (mk5_window.cpp draw): ScaleFX's five passes, SMAA's three, the prefilter
@@ -147,7 +167,12 @@ def variants() -> list[Variant]:
     for name, vertex, pixel in (("edge", "edgeVS", "edgePS"), ("weights", "weightsVS", "weightsPS"), ("blend", "neighborhoodVS", "neighborhoodPS")):
         out += [Variant(f"smaa-{name}.vertex", "smaa", "vertex", vertex, 0), Variant(f"smaa-{name}.fragment", "smaa", "fragment", pixel, 3)]
     # The HDR pass (macOS EDR, edr()): without ARCADE it reads the scene alone; with it (2) the TV frame and the emissive mask too.
-    out += [Variant("edr-a0.fragment", "edr", "fragment", "ps", 1, {"MK5_ARCADE": 0}), Variant("edr-a2.fragment", "edr", "fragment", "ps", 3, {"MK5_ARCADE": 2})]
+    out += [Variant("edr-a0.fragment", "edr", "fragment", "ps", 1, {"MK5_ARCADE": 0}), Variant("edr-a2.fragment", "edr", "fragment", "ps", 3, {"MK5_ARCADE": 2, "MK5_STAGE": 1})]
+    # The MK1 stages painted on the GPU: ten textures, t1's sampler repeats.
+    out.append(Variant("stage.vertex", "stage", "vertex", "VS", 0))
+    out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Masks", "Actors")]
+    out += [Variant(f"{arena}-{entry.lower()}.fragment", arena, "fragment", entry, 10)
+            for arena in stage_sources() if arena != "stage" for entry in ("Scene", "Floor", "Post")]
     return out
 
 
@@ -189,13 +214,13 @@ def compile_spirv(compiler: str, tool: str, variant: Variant, source: Path, out:
 def build(compiler: str, tool: str, spirv_cross: str | None, out: Path) -> dict:
     texts = sources()
     out.mkdir(parents=True, exist_ok=True)
-    manifest = {"compiler": compiler, "sources": {name: hashlib.sha256(text.encode()).hexdigest() for name, text in texts.items()},
-                "shaders": {}}
+    manifest = {"compiler": compiler, "sources": {name: hashlib.sha256(text.encode()).hexdigest() for name, text in texts.items()}}
     with tempfile.TemporaryDirectory() as scratch:
         for name, text in texts.items():
             for stage in STAGES:
                 (Path(scratch) / f"{name}.{stage}.hlsl").write_text(stage_text(text, stage), encoding="utf-8")
-        for variant in variants():
+
+        def one(variant: Variant) -> dict:
             spv = out / f"{variant.name}.spv"
             compile_spirv(compiler, tool, variant, Path(scratch) / f"{variant.source}.{variant.stage}.hlsl", spv)
             row = {"stage": variant.stage, "entry": variant.entry, "textures": variant.textures, "defines": variant.defines,
@@ -207,7 +232,11 @@ def build(compiler: str, tool: str, spirv_cross: str | None, out: Path) -> dict:
                 text = msl.read_text(encoding="utf-8")
                 metal_bindings(text, variant.stage, variant.entry, variant.textures)
                 row |= {"msl": msl.name, "msl_sha256": hashlib.sha256(text.encode()).hexdigest()}
-            manifest["shaders"][variant.name] = row
+            return row
+
+        made = variants()
+        with ThreadPoolExecutor(os.cpu_count()) as pool:   # each compile is a process of its own
+            manifest["shaders"] = dict(zip((v.name for v in made), pool.map(one, made)))
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     return manifest
 

@@ -36,6 +36,18 @@ class Sources(unittest.TestCase):
         with self.assertRaises(SystemExit):
             shaders.joined(text, "x=", {})                            # an unknown name between the pieces
 
+    def test_the_painted_stages_are_the_windows_texts(self):
+        found = shaders.stage_sources()
+        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in range(1, 7))])
+        for name, scene in ((1, "the full moon and incense"), (3, "// THE PIT:"), (6, "// WARRIOR SHRINE")):   # kStage's order
+            self.assertIn(scene, found[f"stage-{name}"])
+        for name, text in found.items():
+            self.assertIn("Prep Masks(", text)                    # kPrep, joined as the C++ joins it
+            self.assertEqual(text.count("float4 Post("), name != "stage")
+            self.assertIn("register(t9,space2)", shaders.stage_text(text, "fragment"))
+        entries = {v.name: (v.entry, v.textures) for v in shaders.variants()}
+        self.assertEqual((entries["stage-masks.fragment"], entries["stage-6-post.fragment"]), (("Masks", 10), ("Post", 10)))
+
     def test_edr_is_the_hdr_pass_with_the_macos_output(self):
         edr = shaders.sources()["edr"]
         self.assertIn("float3 edr(float3 nits){return mul(bt709,nits);}", edr)
@@ -58,7 +70,7 @@ class Sources(unittest.TestCase):
 
     def test_spaces(self):
         crt = shaders.stage_text(shaders.sources()["crt"], "fragment")
-        for n in range(7):
+        for n in range(8):
             self.assertIn(f"register(t{n},space2)", crt)
         self.assertIn("register(s0,space2)", crt)
         self.assertIn("register(b0,space3)", crt)
@@ -73,10 +85,10 @@ class Sources(unittest.TestCase):
         names = [v.name for v in shaders.variants()]
         self.assertEqual(len(names), len(set(names)))
         frag = [v for v in shaders.variants() if v.source == "crt" and v.stage == "fragment" and v.entry == "ps"]
-        self.assertEqual(len(frag), 5 * 4 * 2)                    # CRT modes x samplers x ARCADE (SDR; 2 is HDR's)
-        self.assertIn("crt-m4-s3-a1.fragment", names)
+        self.assertEqual(len(frag), 5 * 4 * 3)                    # CRT modes x samplers x ARCADE (off, SDR, HDR)
+        self.assertIn("crt-m4-s3-a2.fragment", names)
         self.assertEqual({v.name for v in shaders.variants() if v.stage == "vertex"},
-                         {"crt.vertex", "scalefx.vertex", "smaa-edge.vertex", "smaa-weights.vertex", "smaa-blend.vertex"})
+                         {"crt.vertex", "stage.vertex", "scalefx.vertex", "smaa-edge.vertex", "smaa-weights.vertex", "smaa-blend.vertex"})
         for name in ("bezel.fragment", "overlay.fragment", "prefilter.fragment", "smaa-edge.fragment",
                      "smaa-weights.fragment", "smaa-blend.fragment", "edr-a0.fragment", "edr-a2.fragment", *(f"scalefx-{n}.fragment" for n in range(5))):
             self.assertIn(name, names)
@@ -87,7 +99,8 @@ class Sources(unittest.TestCase):
         self.assertEqual(entries["smaa-edge.vertex"], ("edgeVS", 0))
         self.assertEqual((entries["edr-a0.fragment"], entries["edr-a2.fragment"]), (("ps", 1), ("ps", 3)))
         v = next(v for v in frag if v.name == "crt-m2-s1-a0.fragment")
-        self.assertEqual(v.defines, {"MK5_CRT_MODE": 2, "MK5_SAMPLE_MODE": 1, "MK5_ARCADE": 0})
+        self.assertEqual(v.defines, {"MK5_CRT_MODE": 2, "MK5_SAMPLE_MODE": 1, "MK5_ARCADE": 0, "MK5_STAGE": 1})
+        self.assertEqual(v.textures, 8)
 
     def test_metal_bindings(self):
         msl = ("fragment main0_out ps(constant Settings& _1 [[buffer(0)]], texture2d<float> image [[texture(0)]], "

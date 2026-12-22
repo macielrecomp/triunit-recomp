@@ -49,7 +49,8 @@ void Mk5Scanout::ReadLook(){
     look.Sky(sky,look_sky);look.night=expand_rgb(sky);
     const auto stage=stages?mk5art::Stage(look.arena,pointer):mk5look::Arena::none;look.art=stage!=mk5look::Arena::none && (stages>>(unsigned(stage)-1)&1);
     art=look.art?mk5art::Read(stage,pointer,rom,ram,int(int16_t(memory.ram[(kCameraX-0x01000000u)/16])),uint32_t(frames_),look.sky,int(int16_t(memory.ram[(stage==mk5look::Arena::lair?0x4f820u:0x4f7c0u)/16]))):mk5art::Frame{};
-    if(art && mk5art::FromArcade(stage))look={};   // that art takes the arcade's colours
+    if(art.gpu)emit.scene={};   // the window's scene says itself where it is lit
+    if(art && (art.gpu || mk5art::FromArcade(stage)))look={};   // that art takes the arcade's colours
     if(!(look==last)){look_memo.Begin();booked_memo.Begin();}   // the memos stand while the frame's look does (Frame::Pen is pure in it)
 }
 void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>& io){
@@ -153,7 +154,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         const bool blood=presentation && enabled && presentation->BloodPixel(index);
         const uint8_t shown_kind=enabled && !blood?art.Of(uint16_t(memory.vram[index])):0;
         uint8_t under_kind=shown_kind;
-        if(!backdrop_work.empty()){const uint16_t b=enabled?presentation->BackdropPixel(index):0;under_kind=(b&Mk5LiveVideo::backdrop_owner) && !blood?art.Of(b&0x7fff):0;}
+        if(!backdrop_work.empty()){const uint16_t b=enabled?presentation->BackdropPixel(index):0;under_kind=(b&Mk5LiveVideo::backdrop_owner) && (!blood || art.gpu)?art.Of(b&0x7fff):0;}   // the GPU's stage goes on under a stain
         art_work[rows_*width_+x]=uint8_t(shown_kind|under_kind<<4);
     }
     if(presentation && presentation->FighterVideo().enabled()){

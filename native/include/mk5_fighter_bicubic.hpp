@@ -83,7 +83,7 @@ inline std::vector<uint32_t> ScaleFighter4x(const FighterLayer& pose){
 // `large`: per layer, not zero where it is drawn at 8x instead (mk5_fighter_8x.hpp) and left out here.
 inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsigned height,
                               const std::vector<FighterLayer>& layers,
-                              const std::vector<uint64_t>& opaque_order={},const std::vector<uint8_t>& large={}){
+                              const std::vector<uint64_t>& opaque_order={},const std::vector<uint8_t>& large={},bool scene=false){
     constexpr int scale=mk5stage::scale;
     const int w=int(width)*scale,h=int(height)*scale;
     if(!width || !height || image.size()!=size_t(w)*h ||
@@ -109,7 +109,8 @@ inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsign
                     continue;
                 auto& dest=image[size_t(y)*w+x];
                 if(alpha==255){dest=source;continue;}
-                uint32_t result=0xff000000;
+                // Over the GPU's scene (SceneBase4x) the coverage adds up in the alpha; over a pixel of its own (1/255) it is whole.
+                const uint32_t under=dest>>24;uint32_t result=scene&&under!=1?std::max(2u,alpha+(under*(255-alpha)+127)/255)<<24:0xff000000;
                 for(unsigned shift=0;shift<24;shift+=8){
                     const auto from=(source>>shift)&255,over=(dest>>shift)&255;
                     result|=((from*alpha+over*(255-alpha)+127)/255)<<shift;
@@ -120,6 +121,14 @@ inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsign
     }
 }
 
+// What lies over a stage painted on the GPU, before the fighters: nothing on the scenery, each other pixel its colour with
+// alpha 1/255 (the shader shows the source image there).
+inline void SceneBase4x(const mk5stage::StagePass& stage,const std::vector<uint32_t>& colours,unsigned width,unsigned height,std::vector<uint32_t>& result){
+    constexpr unsigned scale=mk5stage::scale;if(stage.kinds.size()!=size_t(width)*height||colours.size()!=stage.kinds.size())throw std::logic_error("MK5 stage pass geometry");
+    result.resize(stage.kinds.size()*scale*scale);
+    mk5stage::ForRows(height*scale,[&](unsigned y){for(unsigned x=0;x<width;++x){const size_t i=size_t(y/scale)*width+x;
+        std::fill_n(result.data()+size_t(y)*width*scale+x*scale,scale,stage.kinds[i]&mk5stage::kStageFront?0x01000000u|(colours[i]&0xffffff):0u);}});
+}
 // Into result (every pixel written; mk5stage::Bicubic4x keeps a same-sized result's memory).
 inline void ComposeFighterFrame4x(const FighterFrame& frame,unsigned width,unsigned height,std::vector<uint32_t>& result,
                                   const std::vector<uint8_t>& large={}){

@@ -10,7 +10,8 @@
 // (mk5color::wide) and a roll-off by the largest channel that leaves everything up to paper white as it is.
 // Emissives (fase 4b, ARCADE only): a pixel whose frame pixel shows an emissive pen (mk5look23::kEmit*, a 1x mask beside
 // the frame) gains up to peak*1.15/paper, weighed by smoothstep((max channel - .12)/.5) of its wide colour (the sheets'
-// VARIANTE, folhas.py emis(by_max=True)); the roll-off then keeps it under the peak.
+// VARIANTE, folhas.py emis(by_max=True)); the roll-off then keeps it under the peak. A stage painted on the GPU has no
+// such pens: how much of each pixel is light comes in the scene's alpha.
 namespace mk5hdr {
 struct Settings {float paper=203,peak=1000,highlights=0,decode=0;};
 inline float srgb_linear(float c){return c<=.04045f?c/12.92f:std::pow((c+.055f)/1.055f,2.4f);}
@@ -81,6 +82,9 @@ float4 ps(float4 position:SV_Position):SV_Target {
             if(curvature>0){precise float2 xy=uv*2-1;uv=(xy*(1+curvature*xy.yx*xy.yx)+1)*.5;}
             if(all(uv>=0)&&all(uv<1)){float t=saturate((m-.12)/.5);e=emissive.Load(int3(int2(uv*float2(frame_width,frame_height)),0)).r>0?t*t*(3-2*t):0;}
         }
+#ifdef MK5_STAGE
+        {float t=saturate((m-.12)/.5);e=max(e,(1-scene.Load(int3(p,0)).a)*t*t*(3-2*t));}   // the painted stage's own light (mk5_crt_shader.hpp unlit)
+#endif
         float3 nits=mul(bt2020,c)*paper*(1+highlights*max(0,peak/paper-1)*m*m*m*m)*(1+max(0,peak*1.15/paper-1)*e);
         float top=max(peak,paper),knee=max(.75*top,paper),n=max(nits.r,max(nits.g,nits.b));
         if(n>knee){float x=(n-knee)/max(top-knee,1e-6);nits*=(top>knee?knee+(top-knee)*x/(1+x):top)/n;}

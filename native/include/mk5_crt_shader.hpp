@@ -45,7 +45,13 @@ cbuffer Settings:register(b0){
  float viewport_x,viewport_y,viewport_width,viewport_height;
  float decode_phosphor,cas_strength,bilateral_strength,stage_visible;
  float fighters_visible,large_visible,pieces_visible;
+#ifdef MK5_STAGE
+ float scene_visible;   // the stage painted on the GPU (mk5_stage_gpu.hpp)
+#endif
 };
+#ifdef MK5_STAGE
+Texture2D scene:register(t7);
+#endif
 int2 sampleSize(){return int2(sourceWidth,sourceHeight)*(int)max(1,sample_scale);}
 float3 loadPixel(int2 p,int2 size){return image.Load(int3(clamp(p,int2(0,0),size-1),0)).rgb;}
 // Explicit point sampling keeps texel selection stable on subtexel boundaries.
@@ -106,6 +112,14 @@ float4 stagePixel(float2 uv){
  int2 size=int2(sourceWidth,sourceHeight)*4;
  int2 p=int2(floor(uv*size+1.0/512.0));
  float4 stage=backdrop.Load(int3(clamp(p,int2(0,0),size-1),0));
+#ifdef MK5_STAGE
+ // The 4x picture holds only what lies over the scene, colour times coverage; alpha 1/255: a pixel of the source image.
+ if(scene_visible!=0){
+  if(stage.a>0&&stage.a<1.5/255)stage.a=0;
+  else{float3 back=scene.SampleLevel(imageSampler,uv,0).rgb;bool linear_view=crtMode==4&&decode_phosphor==0;
+   float3 over=(linear_view?encodeSrgb(stage.rgb):stage.rgb)+back*(1-stage.a);stage=float4(linear_view?decodeSrgb(over):over,1);}
+ }
+#endif
  if(large_visible==0&&pieces_visible==0)return stage;
  // The scenery at 8x, then a fighter at 8x (colour times coverage, coverage), over the 4x picture, in encoded values as
  // the 4x fighters are laid.
@@ -120,6 +134,21 @@ float4 stagePixel(float2 uv){
  }
  if(!reached)return stage;
  return float4(decoded?decodeSrgb(rgb):rgb,1);
+}
+// The alpha for the HDR pass (mk5_hdr.hpp): 1 less the painted stage's own light, where nothing lies over it.
+float unlit(float2 uv){
+#if defined(MK5_STAGE)&&MK5_ARCADE==2
+ if(stage_visible!=0&&scene_visible!=0){
+  int2 size=int2(sourceWidth,sourceHeight)*4;
+  float4 over=backdrop.Load(int3(clamp(int2(floor(uv*size+1.0/512.0)),int2(0,0),size-1),0));
+  if(over.a==0||over.a>=1.5/255){
+   float bare=1-over.a;
+   if(large_visible!=0)bare*=1-large.Load(int3(clamp(int2(floor(uv*(size*2)+1.0/512.0)),int2(0,0),size*2-1),0)).a;
+   return 1-bare*(1-scene.SampleLevel(imageSampler,uv,0).a);
+  }
+ }
+#endif
+ return 1;
 }
 float4 beamStage(float u,float v,float fine_v){
  float4 stage=stagePixel(float2(u,v));
@@ -258,14 +287,14 @@ float3 phosphor(float2 pixel){
 }
 float4 ps(V v):SV_Target {
  precise float2 uv=(v.pos.xy-float2(viewport_x,viewport_y))/float2(viewport_width,viewport_height);
- if(crtMode==4)return float4(color(phosphor(v.pos.xy)),1);
+ if(crtMode==4)return float4(color(phosphor(v.pos.xy)),unlit(uv));
  if(crtMode==0){
   float3 rgb;
   float4 stage=stagePixel(uv);
   if(stage.a>0)rgb=stage.rgb;
   else if(sample_mode==1)rgb=image.SampleLevel(imageSampler,v.uv,0).rgb;
   else rgb=reconstruct(uv);
-  return float4(color(rgb),1);
+  return float4(color(rgb),unlit(uv));
  }
  if(curvature>0){precise float2 xy=uv*2-1;uv=(xy*(1+curvature*xy.yx*xy.yx)+1)*.5;if(any(uv<0)||any(uv>1))return float4(0,0,0,1);}
  float position=uv.y*sourceHeight-.5;int center=(int)floor(position+.5+1.0/512.0);float phase_y=position-center;float subpixel=sample_scale>0?phase_y:0;float3 beam=0,glow=0;
@@ -281,7 +310,7 @@ float4 ps(V v):SV_Target {
  else if(crtMode==1)selected=phase<.5?float3(1,0,1):float3(0,1,0);
  else {int slot=(int)floor(phase*4);selected=float3(slot==0,slot==1,slot==2);}
  rgb*=brightness_boost*lerp(float3(1,1,1),selected,mask_intensity);
- return float4(color(pow(saturate(rgb),1/gamma_out)),1);
+ return float4(color(pow(saturate(rgb),1/gamma_out)),unlit(uv));
 }
 
 float3 bilateral(int2 p,int2 size){

@@ -350,8 +350,8 @@
       },
       {
         "path": "native/include/mk5_art.hpp",
-        "max": 73,
-        "reason": "MK1's seven stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, sky), no code, colours or ROM bytes. Approved by the user on 21/12/2026."
+        "max": 85,
+        "reason": "MK1's seven stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, sky), no code, colours or ROM bytes. Approved by the user on 21/12/2026; 85 for the Courtyard's scenery palettes (the stages painted on the GPU), approved by the user on 22/12/2026."
       },
       {
         "path": "native/mk2/mk2_art.hpp",
