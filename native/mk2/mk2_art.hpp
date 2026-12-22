@@ -260,9 +260,9 @@ struct Brush {
         return {(at(up, 1) + 2 * at(mid, 1) + at(down, 1)) - (at(up, -1) + 2 * at(mid, -1) + at(down, -1)), (at(down, -1) + 2 * at(down, 0) + at(down, 1)) - (at(up, -1) + 2 * at(up, 0) + at(up, 1))};
     }
     // Spread's field at the pixels: a cell's middle is 1.5 columns in.
-    const float* Wide(int j, bool far = false) {
-        Line& l = (far ? vast : wide)[size_t(j % 2)]; float* o = l.at.data(); if (l.row == j) return o;
-        l.row = j; const int w = (v.W + 3) / 4; const float* t = (far ? v.w.broad : v.w.spread).data() + size_t(j) * Stride(v.W); const F4 u{.125f, .375f, .625f, .875f};
+    const float* Wide(int j, bool vast_one = false) {
+        Line& l = (vast_one ? vast : wide)[size_t(j % 2)]; float* o = l.at.data(); if (l.row == j) return o;
+        l.row = j; const int w = (v.W + 3) / 4; const float* t = (vast_one ? v.w.broad : v.w.spread).data() + size_t(j) * Stride(v.W); const F4 u{.125f, .375f, .625f, .875f};
         o[0] = o[1] = t[0]; for (int i = 0; i < w - 1; ++i) Store(o + 4 * i + 2, t[i] * (1 - u) + t[i + 1] * u); Store(o + 4 * w - 2, All(t[w - 1])); return o;
     }
     F4 Around() {
@@ -475,8 +475,8 @@ inline void Tower(const View& v) {
             const auto [gx, gy] = q.Slope(); F4 lx = Load<F4>(g.x.data() + w), ly = Load<F4>(g.y.data() + w), lz = Load<F4>(g.z.data() + w); const F4 plain = Load<F4>(q.Bright(q.y) + q.x), fine = .5f * bright + .5f * plain;
             if (part == kColumn) {
                 F4 u = All(1); for (int k = 0; k < posts; ++k) { const F4 a = (x - post[size_t(k)]) / 19; u = Pick((a < 1.45f) & (a > -1.45f), a, u); }
-                u = Clamp(u, -1, 1); const F4 au = Max(u, 0) + Max(-u, 0), det = Clamp((fine + 6) / (plain * .6f + 14), .12f, 3), rim = Max(au - .62f, 0), near = Max(Pick(u > 0, lx, -lx), 0) * gain * det;
-                const F4 l = near * (.055f * Max(au - .35f, 0) + .16f * rim * Root(rim)) + .0012f * det; o = {l, l * .52f, l * .19f};
+                u = Clamp(u, -1, 1); const F4 au = Max(u, 0) + Max(-u, 0), det = Clamp((fine + 6) / (plain * .6f + 14), .12f, 3), rim = Max(au - .62f, 0), close_by = Max(Pick(u > 0, lx, -lx), 0) * gain * det;
+                const F4 l = close_by * (.055f * Max(au - .35f, 0) + .16f * rim * Root(rim)) + .0012f * det; o = {l, l * .52f, l * .19f};
             } else {
                 const F4 r = Clamp((fine + 4) / (q.Around() + 4), .15f, 2.2f), det = r * (.375f + .625f * r), lean = -1.125f / (q.Around() + 12), nx = gx * lean, ny = gy * lean, inv = Inverse(nx * nx + ny * ny + 1);
                 const I4 gold = q.Is(kMetal); q.also = part == kMetal ? kStone : kMetal; const F4 e = Max(nx * lx + ny * ly + lz, 0) * inv * gain, k = det * (1 + Clamp(det - 1.12f, 0, 1.4f) * Pick(gold, All(2.4f), All(.25f))); const float d = float(130 - row) / 90, amb = .010f * std::exp(-d * d);
@@ -511,7 +511,7 @@ inline void Forest(const View& v) {
                 uint32_t beside = 0; const size_t i = size_t(y) * W, u = size_t(under) * W;
                 for (int x = from; x < to; x += 4) { const size_t some = size_t(std::min(4, to - x));   // a copy of a fixed size is no call
                     const auto four = [&](const uint8_t* p) { uint32_t m = 0; if (some == 4) std::memcpy(&m, p + x, 4); else std::memcpy(&m, p + x, some); return m; }; const auto pixels = [&](const uint32_t* p) { I4 c{}; if (some == 4) return Load<I4>(p + x); std::memcpy(&c, p + x, some * 4); return c; };
-                    const I4 good = ((I4{} + int32_t(four(v.p.mask + u))) & own) == unit * l.kind, near = pixels(v.raw + u), last = Pick(good, near, Load<I4>(kept.data() + x)), bark = Pick(good, near, beside ? I4{} + int32_t(beside) : last); Store(kept.data() + x, last); for (int k = 0; k < 4; ++k) if (good[k]) beside = uint32_t(near[k]);
+                    const I4 good = ((I4{} + int32_t(four(v.p.mask + u))) & own) == unit * l.kind, close_by = pixels(v.raw + u), last = Pick(good, close_by, Load<I4>(kept.data() + x)), bark = Pick(good, close_by, beside ? I4{} + int32_t(beside) : last); Store(kept.data() + x, last); for (int k = 0; k < 4; ++k) if (good[k]) beside = uint32_t(close_by[k]);
                     uint32_t m = four(kinds + i); const I4 was = (I4{} + int32_t(m)) & own; I4 free = was == unit * int(kClear); for (size_t q = 0; q <= p; ++q) free |= was == unit * int(kPlanes[q].kind);
                     if (!p) free &= ((I4{} + int32_t(four(on.data()))) & byte) != 0;
                     const I4 c = free & byte; const uint32_t to4 = uint32_t(c[0] | c[1] | c[2] | c[3]), shown = ((m & 0x0f0f0f0fu) + 0x7f7f7f7fu) >> 7 & 0x01010101u; if (!to4) continue;
@@ -542,9 +542,9 @@ inline void Forest(const View& v) {
         const uint8_t hazy = any >> 7 ? any | 1 | 1 << kBark : any;   // the sky and the path have air too
         const float y = float(j * 4 - dy);
         const float deep = std::clamp(y / 4, 0.f, float(Hung::kDown) - 1.001f); const int line = int(deep); for (size_t p = 0; p <= kBark; ++p) if (hazy >> p & 1) std::fill_n(misty(p, j), w, 0.f);
-        for (size_t k = 0; k < lamps; ++k) { const Lit& l = lit[k]; const float* near = l.own->air.data() + size_t(line) * Hung::kAcross; const float down = deep - float(line);   // its columns fall between ours
+        for (size_t k = 0; k < lamps; ++k) { const Lit& l = lit[k]; const float* close_by = l.own->air.data() + size_t(line) * Hung::kAcross; const float down = deep - float(line);   // its columns fall between ours
             const int off = l.edge - R, c0 = (off + 4 * kWidest) / 4 - kWidest, part = off - c0 * 4; const float share = float(part) / 4;
-            for (int i = std::max(0, c0) & ~3; i < std::min(w, c0 + 2 * R / 4 + 1); i += 4) { F4 a{}; for (int n = 0; n < 4; ++n) { const int at = i + n - c0; if (at < 0 || at > 2 * R / 4) continue; const float *u = near + at, *b = u + Hung::kAcross; a[n] = (u[0] * (1 - share) + (at ? u[-1] : 0) * share) * (1 - down) + (b[0] * (1 - share) + (at ? b[-1] : 0) * share) * down; }
+            for (int i = std::max(0, c0) & ~3; i < std::min(w, c0 + 2 * R / 4 + 1); i += 4) { F4 a{}; for (int n = 0; n < 4; ++n) { const int at = i + n - c0; if (at < 0 || at > 2 * R / 4) continue; const float *u = close_by + at, *b = u + Hung::kAcross; a[n] = (u[0] * (1 - share) + (at ? u[-1] : 0) * share) * (1 - down) + (b[0] * (1 - share) + (at ? b[-1] : 0) * share) * down; }
                 a *= l.gain; for (int p = 0; p <= kBark; ++p) if (hazy >> p & 1) { float* to = misty(size_t(p), j) + i; Store(to, Load<F4>(to) + a * (p <= l.depth ? 1.f : .35f)); } } }
         for (size_t p = 0; p <= kBark; ++p) if (any >> p & 1) for (int i = 0; i < w; i += 4) { uint32_t need; std::memcpy(&need, here.data() + i, 4); if (!(need & 0x01010101u << p)) continue;
             const F4 X = float(i * 4) + F4{0, 4, 8, 12}; F4 a[3]{}, b[3]{};

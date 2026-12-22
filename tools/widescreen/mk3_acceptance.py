@@ -6,6 +6,7 @@ layer the centre against the arcade frame, the margin audit, the parallax and st
 scenery layers. The same tape without and with the layer must log the same game; the criteria are checked here."""
 import os,sys
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
@@ -55,20 +56,24 @@ def run(all_replays,table):
     # WIDE_DRAW_RECORD=1: the wide run keeps the draw record (mk5_draw_record.hpp) and rebuilds each frame from it
     # (mk3_preview_main.cpp Rebuild); WIDE_DRAW_FRAMES: frames (the JSON frame number) whose record line is printed.
     record=bool(os.environ.get('WIDE_DRAW_RECORD'));listed={int(f) for f in os.environ.get('WIDE_DRAW_FRAMES','').split(',') if f.strip()}
-    with preview.Preview() as p:
-        for name,(rows,frames) in replays(all_replays).items():
+    with preview.Preview() as p,ThreadPoolExecutor(max(1,(os.cpu_count() or 2)//2)) as pool:   # the runs are independent: side by side
+        def pair(item):
+            name,(rows,frames)=item
             tape=p.temp/f'{name}.tape';tape.write_text(mk3_tapes.text(rows),encoding='utf-8')
             options=('--edition','remastered','--hashes','--state-hash','--frames',frames,'--tape',tape)
             stages={'MK3_DARK_STAGES':os.environ.get('MK3_DARK_STAGES','2047')}   # in both runs: `scenery` and `fighters` hash what is shown
-            plain=p.run(*options,timeout=14400,output_limit=1<<30,window_env=stages)
-            wide=p.run(*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**stages,**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
+            both=ThreadPoolExecutor(2);plain=both.submit(p.run,*options,timeout=14400,output_limit=1<<30,window_env=stages)
+            wide=both.submit(p.run,*options,'--wide',timeout=14400,output_limit=1<<30,window_env={'TRIUNIT_WIDE_DEBUG':'1',**stages,**({'TRIUNIT_DRAW_RECORD':'1'} if record else {}),
                        **({'WIDE_DRAW_PIECES':'1','TRIUNIT_DRAW_PIECES_EVERY':'1'} if os.environ.get('WIDE_DRAW_PIECES') else {}),
                        **({k:'1' for k in ('WIDE_HUD_CENSUS','WIDE_REST_CENSUS') if os.environ.get(k)}),
                        **({k:os.environ[k] for k in ('WIDE_RECORD_HASHES',) if os.environ.get(k)})})
+            return name,plain.result(),wide.result()
+        for name,plain,wide in pool.map(pair,replays(all_replays).items()):
             for k in ('hud','rest'):   # F3, F4 censuses (WIDE_HUD_CENSUS, WIDE_REST_CENSUS)
                 if k in wide['summary']:print(f'MK3 {name}: {k}',wide['summary'][k])
             bad=[];fp,fw=plain['frames'],wide['frames']
-            first=next((a['frame'] for a,b in zip(fp,fw) if any(a.get(k)!=b.get(k) for k in SAME)),None)
+            # rm, the 4:3 picture, which nobody sees under the wide one: where the two lights part it takes the wide one's (dark_.joined, 831090a).
+            first=next((a['frame'] for a,b in zip(fp,fw) if any(a.get(k)!=b.get(k) for k in SAME if k!='rm' or not b['wide']['joined'])),None)
             if len(fp)!=len(fw) or first is not None:bad.append(f'1: widescreen changed the game (first frame {first}, {len(fp)}/{len(fw)} frames)')
             for k in ('cycles','frontier','last_frame','audio','dcs'):
                 if plain['summary'].get(k)!=wide['summary'].get(k):bad.append(f'1: the run ends differently ({k})')

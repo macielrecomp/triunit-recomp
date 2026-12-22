@@ -1,4 +1,5 @@
 """Parallel C++ build (workers sized by cores and free memory) with an optional pinned, bounded local ccache."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import hashlib
@@ -129,13 +130,14 @@ def route(args):
                 return None
             links.append(value)
         elif value in ('-pthread', '-municode', '-static', '-s') or value.startswith(('-std=', '-O', '-I', '-D', '-U', '-g', '-fsanitize', '-fno-', '-ffp-contract=')) or (value.startswith('-W') and not value.startswith(('-Wa,', '-Wp,'))):
-            flags.append(value)
+            flags.append('-I' + str(q.ROOT / value[2:]) if value.startswith('-I') else value)   # a scratch unit compiles in its own folder
         else:
             return None
     output = Path(args[-1]).absolute()
     if output.suffix.lower() not in ('.exe', q.EXE):
         return None
-    return dict(compiler=args[0], flags=flags, sources=sources, link_flags=links, executable=output)
+    return dict(compiler=args[0], flags=flags, sources=sources, link_flags=links, executable=output,
+                compile_from_scratch=True)
 
 
 def unlinked(path):
@@ -195,6 +197,9 @@ def failed(message, timed_out=False):
             'stdout': message, 'discarded_output_bytes': 0, 'wall_seconds': 0}
 
 
+PROGRAMS = {}   # what `g++ -print-prog-name` answered, by compiler bytes and PATH
+
+
 def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None,
           timeout=240, workers=None, use_cache=None, cache_directory=CACHE_DIRECTORY,
           compile_from_scratch=False):
@@ -233,14 +238,14 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
     units = []
     result = failed('Build did not finish')
     cache_report = {'enabled': bool(enabled), 'hits': 0, 'misses': 0, 'bytes': 0,
-                    'limit_bytes': MAX_CACHE_BYTES, 'direct_mode': False, 'quota_verified': False}
+                    'limit_bytes': MAX_CACHE_BYTES, 'direct_mode': True, 'quota_verified': False}
     with q.scratch_tree() as (objects, cleanup):
         environment = {k: v for k, v in (env or {}).items() if not k.startswith('CCACHE_')}
         removed_env = tuple(k for k in os.environ if k.startswith('CCACHE_'))
         cache = Path(cache_directory).absolute()
         tool_files = {}
         cache_initialized = False
-        configuration = None
+        configuration = swept = None
 
         def command(args, *, cwd=q.ROOT):
             remaining = deadline - time.perf_counter()
@@ -256,7 +261,6 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                 if not cache.is_relative_to(q.ROOT / 'build/native'):
                     raise ValueError('Compiler cache must stay in project build/native')
                 cache.mkdir(parents=True, exist_ok=True)
-                cache_bytes(cache)
                 marker = cache / 'mk-arcade-cache.json'
                 identity = {'format': 1, 'kind': 'ccache-object-cache', 'limit_bytes': MAX_CACHE_BYTES}
                 if marker.exists():
@@ -277,10 +281,13 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                 cache_initialized = True
                 tool_files[str(compiler.resolve())] = q.sha(compiler)
                 for name in ('cc1plus', 'as'):
-                    found = command([compiler, '-print-prog-name=' + name])
-                    if not found['passed']:
-                        raise RuntimeError(found['stdout'])
-                    path = Path(found['stdout'].strip())
+                    asked = (str(compiler), tool_files[str(compiler.resolve())], environment.get('PATH', os.environ.get('PATH')), name)
+                    if asked not in PROGRAMS:   # one answer per compiler: 0.4 s a question with the machine full (21/12/2026)
+                        found = command([compiler, '-print-prog-name=' + name])
+                        if not found['passed']:
+                            raise RuntimeError(found['stdout'])
+                        PROGRAMS[asked] = found['stdout'].strip()
+                    path = Path(PROGRAMS[asked])
                     if not path.is_absolute():
                         located = shutil.which(str(path), path=environment.get('PATH', os.environ.get('PATH')))
                         if located is None and q.SYSTEM != 'windows':
@@ -294,7 +301,7 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                 configuration = objects / 'ccache.conf'
                 configuration.write_text('\n'.join([
                     'cache_dir = ' + cache.as_posix(), 'temporary_dir = ' + objects.as_posix(),
-                    'max_size = ' + CACHE_SIZE, 'compiler_check = content', 'direct_mode = false',
+                    'max_size = ' + CACHE_SIZE, 'compiler_check = content', 'direct_mode = true',   # a hit reads no preprocessor: 1.2 s a unit without it (21/12/2026)
                     'depend_mode = false', 'inode_cache = false',
                     'hard_link = false', 'file_clone = false',
                     'compression = true', 'hash_dir = true', 'debug = false',
@@ -359,17 +366,16 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                     if configuration is not None and configuration.is_file():
                         # ccache keeps CACHE_SIZE by itself as it stores; a full sweep on every build passed its deadline
                         # with several builds side by side (20/12/2026).
-                        if cache_bytes(cache) > int(CACHE_SIZE.removesuffix('MB')) * 10**6:
+                        swept = cache_bytes(cache)
+                        if swept > int(CACHE_SIZE.removesuffix('MB')) * 10**6:
+                            swept = None   # measured again below
                             trimmed = maintain([tool, '--cleanup'])
                             if not trimmed['passed']:
                                 raise RuntimeError(trimmed['stdout'] or 'ccache --cleanup did not finish')
                         if (objects / 'stats.log').is_file():
-                            try:
-                                stats = maintain([tool, '--print-log-stats', '--format', 'json'])
-                                if not stats['passed']:
-                                    raise RuntimeError(stats['stdout'])
-                                values = json.loads(stats['stdout'])
-                                cache_report['stats'] = values
+                            try:   # one counter name a line, '#' before each source: what --print-log-stats adds up
+                                values = Counter(l for l in (objects / 'stats.log').read_text(encoding='utf-8', errors='replace').splitlines() if not l.startswith('#'))
+                                cache_report['stats'] = dict(values)
                                 cache_report['hits'] = values.get('direct_cache_hit', 0) + values.get('preprocessed_cache_hit', 0)
                                 cache_report['misses'] = values.get('cache_miss', 0)
                             except Exception as error:
@@ -381,7 +387,7 @@ def build(compiler, flags, sources, link_flags, executable, scratch, *, env=None
                     result['stdout'] += '\nCompiler cache maintenance: ' + str(error)
                 finally:
                     try:
-                        cache_report['bytes'] = cache_bytes(cache)
+                        cache_report['bytes'] = cache_bytes(cache) if swept is None else swept
                         cache_report['quota_verified'] = cache_report['bytes'] <= MAX_CACHE_BYTES
                         if not cache_report['quota_verified']:
                             raise RuntimeError('Compiler cache exceeded its size budget')

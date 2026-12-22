@@ -49,6 +49,17 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(scratch.exists())
         self.assertFalse(cleanup["exists_after"])
 
+    def test_timeline_names_each_command_and_its_owner(self):
+        import json, os
+        with quality.scratch_tree() as (scratch, _):
+            os.environ["TRIUNIT_TIMELINE"] = str(scratch / "timeline.jsonl")
+            try:
+                quality.command([sys.executable, "-B", "probe.py"], scratch, env={"TRIUNIT_OWNER": "a-test"})
+            finally:
+                del os.environ["TRIUNIT_TIMELINE"]
+            rows = [json.loads(line) for line in (scratch / "timeline.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["owner"], r["kind"], r["name"], r["passed"]) for r in rows], [("a-test", "script", "probe.py", False)])
+
     def test_nonzero_is_not_masked(self):
         with quality.scratch_tree() as (scratch, _):
             result = quality.command([sys.executable, "-c", "raise SystemExit(19)"], scratch)

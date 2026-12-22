@@ -6,6 +6,7 @@ on its limit; per live chunk (about 17 frames) the RAM, CPU registers and cycles
 limits. The same replay without and with the layer must log the same game; the criteria are checked here."""
 import hashlib,json,os,subprocess,sys
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
@@ -324,11 +325,15 @@ def run(all_replays,table):
                      *package.LIBRARIES,'-o',exe],scratch,cwd=ROOT,env=env,timeout=3600)
         if not b['passed']:
             return ['MK2 build: '+' '.join(u.get('output_tail','')[-1500:] for u in b.get('build_units',[]) if not u['passed'])]
-        for name in REPLAYS+(ALL if all_replays else []):
+        def pair(name):
             tape=ROOT/'tools/mk2'/f'{name}.json'
             if name in mk2_tapes.MADE:   # a generated replay (tools/widescreen/mk2_tapes.py)
                 tape=scratch/f'{name}.json';tape.write_text(json.dumps(mk2_tapes.MADE[name]()))
-            (r0,plain),(r1,wide)=play(exe,tape,scratch/'plain',False),play(exe,tape,scratch/'wide',True)
+            own=scratch/name.replace('/','-')
+            both=ThreadPoolExecutor(2);plain,wide=both.submit(play,exe,tape,own/'plain',False),both.submit(play,exe,tape,own/'wide',True)
+            return name,plain.result(),wide.result()
+        pool=ThreadPoolExecutor(max(1,(os.cpu_count() or 2)//2))   # the replays are independent: side by side
+        for name,(r0,plain),(r1,wide) in pool.map(pair,REPLAYS+(ALL if all_replays else [])):
             bad=[]
             flashes=[tuple(map(int,l.split()[1:3])) for l in r1.stderr.splitlines() if l.startswith('FLASH ')]   # advisory (mk5wide::Flash)
             for l in r1.stderr.splitlines():

@@ -24,6 +24,7 @@ all of it for MK1, MK2 and MK3 (--all adds the long replays that visit every are
 It prints the edge coverage table (per arena and scenery layer: the fewest margin columns its art covered) and exits 1 on
 any failure. Needs the authenticated ROMs and the setup's generated code; nothing is written outside a temporary tree."""
 import argparse,json,os,sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
@@ -53,13 +54,16 @@ def mk1(all_tapes):
         env={'PATH':str(q.DEFAULT_CC.parent)+os.pathsep+os.environ['PATH'],'TEMP':str(scratch),'TMP':str(scratch),'MK1_GAME_VOLUME':'0',
              **{k:v for k,v in os.environ.items() if k.startswith('WIDE_')}}   # the test's diagnostics (WIDE_TRACE, WIDE_DUMP_*)
         chosen=os.environ.get('ACCEPT_TAPES')   # a comma-separated subset (diagnostics)
-        for name in chosen.split(',') if chosen else MK1_TAPES+(MK1_ALL if all_tapes else []):
+        def play(name):
             source=routes.HERE/'tapes'/f'{name}.json'
             if name in MK1_MADE:
                 from tools.widescreen import mk1_tapes
                 source=scratch/f'{name}.json';mk1_tapes.write(source,MK1_MADE[name](mk1_tapes))
             tape=scratch/f'{name}.tsv';tape.write_bytes(routes.render_tape(source))
             r=q.command([exe,ROOT,tape,seed],scratch,cwd=ROOT,env=env,timeout=7200,output_limit=1<<20)
+            return name,r
+        pool=ThreadPoolExecutor(max(1,(os.cpu_count() or 2)//2))   # the tapes are independent: side by side
+        for name,r in pool.map(play,chosen.split(',') if chosen else MK1_TAPES+(MK1_ALL if all_tapes else [])):
             lines=[l for l in r['stdout'].splitlines() if l.startswith('{')]
             result=json.loads(lines[-1]) if lines else {}
             print(f'MK1 {name}:',r['passed'] and 'PASS' or 'FAIL',{k:v for k,v in result.items() if k!='coverage'})

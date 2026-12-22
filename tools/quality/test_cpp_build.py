@@ -92,6 +92,19 @@ class CppBuildTests(unittest.TestCase):
                     self.assertEqual(result['compiler_cache']['hits'], 1)
             self.assertFalse(cleanup['exists_after'])
 
+    def test_a_test_command_finds_its_generated_unit_in_the_cache_from_another_folder(self):
+        if not (q.SYSTEM == 'windows' and builder.CCACHE.is_file()):
+            self.skipTest('Pinned compiler cache executable unavailable')
+        for index in range(2):
+            with q.scratch_tree() as (scratch, _):
+                (scratch/'own.hpp').write_text('#define OWN 7\n')
+                source = scratch/'pair.cpp'
+                source.write_text('#include "own.hpp"\n#include "mk5_controls.hpp"\nint main() { return OWN; }\n')
+                result = q.command([q.DEFAULT_CC, '-std=c++17', '-O1', '-Inative/include', source, '-o', scratch/'pair.exe'], scratch, env=self.env)
+                self.assertTrue(result['passed'], result['stdout'])
+                self.assertEqual(q.command([scratch/'pair.exe'], scratch)['exit_code'], 7)
+        self.assertEqual((result['compiler_cache']['hits'], result['compiler_cache']['misses']), (1, 0))
+
     def test_same_size_same_mtime_header_change_invalidates_cached_code(self):
         first, _ = self.build(name='first', cached=True)
         self.assertTrue(first['passed'], first['stdout'])
@@ -155,7 +168,7 @@ class CppBuildTests(unittest.TestCase):
 
     def test_maintenance_failure_still_measures_cache_and_preserves_cleanup(self):
         real = q.command
-        for mode in ('--print-log-stats', '--cleanup'):
+        for mode in ('--statistics', '--cleanup'):
             with self.subTest(mode=mode):
                 clock = type('Clock', (), {})()
                 expired = [False]
@@ -165,7 +178,8 @@ class CppBuildTests(unittest.TestCase):
                         expired[0] = True
                         return builder.failed('Simulated maintenance timeout', True)
                     return real(args, *positional, **kwargs)
-                with patch.object(builder, 'time', clock), patch.object(q, 'command', side_effect=fail_maintenance), \
+                unread = patch.object(builder, 'Counter', side_effect=ValueError('Simulated unreadable statistics')) if mode == '--statistics' else patch.object(builder, 'Counter', builder.Counter)
+                with unread, patch.object(builder, 'time', clock), patch.object(q, 'command', side_effect=fail_maintenance), \
                         patch.object(builder, 'CACHE_SIZE', '0MB'):   # over the limit: the sweep runs (0 = no limit for ccache)
                     result, _ = self.build(name='maintenance-' + mode[2:], cached=True)
                 self.assertFalse(result['passed'])

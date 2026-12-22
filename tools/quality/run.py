@@ -374,6 +374,33 @@ class ProcessGroup:
             time.sleep(0.025)
 
 
+def timeline(args, result, environment, built=None):
+    """TRIUNIT_TIMELINE=<file>: one line per command of this process and of the scripts it starts (measures only; plan
+    2026-12-21, Fase 0). kind: build (a whole parallel build; its compile and link lines are parts of it), compile,
+    link, script, run, tool. owner: TRIUNIT_OWNER, the test the command belongs to."""
+    path = os.environ.get("TRIUNIT_TIMELINE")
+    if not path:
+        return result
+    text = [str(a) for a in args]
+    tools = [Path(a).name.lower() for a in text[:2]]
+    compiler = any(t.startswith(("g++", "clang++", "c++")) for t in tools)
+    kind = ("build" if built else "compile" if "-c" in text else "link" if "-o" in text else "tool") if compiler else (
+        "script" if tools[0].startswith("python") else "tool" if tools[0].startswith("ccache") else "run")
+    name = (text[text.index("-c") + 1] if kind == "compile" else text[-1] if kind in ("build", "link") else
+            next((a for a in text[1:] if a.endswith(".py")), text[0]) if kind == "script" else text[0])
+    row = {"owner": environment.get("TRIUNIT_OWNER") or os.environ.get("TRIUNIT_OWNER", ""), "kind": kind,
+           "name": Path(name).name, "wall": result.get("wall_seconds", 0), "passed": result.get("passed")}
+    if built:   # which executable: the sources' bytes and the flags, apart (flags may name a test's own folder)
+        digest = lambda values: hashlib.sha256("\n".join(values).encode()).hexdigest()[:16]
+        cache = result.get("compiler_cache", {})
+        row.update(units=len(built["sources"]), hits=cache.get("hits"), misses=cache.get("misses"),
+                   sources=digest([sha(p) for p in built["sources"]]),
+                   flags=digest([*map(str, built["flags"]), *map(str, built["link_flags"])]))
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(row) + "\n")
+    return result
+
+
 def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_LIMIT, *, unset_env=(), parallel_cpp=True):
     """Bound output in memory and reap the owned process tree on timeout."""
     if not WARNINGS_AS_ERRORS:
@@ -385,7 +412,7 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
         from tools.quality.cpp_build import route, build
         selected = route(args)
         if selected is not None and selected["executable"].is_relative_to(Path(scratch).absolute()):
-            return build(**selected, scratch=scratch, env=env, timeout=timeout)
+            return timeline(args, build(**selected, scratch=scratch, env=env, timeout=timeout), env or {}, selected)
     if args and Path(str(args[0])).name.lower().startswith(("g++", "clang++", "c++", "ccache")):
         args = for_system(args)
     started = time.perf_counter()
@@ -479,7 +506,7 @@ def command(args, scratch, timeout=120, env=None, cwd=None, output_limit=OUTPUT_
                       stdout=b"".join(chunks).decode("utf-8", errors="replace"),
                       discarded_output_bytes=discarded)
     result["wall_seconds"] = round(time.perf_counter() - started, 6)
-    return result
+    return timeline(args, result, environment)
 
 
 def all_passed(rows):
@@ -769,13 +796,13 @@ def fast(cc, sanitizer, scratch, graphics=False):
         name, sources, extra, _ = case
         extra = sorted(extra, key=lambda flag: flag.startswith("-l"))   # libraries after every source: the parallel route's form
         build = command(flags + [str(ROOT / path) for path in sources] + extra + ["-o", str(folder(name) / (name + ".exe"))],
-                        folder(name), timeout=SLACK * (240 if name == "mk2-foundation" else 120), env=env)
+                        folder(name), timeout=SLACK * (240 if name == "mk2-foundation" else 120), env={**env, "TRIUNIT_OWNER": name})
         return {"name": name, "build": compact(build), "passed": False,
                 "sources": {path: sha(ROOT / path) for path in sources}}
 
     def run_case(case, row, slack=1):
         name, arguments = case[0], case[3]
-        own = {**env, "MK5_SHADER_CACHE": str(folder(name) / "shader-cache")}   # not the games' cache
+        own = {**env, "MK5_SHADER_CACHE": str(folder(name) / "shader-cache"), "TRIUNIT_OWNER": name}   # not the games' cache
         exe = folder(name) / (name + ".exe")
         if row["build"]["passed"]:
             run = command([exe, *arguments], folder(name), timeout=slack * {"scalefx-window": 90, "fighter-bicubic-window": 90}.get(name, 30), env=own)   # hang guards, about 2x the runs measured idle on 06/12 (fighter 41 s)
@@ -821,7 +848,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
     def run_script(name, script, classes, limit, slack=1):
         memory = CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY
         result = command([sys.executable, "-B", script, *classes], folder(name), timeout=slack * limit,
-                         env={"TRIUNIT_BUILD_MEMORY": str(memory)})
+                         env={"TRIUNIT_BUILD_MEMORY": str(memory), "TRIUNIT_OWNER": name})
         return report({"name": name, "passed": result["passed"], "script_sha256": sha(script), "run": compact(result)})
 
     jobs += [(9999 - LONGEST.index(script.name) if script.name in LONGEST else limit, CLOSURE_MEMORY if limit >= 600 else SCRIPT_MEMORY,
