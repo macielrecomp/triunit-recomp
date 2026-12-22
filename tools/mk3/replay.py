@@ -79,16 +79,28 @@ class Native:
         spec+=[f'window {lo} {hi}' for lo,hi in ([window] if window else [])+list(windows)]
         spec+=['events'] if events else []
         spec+=['first all'] if first_all else []
+        text,run=self._execute(spec,timeout)
+        if raw:return text
+        out=replay_state.parse_native(text);out['wall_seconds']=run['wall_seconds'];out['stdout_bytes']=len(text)
+        out['metrics']=run.get('metrics',{})
+        self.runs.append(run['wall_seconds'])
+        return out
+
+    def execute(self,spec,timeout=900):
+        """The stdout of one run of these spec lines (the routes of tools/quality/replay_check.py)."""
+        return self._execute(spec,timeout)[0]
+
+    def fields(self):
+        """The ADSP field names, in the order of a record."""
+        return json.loads(self.execute(['horizon 1000']).splitlines()[0])['fields']
+
+    def _execute(self,spec,timeout):
         with q.scratch_tree() as (temp,cleanup):
             (temp/'spec.txt').write_text('\n'.join(spec)+'\n',encoding='ascii')
             run=q.command([self.exe,ROOT/'roms/mk3',reference.SEED,self.temp/'gfx.txt',temp/'spec.txt'],temp,cwd=ROOT,env=self.env,timeout=timeout,output_limit=256<<20)   # K3: 6-min tower routes print > 64 MB of records
         if cleanup.get('exists_after'):raise RuntimeError('native run scratch retained')
         if not run['passed'] or run['discarded_output_bytes']:raise RuntimeError('native replay failed: '+run['stdout'][-1500:])
-        if raw:return run['stdout']
-        out=replay_state.parse_native(run['stdout']);out['wall_seconds']=run['wall_seconds'];out['stdout_bytes']=len(run['stdout'])
-        out['metrics']=run.get('metrics',{})
-        self.runs.append(run['wall_seconds'])
-        return out
+        return run['stdout'],run
 
 
 class Explorer:

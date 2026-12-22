@@ -24,7 +24,7 @@ Usage:
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import argparse,base64,copy,datetime,hashlib,json,random,re,sys,threading,time,zlib
+import argparse,base64,copy,datetime,functools,hashlib,json,random,re,sys,threading,time,zlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.quality import run as q
 from tools.mk3 import reference,replay,replay_reference,replay_state,roms,specials,tower,versus
@@ -330,8 +330,13 @@ def observer_sha():
 
 def original_identities(tape):
     """The identities the Original's result depends on; a change requires a recapture."""
+    return dict(**original_files(),tape_sha256=tape_sha(tape))
+
+
+@functools.cache   # once a process: the core has 354 MB and every receipt asks (37 s for 97 routes)
+def original_files():
     return dict(core_sha256=q.sha(reference.CORE),program_sha256=roms.verify(ROOT/'roms/mk3')['program_sha256'],seed_sha256=q.sha(reference.SEED),
-                tape_sha256=tape_sha(tape),observer_sha256=observer_sha())
+                observer_sha256=observer_sha())
 
 
 def needs_recapture(receipt,current=None):
@@ -433,20 +438,27 @@ def regress(native,receipt):
     """Native run against the receipt digest (seconds, no Original). Not an integral comparison."""
     t0=time.perf_counter();tape=receipt_tape(receipt)
     nat=native.run(replay.STEP,replay.STEP,replay.NEVER,receipt['horizon'],tape,[(r,0) for r in replay_state.REGIONS],events=True,first_all=True)
-    links=chain(nat['records'],nat['fields']);want=receipt['digest']
+    ev=nat['events']
+    return dict(verdict(receipt,dict(links=chain(nat['records'],nat['fields']),records=len(nat['records']),end_cycle=nat['records'][-1]['cycle'],
+        regions={n:hashlib.sha256(nat['dumps'][(n,0)]).hexdigest() for n in replay_state.REGIONS},events_total=ev['events_total'],
+        dcs=ev['events_full']['dcs'],first_set=nat['summary']['first_set'])),seconds=round(time.perf_counter()-t0,2))
+
+
+def verdict(receipt,run):
+    """A native run (links of its records, END regions, streams, first executions) against the receipt of its route."""
+    links,want=run['links'],receipt['digest']
     first=next((k for k,(a,b) in enumerate(zip(links,want['links'])) if a[:16]!=b),None)
     if first is None and len(links)!=len(want['links']):first=min(len(links),len(want['links']))
-    regions=[n for n in replay_state.REGIONS if hashlib.sha256(nat['dumps'][(n,0)]).hexdigest()!=receipt['integral']['end_region_sha256'][n]]
-    ev=nat['events'];streams=[n for n in replay_state.STREAMS if ev['events_total'][n]!=receipt['events']['totals'][n]]
-    if ev['events_full']['dcs']!=dcs_rows(receipt):streams.append('dcs list')
-    sets,_=first_set(nat['summary'])
+    regions=[n for n in replay_state.REGIONS if run['regions'][n]!=receipt['integral']['end_region_sha256'][n]]
+    streams=[n for n in replay_state.STREAMS if run['events_total'][n]!=receipt['events']['totals'][n]]
+    if run['dcs']!=dcs_rows(receipt):streams.append('dcs list')
+    sets,_=first_set(run)
     changed=[k for k in KINDS if pairs_sha(sets[k])!=receipt['first_executions'][k]['sha256']]
     ok=first is None and not regions and not streams and links[-1]==want['final']
-    return dict(name=receipt['name'],passed=ok,records=len(nat['records']),first_differing_block=first,
-                first_differing_cycles=None if first is None else [nat['records'][min(first*CHAIN,len(nat['records'])-1)]['cycle'],
-                                                                  nat['records'][min(first*CHAIN+CHAIN-1,len(nat['records'])-1)]['cycle']],
+    return dict(name=receipt['name'],passed=ok,records=run['records'],end_cycle=run['end_cycle'],first_differing_block=first,
+                first_differing_cycles=None if first is None else [first*CHAIN*replay.STEP,(first+1)*CHAIN*replay.STEP],   # record k is due at (k+1) steps
                 end_regions_differing=regions,streams_differing=streams,first_executions_changed=changed,
-                recapture_needed=needs_recapture(receipt),integral_comparison_at=receipt['integral']['at'],seconds=round(time.perf_counter()-t0,2),
+                recapture_needed=needs_recapture(receipt),integral_comparison_at=receipt['integral']['at'],
                 note='digest check of the native run only; not a new integral comparison with the Original')
 
 

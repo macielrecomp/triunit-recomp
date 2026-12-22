@@ -11,7 +11,7 @@ in both profiles. Output: C++ units per 0x80000-bit PC range plus a page dispatc
 """
 from collections import Counter
 from pathlib import Path
-import argparse,hashlib,json,os,re,sys,time
+import argparse,gzip,hashlib,json,os,re,sys,time,zlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.quality import run as q
 from tools.mk2.offline_decode import BASE,END,scan_aligned
@@ -388,6 +388,38 @@ def write(directory,rom,rows=None):
         path=Path(directory)/name;path.write_text(source,encoding='utf-8',newline='\n');paths.append(path)
     return paths,receipt
 
+KEPT=ROOT/'build/native/generated-units'   # one file, a few MB, local only: the units of the last sources (20 s of analysis)
+
+def kept_files():
+    """The files `units` depends on: the generators (tests left out), the pinned decoder and the ROM map. The route receipts
+    are checked by route_keys, the tools that only compile (tools/quality) change no unit (tools/mk3/test_kept_units.py)."""
+    files=[p for d in ('tools/mk2','tools/mk3','tools/setup') for p in (ROOT/d).rglob('*') if p.suffix in ('.py','.json') and not p.name.startswith('test_')]
+    return files+[p for p in (ROOT/'docs/investigation/decoder-research').rglob('*') if p.is_file()]+[roms.SOURCE]
+
+def kept_key(rom):
+    rows=[p.relative_to(ROOT).as_posix()+' '+q.sha(p) for p in sorted(kept_files())]
+    return hashlib.sha256('\n'.join([sys.version,hashlib.sha256(rom).hexdigest(),*rows]).encode()).hexdigest()
+
+def write_kept(directory,rom):
+    """`write` from the units kept under the SHA-256 of their inputs, generated when those changed."""
+    path=KEPT/f'mk3-{kept_key(rom)}.json.gz';started=time.perf_counter()
+    try:kept=json.loads(gzip.decompress(path.read_bytes()))
+    except (OSError,ValueError,EOFError,zlib.error):kept=None
+    if kept:
+        route_keys()   # the receipts named there are still the ones it was made from
+        paths=[]
+        for name,source in kept['units'].items():
+            p=Path(directory)/name;p.write_text(source,encoding='utf-8',newline='\n');paths.append(p)
+        return paths,dict(kept['receipt'],kept=path.name,analysis_seconds=0,generation_seconds=round(time.perf_counter()-started,3))
+    rows,proof=scan(rom);paths,receipt=write(directory,rom,rows)
+    receipt['scan']={k:proof[k] for k in ('positions','truncated','compile_seconds','decode_seconds')}
+    receipt=json.loads(json.dumps(receipt))
+    KEPT.mkdir(parents=True,exist_ok=True);own=path.with_suffix(f'.{os.getpid()}')
+    own.write_bytes(gzip.compress(json.dumps(dict(units={p.name:p.read_text('utf-8') for p in paths},receipt=receipt)).encode(),6));os.replace(own,path)
+    for old in KEPT.glob('mk3-*.json.gz'):
+        if old!=path:old.unlink(missing_ok=True)
+    return paths,receipt
+
 # Native test/driver build of the units: same flags as the earlier single-command builds, separate compilation in two
 # workers with the project's single bounded object cache (tools/quality/cpp_build.py, build/native/compiler-cache).
 FLAGS=['-std=c++17','-O2','-ffp-contract=off','-Wall','-Wextra','-Werror','-static','-municode']
@@ -399,10 +431,8 @@ def build(scratch,sources,executable,*,defines=(),rows=None,timeout=1800,unicode
     from tools.quality import cpp_build
     rom=roms.program_image(ROOT/'roms/mk3',roms.definition())
     started=time.perf_counter()
-    if rows is None:rows,proof=scan(rom)
-    else:proof=None
-    units,receipt=write(scratch,rom,rows)
-    receipt['scan']=proof and {k:proof[k] for k in ('positions','truncated','compile_seconds','decode_seconds')}
+    if rows is None:units,receipt=write_kept(scratch,rom)
+    else:units,receipt=write(scratch,rom,rows);receipt['scan']=None
     receipt['wall_seconds']=round(time.perf_counter()-started,3)
     cc=q.DEFAULT_CC;env={'PATH':str(cc.parent)+os.pathsep+os.environ['PATH']}
     result=cpp_build.build(cc,[*(f for f in FLAGS if unicode or f!='-municode'),*defines,'-I'+str(ROOT/'native/include'),'-I'+str(ROOT/'native/mk3'),'-I'+str(ROOT/'native/mk2'),setup_mk3.include()],

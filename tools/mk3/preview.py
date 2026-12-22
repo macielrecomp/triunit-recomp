@@ -41,7 +41,7 @@ class Preview:
             from tools.quality import cpp_build
             started=time.perf_counter()
             rom=roms.program_image(ROOT/'roms/mk3',roms.definition())
-            rows,_=generate.scan(rom);units,self.generation=generate.write(self.temp,rom,rows);self.units=units
+            units,self.generation=generate.write_kept(self.temp,rom);self.units=units
             self.generation_seconds=round(time.perf_counter()-started,3)
             cc=q.DEFAULT_CC;self.env={'PATH':str(cc.parent)+os.pathsep+os.environ['PATH']}
             self.exe=self.temp/'mk3.exe'

@@ -2,7 +2,7 @@
 
 events.dcs is the Original/native sound-port write stream, [[TMS cycle, value], ...] from reset. Each write carries one
 byte; a command is a consecutive pair (high byte, then low byte; its cycle is the low byte's), as the Original's
-0xffaa88b0 / 0xffaa8920 writes paired in tools/mk3/test_fight.py observe. Every command gets its route and the phase it
+0xffaa88b0 / 0xffaa8920 writes paired (tools/mk3/test_fight.py observe, in the Git history until 22/12/2026). Every command gets its route and the phase it
 was heard in: the last project mark (MARKS) written before it, a mark opening its own phase.
 
 The class (musica / fala / efeito) comes only from EVIDENCE, each entry citing its ROM caller or DCS code; every other
@@ -19,7 +19,7 @@ sys.path.insert(0,str(ROOT))
 from tools.mk3 import explore
 ROUTES=ROOT/'build/native/mk3-m2/routes'
 UNCLASSIFIED='sem classe'
-# Marks already used by the project's routes (tools/mk3/test_attract.py, test_fight.py; docs/MK3_DEVELOPMENT.md J2/J3).
+# Marks already used by the project's routes (tools/mk3/explore.py attract, fight, match; docs/MK3_DEVELOPMENT.md J2/J3).
 MARKS={0x0451:'rodada demo do attract (primeiro comando de cada rodada)',0x2341:'"Round" 1',0x2346:'"Round" 2',
        0x233d:'round start',0x0038:'tela de continue',0x0021:'fim da partida'}
 # Class only with a cited caller in the ROM or the DCS code.

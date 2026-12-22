@@ -1,7 +1,9 @@
 #include "mk3_board.hpp"
 #include "mk3_dcs.hpp"
+#include "mk5_program.hpp"
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -9,6 +11,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -53,6 +56,12 @@
 // address, value, cycle low, cycle high: dcs = writes to the sound port 0x01680000 (dcs data_w); dma = writes to the DMA
 // registers 0x01a00000-0x01a000ff and the mirror 0x01a80000-0x01a800ff; input = reads of io offsets 0-3 (IN0 IN1 DSW
 // IN2, value returned); cmos = writes to 0x01400000-0x0145ffff (enabled or not, as midwunit cmos_w receives them).
+//   digest MASK...          no record lines: the records are hashed as tools/mk3/explore.py chain does (canonical JSON, one
+//                           MASK per ADSP field), and one line per run carries the links and what explore.regress compares
+//   route NAME              the lines after it, up to the next route, are the horizon and the rows (tape, mutate) of one route:
+//                           every route runs from reset, what several have in common once: at the first row that differs
+//                           the whole Board and this harness are copied (tools/quality/replay_check.py). Needs digest.
+//   workers N               threads that run the routes
 namespace {
 constexpr uint32_t kPixbltRestart = 0x02000000;   // ST.P: a PIXBLT restart re-entry is not an instruction boundary
 
@@ -94,6 +103,7 @@ struct Spec {
     struct Mutation { uint32_t word; uint16_t mask; uint64_t cycle; };
     std::vector<Mutation> mutations;
     bool game = false, routes = false, first_all = false, events = false;
+    std::vector<uint64_t> digest;
     uint64_t bot = 0;
     struct BotWord { uint32_t address; bool pointer; uint32_t offset; };
     std::vector<BotWord> bot_words;
@@ -112,6 +122,7 @@ Spec ReadSpec(const std::vector<std::string>& lines) {
         else if (key == "window") { uint64_t lo = 0, hi = 0; ok = bool(row >> lo >> hi) && lo <= hi; s.windows.emplace_back(lo, hi); }
         else if (key == "first") { std::string all; ok = bool(row >> all) && all == "all"; s.first_all = true; }
         else if (key == "events") s.events = true;
+        else if (key == "digest") { for (uint64_t mask; row >> mask;) s.digest.push_back(mask); ok = s.digest.size() == mk3::Dcs8k::FieldNames().size(); }
         else if (key == "bot") {
             ok = bool(row >> s.bot) && s.bot;
             for (std::string t; row >> t;) {   // WORD, or POINTER:OFFSET (the word at OFFSET bits past the long at POINTER)
@@ -271,6 +282,10 @@ struct Session {
     size_t pcm_seen = 0, nonzero = 0, writes_dropped = 0, reads_dropped = 0, bot_dcs = 0;
     size_t tape = 0, mutation = 0, dump = 0, point = 0;
     uint64_t next = ~0ull, bot_next = 0, last = 0;
+    uint64_t due = 0;                 // no spec line acts before this cycle (0: not known, look)
+    size_t records = 0;               // digest: records so far, the digests of the open block, the links of the closed ones
+    std::vector<uint8_t> block;
+    std::vector<std::string> links;
     std::vector<std::pair<std::string, uint64_t>> dumps;   // spec.dumps by cycle; 0: at the END record
     uint64_t stop_at = ~0ull;         // fork: the first boundary >= stop_at is left unhandled (keep: handled after a copy)
     bool keep = false, forked = false;
@@ -283,24 +298,67 @@ struct Session {
         std::stable_sort(dumps.begin(), dumps.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
         for (dump = 0; dump < dumps.size() && (!dumps[dump].second || (last && dumps[dump].second <= last)); ++dump) {}
         if (!last) next = spec.step ? spec.first : ~0ull;
+        due = 0;
     }
+    uint64_t Due() const {
+        uint64_t c = std::min(spec.horizon, stop_at);
+        if (tape < spec.tape.size()) c = std::min(c, spec.tape[tape].cycle);
+        else if (spec.bot) c = std::min(c, bot_next);
+        if (mutation < spec.mutations.size()) c = std::min(c, spec.mutations[mutation].cycle);
+        if (point < spec.points.size()) c = std::min(c, spec.points[point]);
+        if (dump < dumps.size()) c = std::min(c, dumps[dump].second);
+        return next <= spec.last ? std::min(c, next) : c;
+    }
+    // Bounded memory: a list this long is trimmed to the window entries. Without a window nothing is kept: short, it stays in the cache.
+    size_t Longest() const { return spec.windows.empty() ? 4096 : size_t(1) << 20; }
     bool Inside(uint64_t cycle) const {
         for (const auto& [lo, hi] : spec.windows) if (cycle >= lo && cycle <= hi) return true;
         return false;
     }
+    // The record as explore.canonical and json.dumps write it, its sha256 into the open block; explore.chain's link when it is full.
+    void Digest(const mk3::Board& b, const char* at, const std::array<uint64_t, 7>& hash) {
+        const auto& s = b.s;
+        std::string t = "[";
+        const auto number = [&](uint64_t v) { t += std::to_string(v); t += ','; };
+        const auto hex = [&](uint64_t v) { char text[24]; std::snprintf(text, sizeof text, "\"%llx\",", (unsigned long long)v); t += text; };
+        const auto close = [&] { t.back() = ']'; t += ','; };   // over the last comma of a list
+        t += at; t += ','; number(b.Cycles()); number(s.pc); number(s.status);
+        t += '['; for (unsigned i = 0; i < 31; ++i) number(i < 16 ? s.a[i] : s.b[i - 16]);
+        close(); t += '['; for (size_t k = 0; k < 6; ++k) hex(hash[k]);
+        close(); t += '['; for (const auto v : b.o.dma) number(v);
+        close(); t += '['; for (const auto v : b.o.tms_io) number(v);
+        close(); number(s.video_control);
+        if (!b.dcs_frontier.empty()) t += "null,";
+        else {
+            const auto fields = b.dcs.Fields();
+            t += '['; for (size_t k = 0; k < fields.size(); ++k) if (mk3::Dcs8k::FieldNames()[k] != "totalcycles") number(fields[k] & spec.digest[k]);
+            close();
+        }
+        t += '['; number(b.dcs.pcm.size() - pcm_seen); hex(hash[6]); close();
+        if (!spec.events) t += "null,";
+        else { t += '['; for (unsigned k = 0; k < 4; ++k) { t += '['; number(events.count[k]); hex(events.hash[k]); close(); } close(); }
+        t.back() = ']';
+        Bytes(Sha256({t.begin(), t.end()}));
+        if (++records % 64 == 0) Link();
+    }
+    void Bytes(const std::string& digest) { for (size_t k = 0; k < digest.size(); k += 2) block.push_back(uint8_t(std::stoul(digest.substr(k, 2), nullptr, 16))); }
+    void Link() { links.push_back(Sha256(block)); block.clear(); Bytes(links.back()); }   // the next block starts with this link
     void Emit(const mk3::Board& b, const char* at) {
         const auto& s = b.s;
-        Put(out, "{\"spec\":%s,\"cycle\":%llu,\"pc\":%u,\"status\":%u,\"instructions\":%llu,\"registers\":[", at,
-            (unsigned long long)b.Cycles(), s.pc, s.status, (unsigned long long)s.instructions);
-        for (unsigned i = 0; i < 31; ++i) Put(out, "%s%u", i ? "," : "", i < 16 ? s.a[i] : s.b[i - 16]);
+        if (spec.events) events.Scan(s);
         uint64_t dm = kFnvBasis, pm = kFnvBasis, pcm = kFnvBasis;
         for (unsigned a = 0; a < 0x4000; ++a) if (DmMapped(a)) dm = Fnv(dm, b.dcs.DebugData(uint16_t(a)));
         for (unsigned a = 0; a < 0x2000; ++a) if (PmMapped(a)) pm = Fnv(pm, b.dcs.DebugProgram(uint16_t(a)));
         for (size_t k = pcm_seen; k < b.dcs.pcm.size(); ++k) { pcm = Fnv(pcm, uint16_t(b.dcs.pcm[k])); nonzero += b.dcs.pcm[k] != 0; }
+        const std::array<uint64_t, 7> hash{HashWords(b.o.ram.data(), b.o.ram.size()), HashWords(b.o.cmos.data(), b.o.cmos.size()),
+            HashWords(b.o.palette.data(), b.o.palette.size()), HashWords(b.o.vram.data(), b.o.vram.size()), dm, pm, pcm};
+        if (!spec.digest.empty()) { Digest(b, at, hash); pcm_seen = b.dcs.pcm.size(); return; }
+        Put(out, "{\"spec\":%s,\"cycle\":%llu,\"pc\":%u,\"status\":%u,\"instructions\":%llu,\"registers\":[", at,
+            (unsigned long long)b.Cycles(), s.pc, s.status, (unsigned long long)s.instructions);
+        for (unsigned i = 0; i < 31; ++i) Put(out, "%s%u", i ? "," : "", i < 16 ? s.a[i] : s.b[i - 16]);
         Put(out, "],\"hash\":{\"ram\":\"%llx\",\"cmos\":\"%llx\",\"palette\":\"%llx\",\"vram\":\"%llx\",\"dm\":\"%llx\",\"pm\":\"%llx\"},",
-            (unsigned long long)HashWords(b.o.ram.data(), b.o.ram.size()), (unsigned long long)HashWords(b.o.cmos.data(), b.o.cmos.size()),
-            (unsigned long long)HashWords(b.o.palette.data(), b.o.palette.size()), (unsigned long long)HashWords(b.o.vram.data(), b.o.vram.size()),
-            (unsigned long long)dm, (unsigned long long)pm);
+            (unsigned long long)hash[0], (unsigned long long)hash[1], (unsigned long long)hash[2], (unsigned long long)hash[3],
+            (unsigned long long)hash[4], (unsigned long long)hash[5]);
         Put(out, "\"dma\":[");
         for (size_t k = 0; k < b.o.dma.size(); ++k) Put(out, "%s%u", k ? "," : "", b.o.dma[k]);
         Put(out, "],\"io\":[");
@@ -312,7 +370,6 @@ struct Session {
         for (size_t k = 0; k < fields.size(); ++k) Put(out, "%s%llu", k ? "," : "", (unsigned long long)fields[k]);
         std::vector<uint8_t> samples;   // the DAC samples stored since the previous record, whole
         for (size_t k = pcm_seen; k < b.dcs.pcm.size(); ++k) Append(samples, uint16_t(b.dcs.pcm[k]));
-        if (spec.events) events.Scan(b.s);
         Put(out, "]},\"samples\":\"%s\"%s}\n", Hex(samples).c_str(), spec.events ? events.Cumulative().c_str() : "");
         pcm_seen = b.dcs.pcm.size();
     }
@@ -322,10 +379,28 @@ struct Session {
     bool Handle(mk3::Board& b);   // the stop callback
     void Finish(mk3::Board& b, const std::string& frontier);
 };
+// digest: the one line of a run that ended, what tools/mk3/explore.py verdict compares with the receipt.
+void FinishDigest(mk3::Board& b, Session& z, const std::string& name, const std::string& frontier, std::string& out) {
+    z.Emit(b, "\"end\"");
+    if (z.records % 64) z.Link();
+    Put(&out, "{\"route\":\"%s\",\"records\":%zu,\"end_cycle\":%llu,\"frontier\":\"%s\",\"links\":[", name.c_str(), z.records, (unsigned long long)b.Cycles(), frontier.c_str());
+    for (size_t k = 0; k < z.links.size(); ++k) Put(&out, "%s\"%s\"", k ? "," : "", z.links[k].c_str());
+    Put(&out, "],\"regions\":{");
+    const char* comma = "";
+    for (const char* region : {"ram", "cmos", "palette", "vram", "dm", "pm"}) { Put(&out, "%s\"%s\":\"%s\"", comma, region, Sha256(Region(b, region)).c_str()); comma = ","; }
+    Put(&out, "},\"dcs\":[");
+    for (size_t k = 0; k < z.events.all[0].size(); ++k) Put(&out, "%s[%llu,%u]", k ? "," : "", (unsigned long long)z.events.all[0][k].cycle, unsigned(z.events.all[0][k].value));
+    Put(&out, "],\"events_total\":{");
+    for (unsigned k = 0; k < 4; ++k) Put(&out, "%s\"%s\":[%llu,\"%llx\"]", k ? "," : "", Events::kNames[k], (unsigned long long)z.events.count[k], (unsigned long long)z.events.hash[k]);
+    Put(&out, "},");
+    PrintFirst(&out, z.log, true);
+    Put(&out, "}\n");
+}
 struct Snapshot { mk3::Board board; Session session; uint64_t at; };   // at: every boundary handled so far is < at
 
 bool Session::Handle(mk3::Board& b) {
     const uint64_t cycle = b.Cycles();
+    if (cycle < due && b.s.writes.size() < Longest() && b.s.reads.size() < Longest()) return false;   // every instruction: nothing to do yet
     if (cycle < 1000 || (b.s.status & kPixbltRestart)) return false;   // tape rows apply from cycle 1000 / restart re-entry
     if (cycle >= stop_at) {
         if (!keep) { forked = true; return true; }
@@ -333,7 +408,7 @@ bool Session::Handle(mk3::Board& b) {
     }
     if (spec.events) events.Scan(b.s);   // before the trim: every bus record is seen once
     const auto trim = [&](auto& list, size_t& dropped) {   // bounded memory on long routes: keep the window entries only
-        if (list.size() < (size_t(1) << 20)) return;
+        if (list.size() < Longest()) return;
         const auto kept_end = std::remove_if(list.begin(), list.end(), [&](const auto& x) { return !Inside(x.cycle); });
         dropped += size_t(list.end() - kept_end); list.erase(kept_end, list.end());
     };
@@ -372,6 +447,7 @@ bool Session::Handle(mk3::Board& b) {
     for (; point < spec.points.size() && spec.points[point] <= cycle; ++point) Emit(b, std::to_string(spec.points[point]).c_str());
     for (; dump < dumps.size() && dumps[dump].second <= cycle; ++dump) Dump(b, dumps[dump].first, dumps[dump].second);
     last = cycle;
+    due = Due();
     return cycle >= spec.horizon;
 }
 
@@ -467,6 +543,87 @@ void RunBranch(const Snapshot& from, Branch& branch) {
         Bind(branch.kept->board, k);
     }
 }
+
+// `route` lines: the routes as a tree of their common rows, on `workers` threads. A copy is the whole Board, as in `fork`.
+struct Route { std::string name; std::vector<std::pair<uint64_t, std::string>> rows; uint64_t horizon = 0; };
+struct Tree {
+    struct Node { std::unique_ptr<Snapshot> at; std::vector<const Route*> routes; };
+    std::vector<std::string> base;
+    std::vector<Node> waiting;
+    std::mutex lock;
+    std::condition_variable change;
+    size_t running = 0;
+    std::string error;
+
+    static uint64_t Longest(const std::vector<const Route*>& routes) { uint64_t c = 0; for (const Route* r : routes) c = std::max(c, r->horizon); return c; }
+    // The rows the routes share, applied to the machine up to `stop`; the reason it ended by itself, or "".
+    std::string Run(Node& n, size_t shared, uint64_t horizon, uint64_t stop) {
+        Session& z = n.at->session;
+        z.lines = base;
+        for (size_t k = 0; k < shared; ++k) z.lines.push_back(n.routes[0]->rows[k].second);
+        z.lines.push_back("horizon " + std::to_string(horizon));
+        z.Parse();
+        z.stop_at = stop; z.forked = false;
+        Bind(n.at->board, z);
+        const std::string frontier = RunToEnd(n.at->board);
+        return z.forked ? "" : frontier;
+    }
+    void Print(Node& n, const std::string& frontier) {   // more than one route here: all of them ended before they differ
+        for (const Route* r : n.routes) {
+            Snapshot copy{n.at->board, n.at->session, 0};
+            std::string line;
+            FinishDigest(copy.board, copy.session, r->name, frontier, line);
+            const std::lock_guard<std::mutex> hold(lock);
+            std::fwrite(line.data(), 1, line.size(), stdout);
+            std::fflush(stdout);
+        }
+    }
+    void Follow(Node n) {
+        while (n.routes.size() > 1) {
+            size_t k = 0;
+            const auto same = [&](const Route* r) { return r->rows.size() > k && n.routes[0]->rows.size() > k && r->rows[k] == n.routes[0]->rows[k]; };
+            while (std::all_of(n.routes.begin(), n.routes.end(), same)) ++k;
+            const auto turn = [&](const Route* r) { return r->rows.size() > k ? std::min(r->rows[k].first, r->horizon) : r->horizon; };
+            const Route* first = *std::min_element(n.routes.begin(), n.routes.end(), [&](const Route* x, const Route* y) { return turn(x) < turn(y); });
+            const uint64_t cut = turn(first);
+            if (n.at->at < cut) {
+                const std::string ended = Run(n, k, Longest(n.routes), cut);
+                if (!ended.empty()) return Print(n, ended);
+                n.at->at = cut;
+            }
+            Node other;
+            const auto with = [&](const Route* r) { return r == first || (r->rows.size() > k && first->rows.size() > k && r->rows[k] == first->rows[k]); };
+            const auto split = std::stable_partition(n.routes.begin(), n.routes.end(), with);
+            other.routes.assign(split, n.routes.end()); n.routes.erase(split, n.routes.end());
+            if (other.routes.empty()) continue;
+            if (Longest(other.routes) > Longest(n.routes)) other.routes.swap(n.routes);
+            other.at.reset(new Snapshot{n.at->board, n.at->session, n.at->at});
+            const std::lock_guard<std::mutex> hold(lock);
+            waiting.push_back(std::move(other));
+            change.notify_one();
+        }
+        const std::string ended = Run(n, n.routes[0]->rows.size(), n.routes[0]->horizon, ~0ull);
+        Print(n, ended);
+    }
+    void Work() {   // the longest road first
+        std::unique_lock<std::mutex> hold(lock);
+        for (;;) {
+            change.wait(hold, [&] { return !waiting.empty() || !running || !error.empty(); });
+            if (waiting.empty() || !error.empty()) return;
+            const auto pick = std::max_element(waiting.begin(), waiting.end(), [](const Node& x, const Node& y) { return Longest(x.routes) - x.at->at < Longest(y.routes) - y.at->at; });
+            Node n = std::move(*pick);
+            waiting.erase(pick);
+            ++running;
+            hold.unlock();
+            std::string failure;
+            try { Follow(std::move(n)); } catch (const std::exception& e) { failure = e.what(); }
+            hold.lock();
+            --running;
+            if (!failure.empty()) error = failure;
+            change.notify_all();
+        }
+    }
+};
 }
 
 int main(int argc, char** argv) {
@@ -479,13 +636,27 @@ int main(int argc, char** argv) {
         const auto gfx = LoadGraphics(argv[3]);
         std::vector<std::string> lines, script;   // script: the commands after `fork`
         uint64_t fork = 0;
+        std::vector<Route> routes;
+        unsigned workers = 1;
         {
             std::ifstream in(argv[4]);
             for (std::string line; std::getline(in, line);) {
                 std::istringstream row(line);
                 std::string key;
                 if (!(row >> key)) continue;
+                uint64_t cycle = 0;
                 if (fork) script.push_back(line);
+                else if (key == "workers") { if (!(row >> workers) || !workers) throw std::runtime_error("invalid replay spec line: " + line); }
+                else if (key == "route") { routes.emplace_back(); if (!(row >> routes.back().name)) throw std::runtime_error("invalid replay spec line: " + line); }
+                else if (!routes.empty()) {
+                    std::string word, mask;
+                    if (key == "mutate") row >> word >> mask;
+                    else if (key != "tape" && key != "horizon") throw std::runtime_error("invalid route line: " + line);
+                    if (!(row >> cycle) || cycle < 1000) throw std::runtime_error("invalid route line: " + line);
+                    Route& r = routes.back();
+                    if (key == "horizon") r.horizon = cycle;
+                    else r.rows.insert(std::upper_bound(r.rows.begin(), r.rows.end(), cycle, [](uint64_t c, const auto& x) { return c < x.first; }), {cycle, line});
+                }
                 else if (key == "fork") { if (!(row >> fork) || fork < 1000) throw std::runtime_error("invalid replay spec line: " + line); }
                 else lines.push_back(line);
             }
@@ -501,6 +672,19 @@ int main(int argc, char** argv) {
         std::printf("{\"fields\":[");
         for (size_t k = 0; k < mk3::Dcs8k::FieldNames().size(); ++k) std::printf("%s\"%s\"", k ? "," : "", mk3::Dcs8k::FieldNames()[k].c_str());
         std::printf("]}\n");
+        if (!routes.empty()) {
+            if (z.spec.digest.empty() || !z.spec.events) throw std::runtime_error("route without digest and events");
+            Tree tree;
+            tree.base = lines;
+            tree.waiting.emplace_back();
+            tree.waiting[0].at.reset(new Snapshot{b, z, 0});
+            for (const Route& r : routes) { if (!r.horizon) throw std::runtime_error("route without a horizon: " + r.name); tree.waiting[0].routes.push_back(&r); }
+            std::vector<std::thread> threads;
+            for (unsigned k = 0; k < workers; ++k) threads.emplace_back([&] { tree.Work(); });
+            for (auto& t : threads) t.join();
+            if (!tree.error.empty()) throw std::runtime_error(tree.error);
+            return 0;
+        }
         z.stop_at = fork ? fork : ~0ull;
         const std::string frontier = RunToEnd(b);
         if (!fork) { z.Finish(b, frontier); std::fflush(stdout); return 0; }
