@@ -113,6 +113,7 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::deadpool, 0xffab64e0, kWallL}, {Stage::deadpool, 0xffb13120, kPropsL}, {Stage::deadpool, 0xffab68f0, kLitL}, {Stage::deadpool, 0xffab60e0, kLit2L},
     {Stage::tomb, 0xffab7a10, kMidL}, {Stage::tomb, 0xffab8200, kWallL}, {Stage::tomb, 0xffab85c0, kWallL}, {Stage::tomb, 0xffab7df0, kWallL}, {Stage::tomb, 0xffab89b0, kWallL},
     {Stage::tomb, 0xffab7520, kCloudL}, {Stage::tomb, 0xffab7110, kCloudL}, {Stage::tomb, 0xffab6d00, kCloudL}, {Stage::tomb, 0xffafa330, kFarL},   // the last: the dragons in flight
+    {Stage::tower, 0xffab8e70, kWallL}, {Stage::tower, 0xffab95c0, kPropsL}, {Stage::tower, 0xffab9260, kLitL}, {Stage::tower, 0xffafe9b0, kCloudL}, {Stage::tower, 0xffafa4a0, Layer(kOut)},   // the last: the monk outside, as the arcade drew it
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
 inline uint8_t Behind(Stage stage) { return stage == Stage::deadpool ? kMoonL : kSkyL; }   // what the page's clear shows: the fire behind the grates keeps its colour, a sky does not
@@ -679,8 +680,8 @@ inline void Wasteland(const View& v) {
 inline constexpr unsigned kUnderCeiling = 128;   // the HUD strip's last row while the Tomb's ceiling shows
 inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage::StagePass& s) {
     const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.light = s.fade = f.light;
-    const bool pool = f.stage == Stage::deadpool, tomb = f.stage == Stage::tomb; if (pool || tomb) s.world += f.was - f.cam;   // the page shown was drawn with the camera of the frame before
-    const int rest = pool ? 176 : tomb ? 203 : 210;
+    const bool pool = f.stage == Stage::deadpool, tomb = f.stage == Stage::tomb; if (f.stage != Stage::wasteland) s.world += f.was - f.cam;   // the page shown was drawn with the camera of the frame before
+    const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : 210;
     constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there
     s.fall = pool ? int(top) + FirstRow(low, kLitL, rest - int(top)) - rest : FirstRow(p, kFloorL, rest) - rest;   // the acid's first row, or the floor's
     if (tomb && s.fall == 0) s.fall = FirstRow(p, kMidL, 77) - 77;   // under its ceiling no floor is seen: the columns' tops
@@ -698,6 +699,12 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
     if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
         if (w.strip.empty() && f.stage == Stage::tomb && w.stage.fall > 0) w.strip.assign(raw, raw + kUnderCeiling * p.width);   // that strip is no next screen
+        if (f.stage == Stage::tower) {   // one more page comes, bits of the window out of place: the last good one stays until a quarter of the picture is another
+            const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
+            w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
+            if (other > n / 4) for (uint8_t& k : w.stage.kinds) k |= mk5stage::kStageFront;
+            return;
+        }
         w.stage.tick = f.tick; size_t front = 0;
         for (size_t i = 0; i < w.stage.kinds.size(); ++i) {
             if (i < w.strip.size() ? raw[i] != w.strip[i] : (raw[i] & 0xffffff) != w.stage.colours[i]) w.stage.kinds[i] |= mk5stage::kStageFront;   // the next screen, drawn over it bit by bit
