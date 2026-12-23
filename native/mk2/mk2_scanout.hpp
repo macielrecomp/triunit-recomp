@@ -110,14 +110,18 @@ class Scanout {
         using S=mk2art::Stage;S stage=mk2art::Of(look_.look);if(stages)mk2art::Making();
         if(stage==S::none)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)for(const auto& k:mk2art::kKeys)if(slot(s)==k.palette)stage=k.stage;
         if(stage==S::none||!(stages>>(unsigned(stage)-1)&1))return;
-        const auto& ram=*video.slot_ram;const auto inside=[&](uint32_t p){return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=video.wide_rom->size();};
+        const auto& ram=*video.slot_ram;
+        // After a fight the game clears its camera and reloads its palette table while the fight's last page still shows: that page keeps its facts.
+        if(art_.gpu&&art_.stage==stage&&!ram[(mk2::wide::kCameraX-0x01000000)/16]&&!ram[(mk2::wide::kCameraY-0x01000000)/16]){++art_.tick;art_.held=art_on_=true;return;}
+        art_.left=ram[(mk2::wide::kMode-0x01000000)/16]==3;
+        const auto inside=[&](uint32_t p){return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=video.wide_rom->size();};
         mk2art::Read(art_,stage,[&](unsigned s){const uint32_t p=slot(s);return inside(p)?p:0u;},word,[&](unsigned pen){return video.palette_ram[pen];},int(int16_t(ram[(mk2::wide::kCameraX-0x01000000)/16])));
         if(stage==S::tower)for(const auto& box:(wide_present_?wide_moons_:moons_)[page&1])if(mk5look23::kMoonArts[box.art].look==look_.look){
             const int centre=wide_present_?TowerCentre(box):((TowerCentre(box)-int(column)+56)&511)-56;art_.from=centre-98;art_.to=centre+97;break;}
         if(stage==S::forest)mk2art::Moor(art_,(wide_present_?video.wide_shapes:video.shapes)[page&1],!wide_present_,[&](const mk2art::ShapeBox& b){return wide_present_?int(b.left):((int(b.left)-int(column)+100)&511)-100;});
         if(video.look_graphics)for(size_t k=0;k<shapes_.size();++k)if(const auto& s=mk2art::kShapes[k];s.stage==stage&&s.part!=mk2art::kOut&&shapes_[k][0].empty())
             mk2art::Keep(shapes_[k],s,mk5draw::Decode({s.source,0,s.width,s.height,s.command},*video.look_graphics).pixels);
-        art_boxes_=video.shapes;wide_art_boxes_=video.wide_shapes;art_on_=true;
+        art_boxes_=video.shapes;wide_art_boxes_=video.wide_shapes;if(art_.gpu){art_boxes_={};wide_art_boxes_={};}art_on_=true;   // Carve reads parts, not layers
         // These two start from the arcade's colours alone and every pen of their old look is scenery: that look would be drawn over.
         if(stage==S::forest||(stage==S::tower&&art_.from!=INT_MIN)){look_={};moon_look_=false;}
     }
@@ -247,7 +251,7 @@ class Scanout {
         const bool backdrop=!backdrop_.empty(),fighters=fighters_.serial!=0,fighter_backdrop=fighters&&!fighters_.backdrop.empty();
         // Every pixel of each layer is written below: sized, not cleared.
         wide_presentation_.resize(n);wide_backdrop_.resize(backdrop?n:0);
-        auto& f=wide_fighters_;f.serial=fighters_.serial;f.layers.clear();
+        auto& f=wide_fighters_;f.serial=fighters_.serial;f.layers.clear();f.dressing.stage.arena=0;
         f.underlay.resize(fighters?n:0);f.backdrop.resize(fighter_backdrop?n:0);f.opaque_order.resize(fighters?n:0);f.covered.resize(fighters?n:0);
         // Plain pointers: the loop's stores cannot move the layers.
         const int16_t* sources=wide_source_.data();const uint32_t *raws=wide_.data(),*bloods=wide_blood_.data(),*shown_from=presentation_.data(),
@@ -296,7 +300,8 @@ class Scanout {
                 std::copy_n((arcade?art_complete_:wide_art_).data()+a,run,wide_mask_.data()+i);std::copy_n((arcade?raw_complete_:wide_raw_).data()+a,run,wide_under_.data()+i);x+=run;
             }
             mk2art::Apply(art_done_,{wide_presentation_.data(),backdrop?wide_backdrop_.data():nullptr,fighters?f.underlay.data():nullptr,fighter_backdrop?f.backdrop.data():nullptr,
-                wide_mask_.data(),kWideWidth,height_,art_done_.cam},wide_under_.data(),art_cache_);
+                wide_mask_.data(),kWideWidth,height_,art_done_.cam+wide_shift_,fighters?f.covered.data():nullptr},wide_under_.data(),art_cache_);
+            if(art_done_.gpu)f.dressing.stage=art_cache_.stage;
         }
     }
     // Save-state value fields; remastered_ is the edition, checked by the file header.
@@ -423,12 +428,14 @@ public:
                         if(!fighters_.backdrop.empty())fighters_.backdrop[pixel]&=~mk5stage::scenery;
                     }
                 }
+                fighters_.dressing.stage.arena=0;
                 if(art_on_&&art_work_.size()==complete_.size()){art_done_=art_;art_complete_.swap(art_work_);raw_complete_.swap(raw_work_);}
                 else art_done_.stage=mk2art::Stage::none;
                 if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;wide_art_.swap(wide_art_work_);wide_raw_.swap(wide_raw_work_);ComposeWide();}
                 else if(art_done_){const bool fighters=fighters_.serial!=0;   // 4:3: over the arcade frame itself
                     mk2art::Apply(art_done_,{presentation_.data(),backdrop_.empty()?nullptr:backdrop_.data(),fighters?fighters_.underlay.data():nullptr,fighters&&!fighters_.backdrop.empty()?fighters_.backdrop.data():nullptr,
-                        art_complete_.data(),width_,height_,art_done_.cam},raw_complete_.data(),art_cache_);}
+                        art_complete_.data(),width_,height_,art_done_.cam,fighters?fighters_.covered.data():nullptr},raw_complete_.data(),art_cache_);
+                    if(art_done_.gpu)fighters_.dressing.stage=art_cache_.stage;}
             }
             collecting_=false;return;
         }

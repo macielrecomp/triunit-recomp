@@ -360,6 +360,9 @@ struct StagePass { unsigned arena=0;int world=0,wall=0;uint32_t tick=0;float fad
 // gpu_width: the columns of the frames the game's window may paint so (MK1 Remastered's: 534, or 400 in 4:3; set before the window opens; 0: none). gpu_stages: those it
 // is ready for (bit arena - 1); the others, and all before that, the CPU's passes draw.
 // gpu_slow: this machine's GPU does not keep up with them (mk5stagegpu::Guard): the CPU's passes draw them all from then on.
+// gpu_wanted: the arenas the game shows, the only ones made ready (MK1's: its six and its select screen).
+inline uint32_t gpu_wanted=0x13f;inline constexpr unsigned kStages2=9;   // MK2's arenas follow this one
+inline bool Wanted(unsigned arena){return gpu_wanted>>(arena-1)&1;}
 inline unsigned gpu_width=0;inline std::atomic<uint32_t> gpu_stages{0};inline std::atomic<bool> gpu_slow{false};
 // What a stage draws over its 4x scenery, under the fighters.
 struct Dressing { RainFall rain;std::vector<Sconce> sconces;StagePass stage; };

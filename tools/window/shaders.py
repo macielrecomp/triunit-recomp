@@ -96,8 +96,8 @@ def stage_sources() -> dict[str, str]:
         return joined(hlsl, f"inline constexpr char {name}[] = ", {})
 
     shared = part("kLib") + part("kGround") + joined(table, "inline constexpr char kPrep[]=", {})
-    arenas = re.findall(r"\{(k[A-Z]\w*),Slots\(", table)
-    return {"stage": shared} | {f"stage-{n}": shared + part(name) + part("kPasses") for n, name in enumerate(arenas, 1)}
+    arenas = re.findall(r"\{(k[A-Z]\w*),|\{\}", table.split("kStage[kStages+1]=", 1)[1].split("};", 1)[0])[1:]
+    return {"stage": shared} | {f"stage-{n}": shared + part(name) + part("kPasses") for n, name in enumerate(arenas, 1) if name}
 
 
 def sources() -> dict[str, str]:

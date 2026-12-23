@@ -355,8 +355,8 @@
       },
       {
         "path": "native/mk2/mk2_art.hpp",
-        "max": 39,
-        "reason": "MK2's nine stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, light source), no code, colours or ROM bytes. Approved by the user on 21/12/2026."
+        "max": 77,
+        "reason": "MK2's nine stage looks of 20/12/2026: palette pointers that tell a pixel's kind (wall, floor, light source), no code, colours or ROM bytes. Approved by the user on 21/12/2026; raised from 39 to 77 with the user's approval on 23/12/2026, for the layers of the MK2 stages drawn on the GPU."
       },
       {
         "path": "native/mk3/mk3_dark.hpp",

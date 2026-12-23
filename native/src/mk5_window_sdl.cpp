@@ -438,8 +438,8 @@ struct Mk5Window::Impl {
                     try{auto* made=pipeline(vs,ps,false,format,targets);SDL_ReleaseGPUShader(device,ps);return made;}catch(...){SDL_ReleaseGPUShader(device,ps);throw;}};
                 g.lattice=make("stage-lattice","Lattice",SDL_GPU_TEXTUREFORMAT_R16_UNORM);g.masks=make("stage-masks","Masks",rgba,4);g.actors=make("stage-actors","Actors",rgba);
                 const auto arrived=[&](unsigned arena){g.ready.fetch_or(1u<<(arena-1),std::memory_order_release);mk5stage::gpu_stages.fetch_or(1u<<(arena-1));};
-                g.select={make("select-scene","Scene",half),make("select-floor","Floor",half),make("select-text","Text",rgba),make("select-post","Post",rgba),make("select-bake","Bake",half,3)};arrived(mk5select::kArena);
-                for(unsigned k=1;k<=gpu::kStages&&!g.stop;++k){
+                if(mk5stage::Wanted(mk5select::kArena)){g.select={make("select-scene","Scene",half),make("select-floor","Floor",half),make("select-text","Text",rgba),make("select-post","Post",rgba),make("select-bake","Bake",half,3)};arrived(mk5select::kArena);}
+                for(unsigned k=1;k<=gpu::kStages&&!g.stop;++k)if(gpu::kStage[k].source&&mk5stage::Wanted(k)){
                     const std::string name="stage-"+std::to_string(k);
                     g.stage[k]={make(name+"-scene","Scene",half),make(name+"-floor","Floor",half),make(name+"-post","Post",rgba)};
                     arrived(k);}

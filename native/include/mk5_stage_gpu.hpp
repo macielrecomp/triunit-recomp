@@ -19,15 +19,17 @@
 // passes (mk5_art.hpp) draw it. Linux and macOS: the same passes in mk5_window_sdl.cpp (paint_stage), their shaders built by
 // tools/window/shaders.py from these texts.
 namespace mk5stagegpu {
-inline constexpr unsigned kWide=534,kHeight=254,kStages=6;
+inline constexpr unsigned kWide=534,kHeight=254,kStages=19;   // 1..6 MK1's, mk5select::kArena, then mk5stage::kStages2 + mk2art::Stage
 // A stage: its shader and what each mk5art::Kind is to it, a nibble a kind: 0 sky, 1 far, 2 trees, 3 temple, 4 floor,
 // 5 flags, 6 cloud, 7 moon, 8 and 9 its own two, 10 solid. nullptr: the CPU's.
 // floor: how its rows go with the camera: the camera at which the sheet was drawn, its first row and that row's pace (1 at the fighters' feet).
 struct Stage{const char* source;uint64_t kinds;float floor[3];};
 constexpr uint64_t Slots(std::initializer_list<std::pair<unsigned,unsigned>> list){uint64_t v=0xaaaaaaaaaaaaaaaaull;for(const auto& [k,s]:list)v=(v&~(uint64_t(15)<<(4*k)))|uint64_t(s)<<(4*k);return v;}
+constexpr uint64_t kLayers=Slots({{1,0},{2,1},{3,2},{4,3},{5,4},{6,5},{7,6},{8,7},{9,8},{10,9}});   // MK2's kinds are the slots, plus one (mk2art::Layer)
 inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1}},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,.86f}},
     {kPit,Slots({{1,0},{2,1},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThrone,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f}},
-    {kLair,Slots({{1,0},{7,0},{4,3},{6,4},{10,8}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f}}};
+    {kLair,Slots({{1,0},{7,0},{4,3},{6,4},{10,8}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f}},
+    {},{},{},{},{},{kWasteland,kLayers,{460,210,.815f}}};
 inline constexpr char kPrep[]=R"HLSL(
 Texture2D<uint> tKind:register(t9);
 int2 at(int2 p){return clamp(p,int2(0,0),int2(SZ)-1);}
@@ -52,16 +54,16 @@ float4 Down(float4 sp:SV_Position):SV_Target{return tAlb.SampleLevel(S,sp.xy/res
 // The passes' constants (cbuffer U) but the first two, a pass's own: its target's size.
 inline constexpr unsigned kConstants=22;
 // The arenas painted here: the stages above and the select screen (mk5_select.hpp), whose passes are its own.
-inline constexpr bool Painted(unsigned arena){return (arena&&arena<=kStages)||arena==mk5select::kArena;}
+inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||arena==mk5select::kArena;}
 inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
     if(s.arena==mk5select::kArena){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.fade;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
     c[11]=kStage[s.arena].floor[0];c[12]=s.strike;c[13]=float(s.bolt);c[14]=float(s.shape);c[15]=float(s.fall);
     const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);}   // the scroll of row y: [16] + [17] y
-// A shadow is the scene's own (the record names its pixels; a fixed one is a sign's letters): its fighter's layer leaves it out.
+// A shadow is the scene's own (MK1: the record names its pixels, a fixed one is a sign's letters; MK2's pens named them): its fighter's layer leaves it out.
 inline void TakeShadows(mk5stage::StagePass& stage,std::vector<uint64_t>& opaque_order,const mk5draw::Frame& f){
-    if(f.serial&&f.writer.size()==stage.kinds.size())for(size_t i=0;i<f.writer.size();++i)
+    if(stage.arena<=mk5stage::kStages2&&f.serial&&f.writer.size()==stage.kinds.size())for(size_t i=0;i<f.writer.size();++i)
         if(f.writer[i]>=mk5draw::kFirst&&f.draws[f.writer[i]-mk5draw::kFirst].cls==mk5draw::Class::shadow&&!f.draws[f.writer[i]-mk5draw::kFirst].fixed)stage.kinds[i]=uint8_t((stage.kinds[i]&~mk5stage::kStageFront)|mk5stage::kStageShadow);
     if(opaque_order.size()==stage.kinds.size())for(size_t i=0;i<stage.kinds.size();++i)if(stage.kinds[i]&mk5stage::kStageShadow)opaque_order[i]=UINT64_MAX;
 }
@@ -163,8 +165,8 @@ public:
         makers_.emplace_back([this,ready]{try{
             const auto text=Text(nullptr);lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});
             const auto arrived=[&](unsigned arena){ready_.fetch_or(1u<<(arena-1),std::memory_order_release);ready(1u<<(arena-1));};
-            MakeSelect();arrived(mk5select::kArena);   // first: a game shows it before any stage
-            for(unsigned k=1;k<=kStages&&!stop_;++k)if(kStage[k].source){const auto t=Text(kStage[k].source);auto& s=stage_[k];std::exception_ptr failed;
+            if(mk5stage::Wanted(mk5select::kArena)){MakeSelect();arrived(mk5select::kArena);}   // first: a game shows it before any stage
+            for(unsigned k=1;k<=kStages&&!stop_;++k)if(kStage[k].source&&mk5stage::Wanted(k)){const auto t=Text(kStage[k].source);auto& s=stage_[k];std::exception_ptr failed;
                 const auto apart=[&](auto&& f){return std::thread([&failed,f]{try{f();}catch(...){failed=std::current_exception();}});};   // three compiles side by side
                 auto x=apart([&]{s.scene=Make(t,"Scene",{half});}),y=apart([&]{s.floor=Make(t,"Floor",{half});});try{s.post=Make(t,"Post",{rgba});}catch(...){failed=std::current_exception();}
                 x.join();y.join();if(failed)std::rethrow_exception(failed);arrived(k);}

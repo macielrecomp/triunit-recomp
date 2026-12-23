@@ -1,5 +1,5 @@
 #pragma once
-// The HLSL of the MK1 stages painted on the GPU (mk5_stage_gpu.hpp; the user's sheets of 22/12/2026).
+// The HLSL of the MK1 stages (and MK2's Wasteland, 23/12/2026) painted on the GPU (mk5_stage_gpu.hpp; the user's sheets of 22/12/2026).
 namespace mk5stagegpu {
 inline constexpr char kLib[] = R"HLSL(
 cbuffer U:register(b0){float2 res;float cam;float tim;float uWall;float uLight;float uFade;float uActors;uint2 uKinds;uint uLarge;float uHome;float4 uMore;float2 uFloor;float2 uSize;float uOff;float uLess;}   // uLess: log2 of the ladder's rung, 0 at the full size: a level of a smaller picture is that much finer
@@ -499,5 +499,40 @@ float3 air(float2 p,float3 c){
     c+=rgb(255,160,70)*motes(p+float2(cam,0),3,31,.4)*1.6;
     [loop]for(int s=0;s<ND;++s){float2 o=float2(SX[s],199.5-CTOP*.82/AS);c=lerp(c,rgb(186,184,200)*.55,sat(smoke(p,o,s*7+4,118,24)*.42));}
     return c;}
+)HLSL";
+inline constexpr char kWasteland[] = R"HLSL(// MK2's WASTELAND, two worlds: a banded planet and a pale moon over the violet dusk; the arcade's ruins lit from the open sky
+#define BLOOM .13
+#define EXPO 1.3
+#define SATU 1.06
+static const float2 KEY=float2(392,70);
+float opn(float2 p,float l){float4 b=SMP(tM1,UV(p),l);return SMP(tM0,UV(p),l).x+b.z+b.w;}
+float opns(float2 p,float l){float e=exp2(l)*.0625;return .25*(opn(p+float2(e,e),l)+opn(p+float2(-e,e),l)+opn(p+float2(e,-e),l)+opn(p+float2(-e,-e),l));}
+// The open sky as a lamp: it lights what is beside it, from its side
+float spillo(float2 p,float3 N){float2 g=float2(opns(p+float2(9,0),5.5)-opns(p-float2(9,0),5.5),opns(p+float2(0,9),5.5)-opns(p-float2(0,9),5.5));return (.3*opns(p,5)+.45*opns(p,6.2)+.5*opns(p,7.2)+.4*opns(p,8.2))*(.35+1.4*sat(dot(N,normalize(float3(g*3,.35)))));}
+float4 moonD(float2 p,float2 c,float r,float3 col,float seed){float2 d=(p-c)*float2(1,AS)/r;float l=length(d);if(l>1.05)return 0;float z=sqrt(sat(1-l*l));float2 q=d/(1+z*.6)*3.1+seed;float t=.55+.6*fbm(q,6)-.45*sm(.46,.62,fbm(q*.45+7,4));float2 v=voro(q*1.6);t*=.86+.2*sm(.0,.35,v.x)+.12*sm(.42,.36,abs(v.x-.12)*4);float k=aa((l-1)*r);return float4(col*t*(.35+.75*z),1)*k;}
+// A banded world with a lit side
+float4 planet(float2 p,float2 c,float r,float3 a,float3 b,float3 rimc,float2 sun,float seed){float2 d=(p-c)*float2(1,AS)/r;float l=length(d);float k=aa((l-1)*r);float3 col=0;float li=0;
+    [branch]if(k>0){float3 n=float3(d,sqrt(sat(1-l*l)));float la=d.y*.94+d.x*.34;float w=fbm(float2(d.x*1.2+seed,la*5),5);float bn=fbm(float2(seed+d.x*.5+w*.7,la*8+w*1.6),5);col=lerp(a,b,sm(.32,.68,bn));li=sat(dot(n,normalize(float3(sun,.35))));}
+    float at=pow(sat(l),5);float out_=exp(-max(l-1,0)*r/7)*sat(dot(d/max(l,.01),normalize(sun))*.6+.5);return float4(col*(.02+1.25*li)*k+rimc*(at*li*k*1.2+out_*.5*(1-k)),k);}
+float mist(float2 p,float sx,float sy,float y,float h){float k=exp(-pow((p.y-y)/h,2));[branch]if(k<.002)return 0;return sat(fbm(float2((p.x+cam)/sx+tim*.035,p.y/sy),5)*2.2-.75)*k;}
+// p: the screen's own (the worlds stay when the view goes up)
+float3 sky0(float2 p){float3 c=lerp(rgb(8,5,26),rgb(140,52,130),pow(sat(p.y/132),2.));float nb=fbm(p/float2(80,46)+4,6);c+=rgb(120,60,200)*pow(nb,3)*2.6+stars(p)*1.4+stars(p*1.6+30)*.7;
+    float4 g=planet(p,float2(392,72),58,rgb(70,40,120),rgb(214,140,190),rgb(170,120,255),float2(-.75,-.35),3);c=lerp(c,0,g.a)+g.rgb*1.1;float4 h=moonD(p,float2(170,66),13,rgb(255,210,220)*1.1,5);c=over(c,h);c+=rgb(255,190,210)*.25*exp(-max(length((p-float2(170,66))*float2(1,AS))-13,0)/9);
+    [branch]if(p.y>50){float2 k=clouds(float2((p.x+cam*.1)/120+tim*.01,p.y/15),float2(.8,-.4),.56);c=lerp(c,lerp(rgb(30,14,54),rgb(236,120,170),k.y),k.x*.7*sm(50,110,p.y));}
+    return c;}
+float3 skyc(float2 p){float v=al(p,1);float sil=sm(103,107,p.y)*sm(.15,.11,v);float2 q=float2(p.x,p.y+uMore.w);float dim_=1;if(p.y>127){q=float2(p.x+(fbm(float2(p.x/9,p.y*.9-tim),3)-.5)*8,127+uMore.w-(p.y-127)*2.2);dim_=.62;}
+    float3 c=sky0(q)*dim_;return lerp(c,lum(alb(p,0))*rgb(64,54,110)*3.45+c*.10,sil);}
+float3 scene(float2 p,M m){float open=sat(m.sky+m.cloud+m.moon);float3 c=0;
+    [branch]if(open<.999){float go=m.flr>.5?uFloor.x+uFloor.y*p.y+460:(cam-460)*(m.flags>.5?.78:m.temple>.5?.41:.114)+276;
+        float3 a=alb(p,0),N=bump(p,3.2,.32,p+float2(go,0));a=lerp(lum(a).xxx,a,.35)*float3(1.1,1,1.2);
+        c=a*(rgb(64,54,110)*1.15*(1+.45*sat(-N.y))+rgb(190,110,255)*1.2*spillo(p,N));
+        float2 dir=normalize(KEY-p);float r=sat(opn(p+dir*1.6,1)-open)*(1-open)*(1-m.flr);c+=rgb(210,150,255)*1.5*r*(.10+.75*exp(-length((p-KEY)*float2(1,AS))/130));}
+    [branch]if(open>.003)c=lerp(c,skyc(p)*.55,open);
+    return c+rgb(150,90,210)*.30*mist(p,76,16,178,24);}
+float3 floorp(float2 p,M m,float3 c){[branch]if(m.flr<.004)return c;float2 w=persp(p,112,100)+float2(-46,0);float n0=fbm(w*float2(.018,.03)+3.7,5);float v=al(p,0);float wet=sm(.325,.405,n0+.05-(v-.3)*.12);
+    float3 b=bump(p,2.6,.2,p+float2(uFloor.x+uFloor.y*p.y+460,0));float3 n=normalize(float3(b.x*.9,-1.6,b.y*.9));float3 rn=lerp(n,float3(0,-1,0),.85*wet);rn+=wet*.03*float3(vn(w*.25+tim*2)-.5,0,vn(w*.25+9-tim*2)-.5);
+    float fres=lerp(.10,.66,wet)*lerp(1,.62,sat((p.y-212)/64));float3 rf=reflect2(p,212,1.75,rn,lerp(.65,.2,wet),1);float3 k=c*(1-.5*wet)+rf*fres;
+    float4 ft=feet(p,rn,lerp(.7,.2,wet),1,234);k=lerp(k,ft.rgb*.42+k*.25,ft.a*(.2+.5*wet));return lerp(c,k,m.flr);}
+float3 air(float2 p,float3 c){return c+rgb(220,160,255)*motes(p,3,27,.4)*1.6;}
 )HLSL";
 }  // namespace mk5stagegpu
