@@ -352,7 +352,7 @@ float3 floorp(float2 p,M m,float3 c){float fm=sat(m.flr+m.trees);if(fm<=0)return
 float3 air(float2 p,float3 c){float f=sat(fbm(float2(p.x/70+cam/70+tim*.03,p.y/14),5)*2.1-.85);float3 fc=0==0?rgb(110,82,84):0==1?rgb(190,104,62):rgb(60,140,116);return lerp(c,fc*.5,f*(exp(-pow((p.y-162)/13,2))*.30+exp(-pow((p.y-20)/26,2))*.12));}
 )HLSL";
 inline constexpr char kLair[] = R"HLSL(// From the arcade's own dungeon: violet stone, black mouths, bones on irregular paving. The mouths stay black: only the eyes live there
-// Vermilion gates, silk lanterns on the water
+// Silk lanterns on the water
 #define BLOOM .13
 #define EXPO 1.5
 #define SATU 1.05
@@ -406,12 +406,6 @@ float3 rope(float2 p,float3 c,float4 h,float y0,float sag,float cut,float seed,f
         else{float len=17+5*h11(i*9+seed);float tear=(fbm(float2(q.x*.9+i*3,i),3)-.5)*6*sm(len-6,len,q.y+3);cov=aa(max(abs(q.x)-3.1,max(-q.y,q.y-len+tear)));float2 g=float2(q.x,q.y);float ink=min(abs(length(g-float2(0,4.2))-1.7)-.34,min(box(g-float2(0,10.5),float2(.34,3.8)),min(box(g-float2(0,8.6),float2(1.9,.32)),min(box(g-float2(.0,11.2),float2(1.4,.32)),seg(g,float2(-1.8,14.4),float2(1.8,13.2))-.32))));col=lerp(col*rgb(238,214,160)*1.25,rgb(150,8,6),aa(ink)*.95);col=lerp(col,rgb(120,8,6),aa(abs(abs(q.x)-2.6)-.14)*.7);}
         float3 pn=normalize(float3(.25*sin(q.y*.4+i),-.25,.9));c=lerp(c,col*(light(p,pn)*1.05+.02)*(.75+.4*fbm(p*.6+i,3)),cov*on);}
     return lerp(c,st*L*1.9,k*on);}
-float3 lacq(float2 p,float3 n,float grain){float w=fbm(float2(p.x*1.1,p.y*.09)+grain,4);float3 b=lerp(rgb(150,34,22),rgb(46,20,18),sm(.46,.70,w)*.8);float3 L=light(p,n);return b*(.45+.9*w)*L*1.25+L*.07*pow(sat(dot(n,normalize(float3(-.3,-.5,.8)))),20);}
-float3 gate(float2 p,float3 c,float4 h,float on){float cx=(h.x+h.y)*.5,hw=(h.y-h.x)*.5-9;float2 q=float2(p.x-cx,p.y);float ax=abs(q.x);float u=ax/hw;float3 o=c;float bs=0;
-    float post=ax-hw-(p.y-100)*.035;float k=aa(max(abs(post)-3.6,max(80-p.y,p.y-166)));float3 n=normalize(float3(clamp(post/3.6,-1,1)*sign(q.x),-.05,.7));o=lerp(o,lacq(p,n,cx),k);float ft=aa(max(abs(post)-4.6,abs(p.y-161)-6));o=lerp(o,rgb(20,16,18)*(.5+fbm(p*.7,3))*light(p,n)*2,ft);
-    float ny=box(float2(q.x,p.y-94),float2(hw+9,2.5));o=lerp(o,lacq(p,normalize(float3(0,(p.y-94)*.35,.8)),7),aa(ny));
-    float cv=pow(sat(ax/(hw+18)),3)*6;float ky=p.y+cv;float ks=max(ax-hw-13-(78-ky)*.5,abs(ky-76.5)-2.6);o=lerp(o,lacq(p,normalize(float3(0,(ky-76)*.4,.8)),3),aa(ks));float kt=max(ax-hw-16-(74-ky)*.5,abs(ky-72.2)-2.0);o=lerp(o,rgb(30,24,30)*(.6+.8*vn(float2(p.x*.6,1)))*light(p,normalize(float3(0,-.7,.7)))*2.4,aa(kt));
-    return lerp(c,o,on);}
 float3 scene(float2 p,M m){float3 a=alb(p,0);float3 N=bump(p,4.2,.5,p+float2(lerp(FRONT,uWall,m.temple),0));float hole=holem(m);float back=m.temple;float2 w=p+float2(lerp(FRONT,uWall,back),0);
     a=lerp(a,a*float3(1.06,.96,1.10),(1-m.sp1)*(1-back));a*=1-.34*back;                                              // the arcade's violet pillars in front of the green-grey wall
     float moss=sat(fbm(w/float2(17,13),5)*3-1.45)*(1-m.sp1);a=lerp(a,rgb(50,78,34)*(.3+1.4*al(p,0)),moss*(.30+.25*back));float drip=sm(.52,.72,fbm(float2(w.x/4.5,w.y/60),4));float wetl=sm(128,160,p.y);a*=1-.30*max(drip*.8,wetl);
@@ -423,8 +417,6 @@ float3 scene(float2 p,M m){float3 a=alb(p,0);float3 N=bump(p,4.2,.5,p+float2(ler
     // the mouth: stone turns the corner for a hand's width, then nothing
     float deep=SMP(tM0,UV(p),4.5).x+SMP(tAlb,UV(p),4.5).a;c*=1-.45*sat(deep*1.3)*(1-hole);float3 blk=rgb(9,8,14)*.10*sat(1.4-deep);[branch]if(hole>0){blk+=eyesd(p);c=lerp(c,blk,hole);}
     [unroll]for(int i=0;i<NS;++i){float k=cone(p,shx(i))*(1-hole*.85)*(i?.5:1)*(1==1?.35:1);c+=rgb(150,184,236)*k*(.035+.10*fbm(float2(p.x/14+p.y*.02,p.y/40-tim*.1),4));c+=rgb(200,220,255)*motes(p+float2(FRONT,0),9+i,13,.4)*k*.8;}
-    float on=sat(hole+back);
-    [branch]if(on>0)c=gate(p,c,mhole(mouth(p.x)).xyxy,on);
     return c;}
 float wav(float2 w){return fbm(float2(w.x/30+tim*.12,w.y/9+tim*.5),4)+.35*vn(float2(w.x/11-tim*.2,w.y/3.6+tim*.9));}
 float3 floorp(float2 p,M m,float3 c){float fm=sat(m.flr+m.sp1*step(168,p.y));float hole=holem(m);float run=hole*sm(WL-1,WL+8,p.y);if(fm+run<=0)return c;
@@ -439,7 +431,7 @@ float3 floorp(float2 p,M m,float3 c){float fm=sat(m.flr+m.sp1*step(168,p.y));flo
     float3 k0=st*L*(.50+.85*sat(-n.y*.55-n.z*.9+.25));float near_=sm(170,238,p.y);float3 water=rgb(5,10,17)*.55+k0*(.04+.24*near_)+L*caust(w/10+wn.xz*6)*rgb(80,130,150)*.05*near_;
     // a ray that meets the wall is mirrored at its foot; one that enters a mouth finds nothing but the eyes
     float2 mq=float2(p.x+wn.x*20,WY-(p.y-WY)*1.45+wn.z*22);M mm=masks(float2(mq.x,clamp(mq.y,2,WY-2)),1);float void_=holem(mm);float ro=.03+.05*sm(180,250,p.y);float3 rf=reflect2(max(p,float2(0,WY+1)),WY+1,1.45,wn,ro,1.);
-    // the paper, ropes and gates stand in front of the black: keep what is bright in the reflection, minus the eyes, which get their own streaks
+    // the reflection without the eyes, which get their own streaks
     float red=sat((rf.r-max(rf.g,rf.b)*6)*20);rf*=1-void_*red*(1==1?0:1);float fres=lerp(.60,1.,sm(245,165,p.y));water+=rf*fres*1.25*(1-hole);water+=streaks(p,wn.x*24,slope)*(1-dry*.6);
     float gl=sm(.07,.20,slope);water+=gc*sun*gl*.40*(1-hole)+L*gl*.035*(1-hole*.6)+L*ring*.08*(1-hole);
     float4 ft=feet(p,wn,.25,1.2,239);water=lerp(water,ft.rgb*.45+water*.3,ft.a*.7);float3 V=reflect2(max(p,float2(0,WY+1)),WY+1,1.45,n,.4,.6);float3 dryc=k0*1.5+V*.24+gc*lum(L)*pow(sat(-n.y*.7-n.z*.75),14)*.10;

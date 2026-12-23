@@ -325,6 +325,11 @@ int main(int argc, char** argv) try {
         check(under[150 * w + 9] == back[150 * w + 9] - 0x80000000u && shown[10 * w + 3] != before[10 * w + 3] && shown[220 * w + 3] != before[220 * w + 3] && (back[220 * w + 3] >> 31),
               "art: the scenery under a fighter and the frame's take the look; the backdrop keeps its flag");
     }
+    {   // Test Your Might is known by its own pedestals, whoever plays: one fighter's palette stood for it once, and the others got the Warrior Shrine's painting
+        const auto stage = [](mk5look::Arena look, uint32_t held) { return mk5art::Stage(look, [held](unsigned s) { return s == 9 ? held : 0u; }); };
+        check(stage(mk5look::Arena::shrine, 0xffe97020) == mk5look::Arena::tym && stage(mk5look::Arena::shrine, 0xffea3560) == mk5look::Arena::shrine
+              && stage(mk5look::Arena::pit, 0xffe97020) == mk5look::Arena::pit, "art: Test Your Might by its scenery, not by a fighter");
+    }
     {   // the far walls by their landmarks, at places read off the game's own frames: in widescreen and in 4:3 they scroll at different paces
         constexpr unsigned h = 254; const auto frame = [](unsigned w, uint8_t wall, uint8_t gap, int row, std::vector<std::array<int, 2>> gaps) {
             std::vector<uint8_t> mask(w * h, uint8_t(wall * 17)); for (const auto& g : gaps) for (int y = row; y < row + 3; ++y) for (int x = g[0]; x < g[1]; ++x) mask[size_t(y) * w + size_t(x)] = uint8_t(gap * 17);

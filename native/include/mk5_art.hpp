@@ -67,9 +67,10 @@ inline Kind OfPalette(mk5look::Arena arena, uint32_t palette) {
     for (const Fact& f : kFacts) if (f.arena == arena && f.palette == palette) return f.kind;
     return kNone;
 }
-// The arena a frame's art is of. Test Your Might holds the Warrior Shrine's key and one palette of its own; the fall and the
-// Pit's floor hold no arena's key (the bridge's left) but this wall's. Arena::none: none.
-inline constexpr uint32_t kTymKey = 0xffea3560, kPitFloorKey = 0xffe8c850;
+// The arena a frame's art is of. Test Your Might holds the Warrior Shrine's key and its own pedestals' palette, in no other
+// screen's list (not one of its fighters': those change with who plays); the fall and the Pit's floor hold no arena's key
+// (the bridge's left) but this wall's. Arena::none: none.
+inline constexpr uint32_t kTymKey = 0xffe97020, kPitFloorKey = 0xffe8c850;
 template <class Pointer> mk5look::Arena Stage(mk5look::Arena look, Pointer&& pointer) {
     const uint32_t key = look == mk5look::Arena::shrine ? kTymKey : look == mk5look::Arena::none ? kPitFloorKey : 0;
     if (key) for (unsigned s = 0; s < 128; ++s) if (pointer(s) == key) return key == kTymKey ? mk5look::Arena::tym : mk5look::Arena::pitfloor;
