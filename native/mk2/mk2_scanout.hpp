@@ -112,9 +112,9 @@ class Scanout {
         if(stage==S::none||!(stages>>(unsigned(stage)-1)&1))return;
         const auto& ram=*video.slot_ram;
         // After a fight the game clears its camera and reloads its palette table while the fight's last page still shows: that page keeps its facts.
-        // The Tower's and the Armory's palettes go first, some frames earlier, and the Forest's page breaks up: from their second frame after the fight.
-        const bool left=ram[(mk2::wide::kMode-0x01000000)/16]==3;
-        if(art_.gpu&&art_.stage==stage&&((left&&art_.left&&(stage==S::tower||stage==S::forest||stage==S::armory))||(!ram[(mk2::wide::kCameraX-0x01000000)/16]&&!ram[(mk2::wide::kCameraY-0x01000000)/16]))){++art_.tick;art_.held=art_on_=true;return;}
+        // The Tower's and the Armory's palettes go first, some frames earlier, and the Forest's and the Portal's pages break up: from their second frame after the fight.
+        const auto mode=ram[(mk2::wide::kMode-0x01000000)/16];const bool left=mode==3,fight=stage==S::portal&&(mode==2||mode==5);   // the Portal's left end is camera 0, and a jump there takes the other through 0: no cleared camera
+        if(art_.gpu&&art_.stage==stage&&((left&&art_.left&&(stage==S::tower||stage==S::forest||stage==S::armory||stage==S::portal))||(!fight&&!ram[(mk2::wide::kCameraX-0x01000000)/16]&&!ram[(mk2::wide::kCameraY-0x01000000)/16]))){++art_.tick;art_.held=art_on_=true;return;}
         art_.left=left;
         const auto inside=[&](uint32_t p){return p>=0xff800000u&&size_t(p-0xff800000u)/8+2*257<=video.wide_rom->size();};
         mk2art::Read(art_,stage,[&](unsigned s){const uint32_t p=slot(s);return inside(p)?p:0u;},word,[&](unsigned pen){return video.palette_ram[pen];},int(int16_t(ram[(mk2::wide::kCameraX-0x01000000)/16])));
