@@ -308,6 +308,19 @@ void art_floor_row() {
     std::fill(mask.begin() + 161 * w, mask.end(), uint8_t(16 * mk2art::kFloorL)); std::fill_n(mask.begin(), 8, uint8_t(16 * mk2art::kFloorL));
     mk2art::Frame f; f.stage = mk2art::Stage::lair; mk5stage::StagePass s; mk2art::Hand(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, raw.data(), s);
     check(s.fall == 5, "art: stray floor pixels on the first line do not move the Lair's light");
+    const auto hand = [&](mk2art::Stage stage) { f.stage = stage; mk2art::Hand(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, raw.data(), s); };
+    // The Tomb: no floor seen and its columns' palette on the first line, for a frame; then under its ceiling, the columns' tops lower.
+    std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kWallL)); std::fill_n(mask.begin(), 8, uint8_t(16 * mk2art::kMidL)); std::fill_n(mask.begin() + 97 * w + 40, 60, uint8_t(16 * mk2art::kMidL)); hand(mk2art::Stage::tomb);
+    check(s.fall == 20, "art: stray column pixels on the first line do not move the Tomb's light");
+    std::fill(mask.begin() + 203 * w, mask.end(), uint8_t(16 * mk2art::kFloorL)); hand(mk2art::Stage::tomb);
+    check(s.fall == 0, "art: the Tomb's floor at its place, whatever the columns show");
+    // The Pit II: its lanterns and teeth stand over the bridge. A jump moves all, a fall the bridge alone.
+    const auto bridge = [&](int row) { std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kSkyL)); if (row < 0) return; std::fill(mask.begin() + row * int(w), mask.begin() + (row + 24) * int(w), uint8_t(16 * mk2art::kFloorL)); for (int y = std::max(0, row - 34); y < row; ++y) std::fill_n(mask.begin() + y * int(w) + 90, 20, uint8_t(16 * mk2art::kWallL)); hand(mk2art::Stage::pit2); };
+    bridge(210); check(s.fall == 0 && s.wall == 0, "art: the Pit II's bridge at rest, its lantern over it"); bridge(222); check(s.fall == 12 && s.wall == 0, "art: a jump moves the whole Pit II");
+    bridge(150); check(s.fall == 0 && s.wall == -60, "art: a fall moves the Pit II's bridge alone"); hand(mk2art::Stage::lair); check(s.wall == 0, "art: no other stage keeps the bridge's place");
+    // A stage's first frame still shows the screen before: dark, nothing of it in front.
+    std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kFloorL)); f.fresh = true; hand(mk2art::Stage::tower); check(s.light == 0 && s.fade == 0 && std::none_of(s.kinds.begin(), s.kinds.end(), [](uint8_t k) { return k & mk5stage::kStageFront; }), "art: a stage's first frame is dark");
+    f.fresh = false; hand(mk2art::Stage::tower); check(s.light == 1, "art: its second is lit");
 }
 // The nearer plane of two that share a palette: its draw's own pixels (here every graphics byte is 0xff: all but the rows'
 // skipped ends) take the shape's kind, flipped or not, on their page and lines only; other kinds stay.

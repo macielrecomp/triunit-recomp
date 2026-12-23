@@ -38,7 +38,7 @@ inline Part OfPalette(Stage stage, uint32_t palette, unsigned index) {
     for (const Fact& f : kFacts) if (f.stage == stage && f.palette == palette && (!f.indices || (index < 64 && f.indices >> index & 1))) return f.part;
     const unsigned page = palette >> 16;
     if (page == 0xffa0) return kFloor;
-    if (page >= 0xffab && palette < 0xffadc000) return kStone;   // above them figures' (a fighter's 0xffade110)
+    if (page >= 0xffab && palette < 0xffadc000) return kStone;   // above them figures' (the fighters')
     for (const uint32_t p : kLowScenery) if (p == palette) return kStone;
     return kOut;
 }
@@ -125,6 +125,8 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::kahn, 0xffac4970, kWallL}, {Stage::kahn, 0xffac39b0, kWallL}, {Stage::kahn, 0xffac3dc0, kPropsL},   // the arena; the throne and the posts
     {Stage::lair, 0xffad16e0, kMidL}, {Stage::lair, 0xffad2230, kWallL}, {Stage::lair, 0xffad2640, kWallL}, {Stage::lair, 0xffad2060, kFloorL},   // the wall behind, the near piers
     {Stage::lair, 0xffad1c50, kPropsL}, {Stage::lair, 0xffad1ac0, kPropsL}, {Stage::lair, 0xffad1420, kPropsL},   // bones, plinths, chains
+    {Stage::pit2, 0xffac1230, kMoonL}, {Stage::pit2, 0xffac0a50, kCloudL}, {Stage::pit2, 0xffac0970, kCloudL}, {Stage::pit2, 0xffac13f0, kFarL}, {Stage::pit2, 0xffac06b0, kMidL},   // the moon, two decks of cloud, the peaks, the far bridge
+    {Stage::pit2, 0xffabfab0, kWallL}, {Stage::pit2, 0xffabfec0, kFloorL}, {Stage::pit2, 0xffac02d0, kPropsL}, {Stage::pit2, 0xffac0e50, kPropsL},   // the bridge; its bones and lamp
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
 inline uint8_t Behind(Stage stage) { return stage == Stage::deadpool ? kMoonL : kSkyL; }   // what the page's clear shows: the fire behind the grates keeps its colour, a sky does not
@@ -136,7 +138,7 @@ inline uint8_t LayerOf(Stage stage, uint32_t palette, unsigned index) {
 constexpr uint16_t kClearPen = 0x003f;   // the page clear's: slot 0, index 63
 // One frame's facts (a cache of the RAM, read with the look; not state).
 struct Frame {
-    Stage stage = Stage::none; bool gpu = false, held = false, left = false;   // painted by the window: parts are layers; the last fight page, still shown; the mode after the fight
+    Stage stage = Stage::none; bool gpu = false, held = false, left = false, fresh = false;   // painted by the window: parts are layers; the last fight page, still shown; the mode after the fight; the stage's first frame
     std::array<uint32_t, 128> palette{};
     std::vector<uint8_t> parts;   // by pen
     int cam = 0, was = 0; unsigned tick = 0; float light = 1;   // tick: frames read, the flames' clock; light: the scenery's own fade (its slots' palettes against the ROM's)
@@ -150,7 +152,7 @@ struct Frame {
 // f is reused from frame to frame: a slot's 256 parts are made only when its palette changes.
 template <class Pointer, class Rom, class Ram> void Read(Frame& f, Stage stage, Pointer&& pointer, Rom&& rom, Ram&& ram, int cam) {
     const unsigned bit = mk5stage::kStages2 + unsigned(stage) - 1; const bool gpu = stage != Stage::none && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> bit & 1);
-    if (stage != f.stage || gpu != f.gpu || f.parts.empty()) { f.gpu = gpu; f.parts.assign(0x8000, kOut); f.palette.fill(0); f.stage = stage; }
+    f.fresh = stage != f.stage; if (f.fresh || gpu != f.gpu || f.parts.empty()) { f.gpu = gpu; f.parts.assign(0x8000, kOut); f.palette.fill(0); f.stage = stage; }
     f.held = false; f.was = f.cam; f.cam = cam; ++f.tick; f.light = 1; f.from = f.to = INT_MIN; if (!f) return;
     unsigned was = 0, now = 0;
     for (unsigned s = 0; s < 128; ++s) {
@@ -689,16 +691,21 @@ inline void Wasteland(const View& v) {
 
 // The frame handed to the GPU's pass: the scenery's arcade colours and layers. What is not known (no owner under it) takes its neighbour's.
 inline constexpr unsigned kUnderCeiling = 128;   // the HUD strip's last row while the Tomb's ceiling shows
+inline constexpr unsigned kStray = 4;   // the picture's first lines: a few pixels there borrow the scenery's palettes for a frame
 inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage::StagePass& s) {
-    const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.light = s.fade = f.light;
+    const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.wall = 0; s.light = s.fade = f.light;
     const bool pool = f.stage == Stage::deadpool, tomb = f.stage == Stage::tomb; if (f.stage != Stage::wasteland) s.world += f.was - f.cam;   // the page shown was drawn with the camera of the frame before
     const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : f.stage == Stage::armory ? 192 : f.stage == Stage::portal || f.stage == Stage::kahn ? 212 : f.stage == Stage::lair ? 156 : 210;
     constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there, and a few pixels of the first line the floor's, for a frame
-    s.fall = int(top) + FirstRow(low, pool ? kLitL : kFloorL, rest - int(top)) - rest;   // the acid's first row, or the floor's
-    if (tomb && s.fall == 0) s.fall = FirstRow(p, kMidL, 77) - 77;   // under its ceiling no floor is seen: the columns' tops
+    const int floor = FirstRow(low, pool ? kLitL : kFloorL, -1); s.fall = floor < 0 ? 0 : int(top) + floor - rest;   // the acid's first row, or the floor's
+    if (tomb && floor < 0) { Planes tops = p; tops.mask += size_t(kStray) * p.width; tops.height -= kStray; s.fall = int(kStray) + FirstRow(tops, kMidL, 77 - int(kStray)) - 77; }   // under its ceiling no floor is seen: the columns' tops
     if (f.stage == Stage::forest) {   // the brush's last row: how much of the path shows under it changes as the camera goes
         int y = int(p.height); for (Planes row = p; row.height = 1, y > 0; --y) if (row.mask = p.mask + size_t(y - 1) * p.width; FirstRow(row, kMidL, -1) == 0) break;
         s.fall = y ? y - 220 : 0;
+    }
+    if (f.stage == Stage::pit2) {   // the bridge's back edge: the lanterns and the teeth stand over it, so the first row it fills by two thirds
+        unsigned y = 20; for (; y < p.height; ++y) { unsigned on = 0; for (unsigned x = 0; x < p.width; ++x) { const uint8_t k = p.mask[size_t(y) * p.width + x] >> 4; on += k == kWallL || k == kFloorL; } if (on > p.width * 2 / 3) break; }
+        const int moved = y < p.height ? int(y) - rest : -int(p.height); const bool up = moved < -6; s.fall = up ? 0 : moved; s.wall = up ? moved : 0;   // somebody falls: the bridge alone goes up, what is far stays
     }
     const size_t ground = pool || tomb ? size_t(std::max(0, rest + s.fall - (tomb ? 20 : 0))) * p.width : n;   // no floor layer in the Dead Pool, a wall behind the Tomb's: a shadow falls on what is from here on, a letter's edge is above
     // Leaving a fight, the game copies the HUD's strip over the page: a window off the arcade's would show it twice. That HUD is still: its rows stay (under the Tomb's ceiling the strip lies lower).
@@ -710,12 +717,13 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
         if (!k && i) { const size_t from = i % p.width || i < p.width ? i - 1 : i - p.width; k = s.kinds[from] & 15; c = s.colours[from]; }
         s.kinds[i] = uint8_t(k | (shown == kShadeL && (k == kFloorL || i >= ground) ? mk5stage::kStageShadow : (!shown || shown == kShadeL) && !(p.covered && p.covered[i]) ? mk5stage::kStageFront : 0)); s.colours[i] = c;
     }
+    if (f.fresh) { s.light = s.fade = 0; for (uint8_t& k : s.kinds) k &= 15; }   // the page shown is still the screen before, in the stage's palettes: one dark frame, no flash
     if (!own) s.arena = 0;   // nothing of the stage: another screen (the continue one), while the game still names it
 }
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
     if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
         if (w.strip.empty() && f.stage == Stage::tomb && w.stage.fall > 0) w.strip.assign(raw, raw + kUnderCeiling * p.width);   // that strip is no next screen
-        if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal || f.stage == Stage::kahn || f.stage == Stage::lair) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
+        if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal || f.stage == Stage::kahn || f.stage == Stage::pit2 || f.stage == Stage::lair) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
             const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
             w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
             for (size_t i = 0; i < n; ++i) if (const uint8_t k = p.mask[i] & 15; k && k != kShadeL) w.stage.kinds[i] &= uint8_t(~mk5stage::kStageFront);   // where the game has wiped blood or letters off: the painted scenery, not the arcade's

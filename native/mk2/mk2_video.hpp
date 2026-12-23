@@ -562,9 +562,9 @@ struct BootVideo {
     //    and its recorded wing cycle) until it has left the picture, the next flight starting meanwhile;
     //  - so does a flight whose object the game stops staging while it flies off the arcade's screen (it frees it there,
     //    a cloud past the round window's wall): WideOrphans draws it as its list ends.
-    // An object the game stops on the arcade's own screen stays where it is shown, and one standing there with no flight
-    // of its own is drawn as the arcade draws it. One not staged for kMoverKeep frames, with no flight going on, is forgotten (freed, reused), and
-    // so are all of them when the game resets its object pool (a new scene). Nothing but the game's own velocity and poses is used; the acceptance counts a
+    // An object the game stops well inside the arcade's own screen stays where it is shown; a parked one is not drawn, even
+    // when the walking camera brings it back over the screen's edge (the arcade's stands there, its wings still, and
+    // vanishes). One not staged for kMoverKeep frames, with no flight going on, is forgotten (freed, reused), and so are all of them when the game resets its object pool (a new scene). Nothing but the game's own velocity and poses is used; the acceptance counts a
     // ghost's draws (wide_flown) like any other of the shadow's.
     struct WideFlight{std::array<uint16_t,12> entry;int16_t hot;template<class A> friend void Fields(A& a,WideFlight& f){a(f.entry,f.hot);}};
     struct WideGhost{int32_t velocity=0,park_x=0;uint32_t parked=0;int16_t lead=0;uint32_t id=0;std::vector<WideFlight> flight;
@@ -578,7 +578,7 @@ struct BootVideo {
     // is on the arcade's own screen now (a ghost's is not).
     struct WideSeen{uint32_t id;int16_t lo,hi;bool on_arcade;};
     std::vector<WideSeen> wide_seen,wide_seen_done;uint32_t wide_flights=0;   // wide_flights: flights started (their ids; state)
-    static constexpr uint32_t kMoverKeep=8,kFlightOut=600;static constexpr size_t kFlight=48;static constexpr int kFlightEdge=8;   // kFlightOut: frames, a bound
+    static constexpr uint32_t kMoverKeep=8,kFlightOut=600;static constexpr size_t kFlight=48;static constexpr int kFlightEdge=8,kFlightJump=64;   // kFlightOut: frames, a bound
     std::array<int16_t,10> wide_delta{};   // per scroll slot, this pass: the shadow's camera minus the arcade's (columns); not state
     std::vector<WideMover> wide_moving;uint32_t wide_frame=0;uint64_t wide_flown=0;   // wide_flown: ghost draws (diagnostics)
     static int EntryX(const std::array<uint16_t,12>& e){const int x=e[4]&0x3ff;return x>=768?x-1024:x;}
@@ -595,8 +595,13 @@ struct BootVideo {
         const int delta=wide_delta[size_t(wide_slot)];
         // On the arcade's own screen: more than its edge columns (the game starts a flight with the object's first columns there).
         const bool on_arcade=std::min(hi+delta,mk2::wide::kMargin+400)-std::max(lo+delta,mk2::wide::kMargin)>kFlightEdge;
-        m.slot=int8_t(wide_slot);m.x=x;m.off=!on_arcade;
+        // Across the edge it flies to: parked there, it is on its way out, however much of it the camera's walk has left on that screen.
+        const bool leaving=m.velocity<0?lo+delta<mk2::wide::kMargin:hi+delta>mk2::wide::kMargin+400;
         std::vector<std::array<uint16_t,12>> shown;
+        if(velocity&&m.flying&&!m.flight.empty()&&std::abs((x>>16)-(m.x>>16))>kFlightJump){   // the next flight, its park never staged: the one before goes on
+            m.ghosts.push_back({m.velocity,m.x,wide_frame,m.lead,m.id,std::move(m.flight)});m.flight.clear();m.flying=0;
+        }
+        m.slot=int8_t(wide_slot);m.x=x;m.off=!on_arcade;
         if(velocity){
             if(!m.flying){   // a flight starts: off the arcade's screen, it starts off the wide picture's edge too
                 m.flying=1;m.flight.clear();m.lead=0;m.id=++wide_flights<<1|uint32_t(on_arcade);
@@ -610,14 +615,14 @@ struct BootVideo {
             m.flight.push_back({entry,int16_t(EntryX(entry)-screen)});
             if(m.flight.size()>kFlight)m.flight.erase(m.flight.begin());
             shown.push_back(EntryAt(entry,EntryX(entry)+m.lead));
-        }else if(m.flying&&!on_arcade&&!m.flight.empty()){   // parked off the arcade's screen: the flight goes on by itself
+        }else if(m.flying&&(!on_arcade||leaving)&&!m.flight.empty()){   // parked off the arcade's screen: the flight goes on by itself
             m.ghosts.push_back({m.velocity,x,wide_frame,m.lead,m.id,std::move(m.flight)});m.flight.clear();m.flying=0;
         }else if(m.flying)shown.push_back(EntryAt(entry,EntryX(entry)+m.lead));   // stopped on the arcade's screen: as shown
-        else if(on_arcade)shown.push_back(entry);   // no flight's object, standing on the arcade's screen: the arcade shows it
+        const bool waits=!velocity&&!m.flying;   // parked, its flight over or going on by itself: never drawn, though the camera's walk brings it back over the screen's edge
         WideGhosts(m,(x>>16)-screen,entry[5]&0x100u,shown);   // the list's camera under the shadow
         if(wide.debug&&m.flying){const auto [a,b]=WideSpan(shown.front());wide_seen.push_back({m.id,int16_t(a+mk5wide::kExtra),int16_t(b+mk5wide::kExtra),on_arcade});}
         // A flight shown away from the game's object is no part of the arcade's picture: the build's world is the shadow's.
-        if((m.flying&&m.lead)||!m.ghosts.empty())wide.Whole();
+        if((m.flying&&m.lead)||!m.ghosts.empty()||(waits&&on_arcade))wide.Whole();
         return shown;
     }
     // The flights of objects of the waiting far list that the game did not stage this frame (WideMove's): one flying off

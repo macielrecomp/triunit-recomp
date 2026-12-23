@@ -327,6 +327,14 @@ int main() {
             mk2::BootVideo w;w.EnableWide();w.wide_slot=0;x=300<<16;
             for(int f=0;f<5;++f,x+=speed){w.StartWideFrame(0);w.WideMove(object,speed,x,x>>16,at(x>>16));}
             w.StartWideFrame(0);require(w.WideOrphans().empty(),"an object freed on the arcade's screen vanishes, as the arcade shows");
+            // One the game parks across the edge it flies to goes on out of the picture; parked, it is not drawn when the camera's walk brings it back.
+            mk2::BootVideo p;p.EnableWide();p.wide_slot=0;x=120<<16;
+            for(;x>>16>=52;x-=speed){p.StartWideFrame(0);p.WideMove(object,-speed,x,x>>16,at(x>>16));}
+            x=52<<16;int out=52,left=0;
+            for(int f=0;f<200;++f){p.StartWideFrame(0);const int column=52+f;const auto shown=p.WideMove(object,0,x,column,at(column));
+                if(shown.empty())continue;
+                ++left;const int now=mk2::BootVideo::EntryX(shown[0]);require(shown.size()==1&&now<=out,"a parked object's flight goes on outward, alone");out=now;}
+            require(left>70&&left<90&&out<-20,"it leaves the wide picture and does not come back");
         }
         std::cout << "mk2 video contracts passed\n";
         return 0;
