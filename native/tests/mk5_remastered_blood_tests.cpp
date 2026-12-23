@@ -5,6 +5,7 @@
 // canonical one. Built with -fno-access-control to drive the scanline observer and the fighter surface directly.
 #include "mk5_scanout.hpp"
 #include "mk5_live_video.hpp"
+#include "mk5_widescreen.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -153,6 +154,17 @@ int main(int argc, char** argv) try {
     check(fighter.serial && fighter.covered[p] && fighter.underlay[p] == halved(kept),
           "floor blood: the fighter's covered underlay dims with the stains");
     negative(fighter.underlay[p] != kept, "fighter underlay kept bright through a fade");
+
+    // A stage gives its palettes back one frame before its picture leaves (Mk5Scanout::ReadLook): that frame keeps the look, the next does not.
+    Rig k(program, graphics, kBright);
+    constexpr uint32_t kSlot = mk5widescreen::kPaletteTable + 3 * mk5widescreen::kPaletteEntry, kCourtyard = 0xffe854c0;
+    k.set(kSlot, uint16_t(kCourtyard)); k.set(kSlot + 16, uint16_t(kCourtyard >> 16)); k.set(kSlot + 0x20, 1); k.Present();
+    const auto look = k.screen->look;
+    check(look.arena == mk5look::Arena::courtyard, "kept look: the stage's look while its palette is held");
+    k.set(kSlot, 0); k.set(kSlot + 16, 0); k.set(kSlot + 0x20, 0); k.Present();
+    check(k.screen->look == look, "kept look: the frame after the palettes go back keeps it");
+    k.Present();
+    negative(k.screen->look.arena == mk5look::Arena::none, "a look kept for more than one frame");
     std::cout << "PASS MK1 Remastered floor blood fades: " << checks << " checks, " << negatives << " negatives\n";
     return 0;
 } catch (const std::exception& e) {

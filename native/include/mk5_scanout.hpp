@@ -30,12 +30,14 @@ class Mk5Scanout {
     // emissive pen; the last whole frame's (empty: none). Presentation only, not saved: a load shows none until a frame ends.
     mk5look23::Emits emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
     mk5look23::HudFrame hud;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
-    mk5look::Frame look;mk5look::Memo look_memo;mk5look::BookedMemo booked_memo;mk5look::Lit look_lit;bool look_read=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
+    mk5look::Frame look;mk5look::Memo look_memo;mk5look::BookedMemo booked_memo;mk5look::Lit look_lit;bool look_read=false,look_kept=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
     uint8_t look_arena=0;uint16_t look_sky=0;
     uint32_t stages=0;   // the stage looks of 20/12 shown, one bit an arena (Frame::art; MK1_DARK_STAGES, the launcher's darkstages; absent: none)
     // The looks of 20/12 by place (mk5_art.hpp), where Frame::art is on: the frame's facts and its kinds per pixel (the arcade
     // frame's; the wide layer's where only it has the pixel), the last whole frame's with its facts. Empty when off; not state.
     mk5art::Frame art,art_done;std::vector<uint8_t> art_work,art_complete,wide_art_work,wide_art;mutable std::vector<uint8_t> wide_art_mask_;mutable mk5art::Work art_cache;
+    mk5select::Follow select;mutable mk5select::Screen select_done;bool select_leaving=false;   // the select screen painted by the window (mk5_select.hpp)
+    void ShowSelect(mk5stage::StagePass&,const std::vector<uint32_t>&,unsigned width)const;
     void ReadLook();
     mk5presentation::FighterCapture fighter_work;
     mk5presentation::FighterFrame fighter_complete;

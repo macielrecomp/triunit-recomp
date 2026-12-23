@@ -29,17 +29,22 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
 // The frame's stage look (Remastered): the slots' ROM palettes as the RAM holds them now, and the sky's fade against its
 // brightest since the arena came.
 void Mk5Scanout::ReadLook(){
-    look_read=true;const mk5look::Frame last=look;look={};hud={};art={};
-    emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,mk5look23::kProjectiles1,[&](unsigned s){using namespace mk5widescreen;
-        if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
-        const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;});
-    if(!presentation)return;
+    look_read=true;
     using namespace mk5widescreen;
     const unsigned mode=memory.ram[(kMode-0x01000000u)/16];   // the HUD only in a fight's modes; a chosen screen's text off one
     const auto pointer=[&](unsigned s){
         if(s>=kPaletteSlots || !PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry))return 0u;
         const size_t at=(kPaletteTable+s*kPaletteEntry-0x01000000u)/16;return uint32_t(memory.ram[at])|uint32_t(memory.ram[at+1])<<16;};
     const auto rom=[&](uint32_t bit){return presentation->RomWord(bit);};const auto ram=[&](unsigned pen){return memory.palette[pen];};
+    if(presentation){
+        if(!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena-1)&1))
+            select.Read(mode,[&](uint32_t at){return memory.ram[(at-0x01000000u)/16];},pointer,rom,ram,[&](size_t at){return presentation->GraphicsByte(at);});
+        else select={};
+        select_leaving=mode==mk5select::kLeaving;
+    }
+    const mk5look::Frame last=look;const auto last_hud=hud;const auto last_emit=emit;const mk5art::Frame last_art=art;look={};hud={};art={};
+    emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,mk5look23::kProjectiles1,pointer);
+    if(!presentation)return;
     if(Shifting(mode)||(mode<16&&(kAfterModes>>mode&1)))hud=mk5look23::ReadHud(mk5look23::kHud1,mk5look23::kHudBand1,1,pointer,rom,ram);
     else if(const auto* k=mk5look23::Screen(mk5look23::kScreens1,mode,pointer)){hud=mk5look23::ReadHud(k->rules,k->count,256,1,pointer,rom,ram,mk5look23::kScreenFade);hud.low=k->low;}
     look=mk5look::Read([&](unsigned s){return s<kPaletteSlots && PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry)?presentation->WidePalette(s):0u;},
@@ -51,7 +56,16 @@ void Mk5Scanout::ReadLook(){
     art=look.art?mk5art::Read(stage,pointer,rom,ram,int(int16_t(memory.ram[(kCameraX-0x01000000u)/16])),uint32_t(frames_),look.sky,int(int16_t(memory.ram[(stage==mk5look::Arena::lair?0x4f820u:0x4f7c0u)/16]))):mk5art::Frame{};
     if(art.gpu)emit.scene={};   // the window's scene says itself where it is lit
     if(art && (art.gpu || mk5art::FromArcade(stage)))look={};   // that art takes the arcade's colours
+    // The game gives a stage's palettes back one frame before its picture leaves the screen (a round's or a fight's end): that
+    // frame keeps the look of the one before, or the stage flashes in the arcade's colours.
+    const auto staged=[](const mk5look::Frame& l,const mk5art::Frame& a){return l.arena!=mk5look::Arena::none||bool(a);};
+    look_kept=!look_kept&&staged(last,last_art)&&!staged(look,art);
+    if(look_kept){look=last;hud=last_hud;emit=last_emit;art=last_art;}
     if(!(look==last)){look_memo.Begin();booked_memo.Begin();}   // the memos stand while the frame's look does (Frame::Pen is pure in it)
+}
+void Mk5Scanout::ShowSelect(mk5stage::StagePass& stage,const std::vector<uint32_t>& shown,unsigned width)const{
+    mk5select::See(select_done,shown.data(),width,height_,select_leaving);
+    stage.arena=mk5select::kArena;stage.tick=uint32_t(frames_);stage.select=select_done;stage.colours=shown;stage.kinds.assign(shown.size(),0);
 }
 void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>& io){
     if(2u*(io[2]-io[1])!=width_ || unsigned(io[6]-io[5])!=height_)throw std::runtime_error("MK5 live scanout geometry changed");
@@ -85,6 +99,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                         covered && !fighter_complete.backdrop.empty()?fighter_complete.backdrop.data():nullptr,art_complete.data(),width_,height_,art_done.cam+int(kWideWidth-width_)/2,covered?fighter_complete.covered.data():nullptr},art_cache);
                     fighter_complete.dressing=art_cache.dressing;}
             }else{art_complete.clear();art_done={};fighter_complete.dressing={};}
+            if(!select.now)select_done={};
+            else{const auto cell=select_done.cell;select_done=select.now;select_done.cell=cell;if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
             if(wide_video){
                 if(wide_soft_work&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
                     mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
@@ -299,6 +315,7 @@ void Mk5Scanout::ComposeWide()const{
             wide_art_mask_.data(),kWideWidth,height_,art_done.cam+wide_shift_,fighters?f.covered.data():nullptr},art_cache);
         f.dressing=art_cache.dressing;
     }
+    if(select_done)ShowSelect(f.dressing.stage,wide_presentation_,kWideWidth);
     if(fighters)for(auto layer:fighter_complete.layers){layer.x+=move;f.layers.push_back(std::move(layer));}
 }
 void Mk5Scanout::SavePpm(const std::filesystem::path& path)const{

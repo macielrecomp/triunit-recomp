@@ -136,6 +136,8 @@ public:
     uint16_t RomWord(uint32_t bit)const{
         if(!rom_program || bit<0xff800000u || size_t(bit-0xff800000u)/8+1>=rom_program->bytes.size())return 0;
         const size_t at=(bit-0xff800000u)/8;return uint16_t(rom_program->bytes[at]|rom_program->bytes[at+1]<<8);}
+    // A byte of the graphics ROM (the select screen's portraits, mk5_select.hpp).
+    uint8_t GraphicsByte(size_t at)const{return at<gfx.size()?gfx[at]:uint8_t(0);}
     std::vector<Mk5DmaCommand> commands;
     std::vector<uint64_t> completions;
     uint64_t pixels_written=0,shift_loads=0,shift_stores=0;

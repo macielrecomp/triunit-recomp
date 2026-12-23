@@ -46,6 +46,11 @@ class Sources(unittest.TestCase):
             self.assertEqual(text.count("float4 Post("), name != "stage")
             self.assertIn("register(t9,space2)", shaders.stage_text(text, "fragment"))
         entries = {v.name: (v.entry, v.textures) for v in shaders.variants()}
+        select = shaders.sources()["select"]
+        self.assertIn("register(t0,space2)", shaders.stage_text(select, "fragment"))
+        for entry in ("Scene", "Bake", "Floor", "Text", "Post"):      # the select screen's, both raw literals joined
+            self.assertEqual(select.count(f"{'Baked' if entry == 'Bake' else 'float4'} {entry}("), 1)
+            self.assertEqual(entries[f"select-{entry.lower()}.fragment"], (entry, 10))
         self.assertEqual((entries["stage-masks.fragment"], entries["stage-6-post.fragment"]), (("Masks", 10), ("Post", 10)))
 
     def test_edr_is_the_hdr_pass_with_the_macos_output(self):

@@ -1,4 +1,5 @@
 #pragma once
+#include "mk5_select.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -353,7 +354,7 @@ inline void DrawSconces4x(std::vector<uint32_t>& image,unsigned width,unsigned h
 // and its kind (mk5art::Kind), under a fighter too; kStageFront: something that is neither scenery nor a fighter's layer
 // shows there (the HUD, blood); kStageShadow: a fighter's shadow lies on it.
 inline constexpr uint8_t kStageFront=0x10,kStageShadow=0x20;
-struct StagePass { unsigned arena=0;int world=0,wall=0;uint32_t tick=0;float fade=1,light=1;int fall=0,bolt=0;uint32_t shape=0;float strike=0;std::vector<uint32_t> colours;std::vector<uint8_t> kinds;
+struct StagePass { unsigned arena=0;int world=0,wall=0;uint32_t tick=0;float fade=1,light=1;int fall=0,bolt=0;uint32_t shape=0;float strike=0;std::vector<uint32_t> colours;std::vector<uint8_t> kinds;mk5select::Screen select;
                    explicit operator bool()const{return arena!=0;} };   // world: the world column of the wide frame's column 0 (in 4:3 too); wall: the back wall's scroll there; fall: how far
                    // the view is moved down; strike: the Pit's lightning now, its column and shape
 // gpu_width: the columns of the frames the game's window may paint so (MK1 Remastered's: 534, or 400 in 4:3; set before the window opens; 0: none). gpu_stages: those it

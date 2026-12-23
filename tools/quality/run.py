@@ -708,6 +708,7 @@ def fast(cc, sanitizer, scratch, graphics=False):
         ("game-volume", ["native/tests/mk5_game_volume_tests.cpp"], [], []),
         ("pcm-ring", ["native/tests/mk5_pcm_ring_tests.cpp"], ["-pthread"], []),
         ("large-store", ["native/tests/mk5_large_store_tests.cpp"], ["-pthread"], []),
+        ("mk1-select-screen", ["native/tests/mk5_select_tests.cpp"], [], []),
         ("shader-cache", ["native/tests/mk5_shader_cache_tests.cpp"], ["-pthread", "-ld3dcompiler"], [str(scratch / "shader-cache")]),
         ("user-bezel", ["native/tests/mk5_user_bezel_tests.cpp"], [], []),
         ("crt-settings", ["native/tests/mk5_crt_settings_tests.cpp"], [], []),

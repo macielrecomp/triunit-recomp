@@ -495,6 +495,7 @@ struct Mk5Window::Impl {
     // the 4x picture while the GPU paints the stage under it.
     std::unique_ptr<LargeStore> large_store;
     mk5presentation::HudPictures hud_pictures,screen_text;   // F3: the HUD's 8x pictures by content (the composing thread's)
+    mk5select::Maker select_maker;   // the select screen's sheet (the composing thread's)
     mk5presentation::ScreenPictures screen_pictures;   // F5: pictures on screens outside a fight (the composing thread's)
     ComPtr<ID3D12Resource> large_texture,large_upload;D3D12_PLACED_SUBRESOURCE_FOOTPRINT large_layout{};
     std::vector<mk5presentation::LargeBox> large_boxes,large_copies,over_boxes,over_copies;bool large_ready=false,large_shown=false;
@@ -1120,11 +1121,12 @@ struct Mk5Window::Impl {
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
         }else if(!scenery_8x){   // the HUD "A refinado" and a chosen screen's text (mk5_hud_8x.hpp: by the scanout's mask, no record)
+            const bool select=frame.fighters.dressing.stage.arena==mk5select::kArena&&painted(frame);
             const auto place=[&](mk5presentation::HudPictures& hud,mk5presentation::HudPictures& text,mk5presentation::PieceFrame& out){
                 const auto& colours=frame.actors?frame.fighters.underlay:frame.pixels;   // with fighters' layers Present keeps no pixels: the colours are the underlay (a stale buffer flickered MK2's HUD)
                 const uint8_t game=mk5look23::hud_game.load(std::memory_order_relaxed);
                 mk5presentation::PlaceHudMask(frame.emissive,frame.width,frame.height,colours,frame.fighters,game,hud,out,true);
-                mk5presentation::PlaceScreenText(frame.emissive,frame.width,frame.height,colours,game,text,out);};
+                if(!select)mk5presentation::PlaceScreenText(frame.emissive,frame.width,frame.height,colours,game,text,out);};   // the select screen's letters are its own
             place(hud_pictures,screen_text,frame.pieces);
             hud_made=hud_pictures.made+screen_text.made;
             if(validate_graphics){   // what the HUD hands the GPU (mask, writers, places, pictures), per frame into one hash
@@ -1227,6 +1229,8 @@ struct Mk5Window::Impl {
         frame.painted=painted(frame);
         if(frame.painted){
             auto& stage=frame.fighters.dressing.stage;mk5stagegpu::TakeShadows(stage,frame.fighters.opaque_order,frame.draws);
+            if(stage.arena==mk5select::kArena)mk5select::Lift(frame.fighters,frame.width);
+            if(stage.arena==mk5select::kArena)select_maker.Make(stage.select,frame.emissive,frame.width,frame.height,[&](const mk5presentation::FighterLayer& l){return large_store?large_store->Find(l):nullptr;});
             frame.scaled.clear();frame.over.resize(1);
             mk5presentation::SceneOver4x(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width,frame.height,frame.actors?&frame.fighters:nullptr,chosen,frame.over[0]);
         }
