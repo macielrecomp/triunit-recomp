@@ -117,6 +117,8 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::forest, 0xffabb2d0, kSkyL}, {Stage::forest, 0xffabb650, kFarL}, {Stage::forest, 0xffabb8f0, kFarL}, {Stage::forest, 0xffabbce0, kFarL},   // the first: trunks that jump as the camera goes, lost in the haze
     {Stage::forest, 0xffabaec0, kMidL}, {Stage::forest, 0xffabd040, kMidL}, {Stage::forest, 0xffabc840, kMidL}, {Stage::forest, 0xffabcc40, kMidL},
     {Stage::forest, 0xffabd2d0, kWallL}, {Stage::forest, 0xffaf9bd0, kWallL}, {Stage::forest, 0xffabc440, kPropsL}, {Stage::forest, 0xffabc0e0, kPropsL},   // the nearest trunks, then those behind them
+    {Stage::armory, 0xffabd790, kWallL}, {Stage::armory, 0xffabdba0, kWallL}, {Stage::armory, 0xffabf580, kLit2L}, {Stage::armory, 0xffaf9f30, kLit2L},   // the wall, its seal, the thread of lava at a door
+    {Stage::armory, 0xffabe5a0, kMidL}, {Stage::armory, 0xffabeda0, kMidL}, {Stage::armory, 0xffabe9a0, kPropsL}, {Stage::armory, 0xffabf190, kFarL}, {Stage::armory, 0xffabdfa0, kLitL},   // pillars, the near weapons, the far ones, lava
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
 inline uint8_t Behind(Stage stage) { return stage == Stage::deadpool ? kMoonL : kSkyL; }   // what the page's clear shows: the fire behind the grates keeps its colour, a sky does not
@@ -684,7 +686,7 @@ inline constexpr unsigned kUnderCeiling = 128;   // the HUD strip's last row whi
 inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage::StagePass& s) {
     const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.light = s.fade = f.light;
     const bool pool = f.stage == Stage::deadpool, tomb = f.stage == Stage::tomb; if (f.stage != Stage::wasteland) s.world += f.was - f.cam;   // the page shown was drawn with the camera of the frame before
-    const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : 210;
+    const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : f.stage == Stage::armory ? 192 : 210;
     constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there
     s.fall = pool ? int(top) + FirstRow(low, kLitL, rest - int(top)) - rest : FirstRow(p, kFloorL, rest) - rest;   // the acid's first row, or the floor's
     if (tomb && s.fall == 0) s.fall = FirstRow(p, kMidL, 77) - 77;   // under its ceiling no floor is seen: the columns' tops
@@ -706,7 +708,7 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
     if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
         if (w.strip.empty() && f.stage == Stage::tomb && w.stage.fall > 0) w.strip.assign(raw, raw + kUnderCeiling * p.width);   // that strip is no next screen
-        if (f.stage == Stage::tower || f.stage == Stage::forest) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
+        if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
             const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
             w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
             if (other > n / 4) for (uint8_t& k : w.stage.kinds) k |= mk5stage::kStageFront;
