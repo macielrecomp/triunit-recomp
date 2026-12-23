@@ -121,6 +121,8 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::armory, 0xffabe5a0, kMidL}, {Stage::armory, 0xffabeda0, kMidL}, {Stage::armory, 0xffabe9a0, kPropsL}, {Stage::armory, 0xffabf190, kFarL}, {Stage::armory, 0xffabdfa0, kLitL},   // pillars, the near weapons, the far ones, lava
     {Stage::portal, 0xffac2550, kWallL}, {Stage::portal, 0xffafae00, kPropsL}, {Stage::portal, 0xffab7110, kCloudL}, {Stage::portal, 0xffab7520, kCloudL},   // pillars and rail, the steps, the sky's bands
     {Stage::portal, 0xffac2960, kMoonL}, {Stage::portal, 0xffac1920, kLitL}, {Stage::portal, 0xffac1d30, kLitL},   // the moon, the vortex and its veil
+    {Stage::kahn, 0xffac2df0, kCloudL}, {Stage::kahn, 0xffac5160, kCloudL}, {Stage::kahn, 0xffafa9f0, kMidL}, {Stage::kahn, 0xffac31c0, kWallL},   // the sky's clouds and moon, the crowd
+    {Stage::kahn, 0xffac4970, kWallL}, {Stage::kahn, 0xffac39b0, kWallL}, {Stage::kahn, 0xffac3dc0, kPropsL},   // the arena; the throne and the posts
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
 inline uint8_t Behind(Stage stage) { return stage == Stage::deadpool ? kMoonL : kSkyL; }   // what the page's clear shows: the fire behind the grates keeps its colour, a sky does not
@@ -688,7 +690,7 @@ inline constexpr unsigned kUnderCeiling = 128;   // the HUD strip's last row whi
 inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage::StagePass& s) {
     const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.light = s.fade = f.light;
     const bool pool = f.stage == Stage::deadpool, tomb = f.stage == Stage::tomb; if (f.stage != Stage::wasteland) s.world += f.was - f.cam;   // the page shown was drawn with the camera of the frame before
-    const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : f.stage == Stage::armory ? 192 : f.stage == Stage::portal ? 212 : 210;
+    const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : f.stage == Stage::armory ? 192 : f.stage == Stage::portal || f.stage == Stage::kahn ? 212 : 210;
     constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there
     s.fall = pool ? int(top) + FirstRow(low, kLitL, rest - int(top)) - rest : FirstRow(p, kFloorL, rest) - rest;   // the acid's first row, or the floor's
     if (tomb && s.fall == 0) s.fall = FirstRow(p, kMidL, 77) - 77;   // under its ceiling no floor is seen: the columns' tops
@@ -702,6 +704,7 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
     for (size_t i = first; i < n; ++i) {
         const uint8_t shown = p.mask[i] & 15; uint8_t k = p.mask[i] >> 4; if (k == kShadeL) k = 0; uint32_t c = raw[i] & 0xffffff; own |= k && k != kSkyL && k != kMoonL && k != kSolidL;
         if (k == kSkyL && i < ceiling) { k = kWallL; c = 0; }   // the ceiling's art ends before a wide window does: a dark hollow, no sky
+        if (k == kSkyL && f.stage == Stage::kahn && i >= size_t(std::max(0, 120 + s.fall)) * p.width) k = 0;   // a hole in the crowd's art or in a slab's, no sky
         if (!k && i) { const size_t from = i % p.width || i < p.width ? i - 1 : i - p.width; k = s.kinds[from] & 15; c = s.colours[from]; }
         s.kinds[i] = uint8_t(k | (shown == kShadeL && (k == kFloorL || i >= ground) ? mk5stage::kStageShadow : (!shown || shown == kShadeL) && !(p.covered && p.covered[i]) ? mk5stage::kStageFront : 0)); s.colours[i] = c;
     }
@@ -710,10 +713,10 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
     if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
         if (w.strip.empty() && f.stage == Stage::tomb && w.stage.fall > 0) w.strip.assign(raw, raw + kUnderCeiling * p.width);   // that strip is no next screen
-        if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
+        if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal || f.stage == Stage::kahn) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
             const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
             w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
-            if (f.stage == Stage::portal) for (size_t i = 0; i < n; ++i) if ((w.stage.kinds[i] & 15) == kFloorL && (p.mask[i] & 15) == kFloorL) w.stage.kinds[i] &= uint8_t(~mk5stage::kStageFront);   // where the game has wiped the blood off: the painted slabs, not the arcade's
+            if (f.stage == Stage::portal || f.stage == Stage::kahn) for (size_t i = 0; i < n; ++i) if (const uint8_t k = p.mask[i] & 15; f.stage == Stage::kahn ? k && k != kShadeL : k == kFloorL && (w.stage.kinds[i] & 15) == kFloorL) w.stage.kinds[i] &= uint8_t(~mk5stage::kStageFront);   // where the game has wiped the blood off, or Kahn's Arena's letters: the painted scenery, not the arcade's
             if (other > n / 4) for (uint8_t& k : w.stage.kinds) k |= mk5stage::kStageFront;
             return;
         }
