@@ -136,7 +136,7 @@ int wmain(int argc, wchar_t** argv) { mk2::ReplayCapture replay;struct Forget{~F
     // Widescreen (MK2_WIDESCREEN=1, Remastered window only): the shadow pass's 16:9 frame (mk5_wide.hpp) is shown.
     const char* widescreen_flag=std::getenv("MK2_WIDESCREEN");
     const bool widescreen=remastered&&show_window&&!test_switch&&widescreen_flag&&std::string(widescreen_flag)=="1";
-    mk5stage::gpu_width=remastered&&show_window&&!test_switch?widescreen?534:400:0;mk5stage::gpu_wanted=5u<<mk5stage::kStages2;   // the Dead Pool and the Wasteland (mk2art::Stage - 1)
+    mk5stage::gpu_width=remastered&&show_window&&!test_switch?widescreen?534:400:0;mk5stage::gpu_wanted=7u<<mk5stage::kStages2;   // the Dead Pool, the Tomb and the Wasteland (mk2art::Stage - 1)
     std::unique_ptr<Mk5Window> window;
     if (show_window) window=widescreen?std::make_unique<Mk5Window>(cmos_live&&!remastered,mk5wide::kAcross,mk5wide::kDown):std::make_unique<Mk5Window>(cmos_live&&!remastered);
     mk5hitbox::enabled=window&&window->Training();   // training mode (F8): boxes the strike check tests
