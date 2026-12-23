@@ -29,23 +29,25 @@ constexpr uint64_t kLayers=Slots({{1,0},{2,1},{3,2},{4,3},{5,4},{6,5},{7,6},{8,7
 inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1}},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,.86f}},
     {kPit,Slots({{1,0},{2,1},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThrone,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f}},
     {kLair,Slots({{1,0},{7,0},{4,3},{6,4},{10,8}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f}},
-    {},{},{},{},{},{kWasteland,kLayers,{460,210,.815f}}};
+    {},{},{},{kDeadPool,kLayers,{393,176,1}},{},{kWasteland,kLayers,{460,210,.815f}}};
 inline constexpr char kPrep[]=R"HLSL(
 Texture2D<uint> tKind:register(t9);
 int2 at(int2 p){return clamp(p,int2(0,0),int2(SZ)-1);}
 uint slot(int2 p){uint k=tKind.Load(int3(at(p),0))&15;return (uKinds[k>>3]>>((k&7)*4))&15;}
 struct Prep{float4 a:SV_Target0,b:SV_Target1,c:SV_Target2,d:SV_Target3;};
+// For a stage's relief: the logarithm of the art's light; and that light, the third slot's share alone
+float2 Light(float3 c,float wall){float l=dot(sat(c),float3(.3,.59,.11));return float2((log(l+.06)+2.82)/2.9,l*wall);}
 Prep Masks(float4 sp:SV_Position){float2 p=sp.xy*SZ/res-.5;int2 b=int2(floor(p));
     // One kind all round (most of the frame): what the sums below give, without them
     uint every=47,any_=0;[loop]for(int v=-2;v<=3;++v)[loop]for(int u=-2;u<=3;++u){uint k=tKind.Load(int3(at(b+int2(u,v)),0))&47;every&=k;any_|=k;}
     [branch]if(every==any_){uint s=slot(b);Prep o;float3 c=0;if(s!=0){float2 f=p-b;float3 l=tAlb.Load(int3(at(b),0)).rgb,r=tAlb.Load(int3(at(b+int2(1,0)),0)).rgb,x=tAlb.Load(int3(at(b+int2(0,1)),0)).rgb,y=tAlb.Load(int3(at(b+int2(1,1)),0)).rgb;c=lerp(lerp(l,r,f.x),lerp(x,y,f.x),f.y)/max(uLight,.05);}
-        o.a=float4(sat(c),s==9);o.b=float4(s==0,s==1,s==2,s==3);o.c=float4(s==4,s==5,s==6,s==7);o.d=float4(s==8,(any_&32)!=0,0,0);return o;}
+        o.a=float4(sat(c),s==9);o.b=float4(s==0,s==1,s==2,s==3);o.c=float4(s==4,s==5,s==6,s==7);o.d=float4(s==8,(any_&32)!=0,Light(c,s==3));return o;}
     float m[11];[unroll]for(int i=0;i<11;++i)m[i]=0;float shade=0,sum=0,ws=0;float3 col=0,near_=0;float best=1e9;
     [loop]for(int y=-2;y<=3;++y)[loop]for(int x=-2;x<=3;++x){int2 q=b+int2(x,y);float2 d=float2(q)-p;float w=exp(-dot(d,d)/(2*.71*.71));uint raw=tKind.Load(int3(at(q),0));uint s=slot(q);sum+=w;
         [unroll]for(uint i=0;i<11;++i)m[i]+=s==i?w:0;shade+=(raw&32)?w:0;
         if(s!=0){float3 c=tAlb.Load(int3(at(q),0)).rgb;float2 t=sat(1-abs(d));float v=t.x*t.y;col+=c*v;ws+=v;float r=dot(d,d);if(r<best){best=r;near_=c;}}}
     float tot=0;[unroll]for(int j=0;j<11;++j){m[j]=sat((m[j]/sum-.5)*2.6+.5);tot+=m[j];}tot=max(tot,1e-3);
-    float3 c=(ws>.02?col/ws:near_)/max(uLight,.05);Prep o;o.a=float4(sat(c),m[9]/tot);o.b=float4(m[0],m[1],m[2],m[3])/tot;o.c=float4(m[4],m[5],m[6],m[7])/tot;o.d=float4(m[8]/tot,sat((shade/sum-.5)*2.6+.5),0,0);return o;}
+    float3 c=(ws>.02?col/ws:near_)/max(uLight,.05);Prep o;o.a=float4(sat(c),m[9]/tot);o.b=float4(m[0],m[1],m[2],m[3])/tot;o.c=float4(m[4],m[5],m[6],m[7])/tot;o.d=float4(m[8]/tot,sat((shade/sum-.5)*2.6+.5),Light(c,m[3]/tot));return o;}
 // The fighters' picture for the wet floors: the 4x one (colour times coverage; an opaque pixel is no fighter's), the 8x over it
 float4 Actors(float4 sp:SV_Position):SV_Target{int2 p=int2(sp.xy);float4 f=0;[unroll]for(int i=0;i<4;++i){int2 o=int2(i&1,i>>1);float4 s=tAlb.Load(int3(p*2+o,0));bool mark=s.a*255<1.5||uActors<.5;float4 l=uLarge?tFront.Load(int3(p*4+o*2,0)):0;s=mark?0:s;f+=l+s*(1-l.a);}f/=4;return float4(f.rgb/max(f.a,1e-3),f.a);}
 Prep Down4(float4 sp:SV_Position){float2 u=sp.xy/res;Prep o;o.a=tAlb.SampleLevel(S,u,0);o.b=tFront.SampleLevel(S,u,0);o.c=tM0.SampleLevel(S,u,0);o.d=tM1.SampleLevel(S,u,0);return o;}

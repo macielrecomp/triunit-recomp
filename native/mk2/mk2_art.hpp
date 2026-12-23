@@ -110,10 +110,12 @@ inline void Carve(const std::vector<ShapeBox>& boxes, const Shapes& shapes, unsi
 enum Layer : uint8_t { kSkyL = 1, kFarL, kMidL, kWallL, kFloorL, kPropsL, kCloudL, kMoonL, kLitL, kLit2L, kSolidL, kShadeL };   // kShadeL: the constant black of a fighter's shadow, a letter's edge too
 struct LayerFact { Stage stage; uint32_t palette; Layer layer; };
 inline constexpr LayerFact kLayers[] = {
+    {Stage::deadpool, 0xffab64e0, kWallL}, {Stage::deadpool, 0xffb13120, kPropsL}, {Stage::deadpool, 0xffab68f0, kLitL}, {Stage::deadpool, 0xffab60e0, kLit2L},
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
+inline uint8_t Behind(Stage stage) { return stage == Stage::deadpool ? kMoonL : kSkyL; }   // what the page's clear shows: the fire behind the grates keeps its colour, a sky does not
 inline uint8_t LayerOf(Stage stage, uint32_t palette, unsigned index) {
-    if (palette == mk5look23::kClear2) return index == 63 ? uint8_t(kSkyL) : index == 15 ? uint8_t(kShadeL) : uint8_t(kOut);   // its others: letters, bars
+    if (palette == mk5look23::kClear2) return index == 63 ? Behind(stage) : index == 15 ? uint8_t(kShadeL) : uint8_t(kOut);   // its others: letters, bars
     for (const LayerFact& f : kLayers) if (f.stage == stage && f.palette == palette) return f.layer;
     const Part part = OfPalette(stage, palette, 0); return part == kOut ? uint8_t(kOut) : part == kFloor ? uint8_t(kFloorL) : uint8_t(kSolidL);
 }
@@ -123,7 +125,7 @@ struct Frame {
     Stage stage = Stage::none; bool gpu = false, held = false, left = false;   // painted by the window: parts are layers; the last fight page, still shown; the mode after the fight
     std::array<uint32_t, 128> palette{};
     std::vector<uint8_t> parts;   // by pen
-    int cam = 0; unsigned tick = 0; float light = 1;   // tick: frames read, the flames' clock; light: the scenery's own fade (its slots' palettes against the ROM's)
+    int cam = 0, was = 0; unsigned tick = 0; float light = 1;   // tick: frames read, the flames' clock; light: the scenery's own fade (its slots' palettes against the ROM's)
     // An anchor's columns on the presented frame, found by its draw's box (the Tower's window: first and last).
     int from = INT_MIN, to = INT_MIN;
     std::array<int, 6> shift{};   // the Forest's planes, far to near: a trunk stands at its home column less this
@@ -135,7 +137,7 @@ struct Frame {
 template <class Pointer, class Rom, class Ram> void Read(Frame& f, Stage stage, Pointer&& pointer, Rom&& rom, Ram&& ram, int cam) {
     const unsigned bit = mk5stage::kStages2 + unsigned(stage) - 1; const bool gpu = stage != Stage::none && !mk5stage::gpu_slow.load(std::memory_order_relaxed) && (mk5stage::gpu_stages.load(std::memory_order_relaxed) >> bit & 1);
     if (stage != f.stage || gpu != f.gpu || f.parts.empty()) { f.gpu = gpu; f.parts.assign(0x8000, kOut); f.palette.fill(0); f.stage = stage; }
-    f.held = false; f.cam = cam; ++f.tick; f.light = 1; f.from = f.to = INT_MIN; if (!f) return;
+    f.held = false; f.was = f.cam; f.cam = cam; ++f.tick; f.light = 1; f.from = f.to = INT_MIN; if (!f) return;
     unsigned was = 0, now = 0;
     for (unsigned s = 0; s < 128; ++s) {
         const uint32_t p = pointer(s);
@@ -144,7 +146,7 @@ template <class Pointer, class Rom, class Ram> void Read(Frame& f, Stage stage, 
         const unsigned count = std::min(unsigned(rom(p)), 256u);
         for (unsigned k = 0; k < count; ++k) { was += mk5look::Sum(rom(p + 16 + 16 * k)); now += mk5look::Sum(ram(s * 256 + k)); }
     }
-    f.parts[kClearPen] = f.gpu ? uint8_t(kSkyL) : uint8_t(kClear);
+    f.parts[kClearPen] = f.gpu ? Behind(stage) : uint8_t(kClear);
     if (was) f.light = std::min(1.f, float(now) / float(was));
 }
 
@@ -674,17 +676,25 @@ inline void Wasteland(const View& v) {
 // The frame handed to the GPU's pass: the scenery's arcade colours and layers. What is not known (no owner under it) takes its neighbour's.
 inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage::StagePass& s) {
     const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.light = s.fade = f.light;
-    constexpr int rest = 210; s.fall = FirstRow(p, kFloorL, rest) - rest;   // the Wasteland's floor
+    const bool pool = f.stage == Stage::deadpool; if (pool) s.world += f.was - f.cam;   // the page shown was drawn with the camera of the frame before
+    const int rest = pool ? 176 : 210;
+    constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there
+    s.fall = pool ? int(top) + FirstRow(low, kLitL, rest - int(top)) - rest : FirstRow(p, kFloorL, rest) - rest;   // the acid's first row, or the Wasteland's floor
+    const size_t ground = pool ? size_t(std::max(0, rest + s.fall)) * p.width : n;   // no floor layer in the Dead Pool: a shadow falls on what is from here on, a letter's edge is above
     // Leaving a fight, the game copies the HUD's strip over the page: a window off the arcade's would show it twice. That HUD is still: its rows stay.
-    const size_t first = f.left && s.kinds.size() == n ? 56 * size_t(p.width) : 0; s.colours.resize(n); s.kinds.resize(n);
+    const size_t first = f.left && s.kinds.size() == n ? 56 * size_t(p.width) : 0; s.colours.resize(n); s.kinds.resize(n); bool own = false;
     for (size_t i = first; i < n; ++i) {
-        const uint8_t shown = p.mask[i] & 15; uint8_t k = p.mask[i] >> 4; if (k == kShadeL) k = 0; uint32_t c = raw[i] & 0xffffff;
+        const uint8_t shown = p.mask[i] & 15; uint8_t k = p.mask[i] >> 4; if (k == kShadeL) k = 0; uint32_t c = raw[i] & 0xffffff; own |= k && k != kSkyL && k != kMoonL && k != kSolidL;
         if (!k && i) { const size_t from = i % p.width || i < p.width ? i - 1 : i - p.width; k = s.kinds[from] & 15; c = s.colours[from]; }
-        s.kinds[i] = uint8_t(k | (shown == kShadeL && k == kFloorL ? mk5stage::kStageShadow : (!shown || shown == kShadeL) && !(p.covered && p.covered[i]) ? mk5stage::kStageFront : 0)); s.colours[i] = c;
+        s.kinds[i] = uint8_t(k | (shown == kShadeL && (k == kFloorL || i >= ground) ? mk5stage::kStageShadow : (!shown || shown == kShadeL) && !(p.covered && p.covered[i]) ? mk5stage::kStageFront : 0)); s.colours[i] = c;
     }
+    if (!own) s.arena = 0;   // nothing of the stage: another screen (the continue one), while the game still names it
 }
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
-    if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) { w.stage.tick = f.tick; return; }
+    if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
+        w.stage.tick = f.tick; for (size_t i = 0; i < w.stage.kinds.size(); ++i) if ((raw[i] & 0xffffff) != w.stage.colours[i]) w.stage.kinds[i] |= mk5stage::kStageFront;   // the next screen, drawn over it bit by bit
+        return;
+    }
     w.stage.arena = 0; if (f.gpu) { Hand(f, p, raw, w.stage); return; }
     if (p.width > unsigned(kWidest)) return;
     const View v{f, p, raw, w, int(p.width), int(p.height)};

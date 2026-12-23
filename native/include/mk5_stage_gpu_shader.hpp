@@ -1,5 +1,5 @@
 #pragma once
-// The HLSL of the MK1 stages (and MK2's Wasteland, 23/12/2026) painted on the GPU (mk5_stage_gpu.hpp; the user's sheets of 22/12/2026).
+// The HLSL of the MK1 stages (and MK2's Wasteland and Dead Pool, 23/12/2026) painted on the GPU (mk5_stage_gpu.hpp; the user's sheets of 22/12/2026).
 namespace mk5stagegpu {
 inline constexpr char kLib[] = R"HLSL(
 cbuffer U:register(b0){float2 res;float cam;float tim;float uWall;float uLight;float uFade;float uActors;uint2 uKinds;uint uLarge;float uHome;float4 uMore;float2 uFloor;float2 uSize;float uOff;float uLess;}   // uLess: log2 of the ladder's rung, 0 at the full size: a level of a smaller picture is that much finer
@@ -109,11 +109,14 @@ float4 Floor(float4 sp:SV_Position):SV_Target{float2 u=sp.xy/res,p=u*SZ-float2(-
 float3 dim(float2 u){float3 c=tB.SampleLevel(S,u,0).rgb;return c/(1+lum(c));}       // a flame weighs no more than its neighbours
 float3 sharp(float2 u,float2 rb){float2 q=u*rb,c=floor(q-.5)+.5,f=q-c;float2 w0=f*(-.5+f*(1-.5*f)),w1=1+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2-1.5*f)),w3=f*f*(-.5+.5*f),w=w1+w2;float2 a=(c-1)/rb,b=(c+w2/w)/rb,d=(c+2)/rb;
     float4 o=float4(dim(float2(b.x,a.y)),1)*w.x*w0.y+float4(dim(float2(a.x,b.y)),1)*w0.x*w.y+float4(dim(b),1)*w.x*w.y+float4(dim(float2(d.x,b.y)),1)*w3.x*w.y+float4(dim(float2(b.x,d.y)),1)*w.x*w3.y;float3 r=max(o.rgb/o.a,0);return r/max(1-lum(r),.02);}
+#ifndef GRAIN
+#define GRAIN 0
+#endif
 #define GLOW(x) sm(1.5,5.,x)   // past what the curve shows as white
 float4 Post(float4 sp:SV_Position):SV_Target{float2 u=sp.xy/res,p=u*SZ-float2(-uOff,uMore.w);float2 rb;tB.GetDimensions(rb.x,rb.y);float less=log2(res.y/rb.y);float3 c=less>.01?sharp(u,rb):tB.SampleLevel(S,u,0).rgb;float3 b=0;float w=0;
     [loop]for(int i=2;i<8;++i){float k=pow(.72,i-2);float2 o=exp2(i+uLess)/res*.5;float l=i-less+uLess;b+=k*.25*(tB.SampleLevel(S,u+o,l).rgb+tB.SampleLevel(S,u-o,l).rgb+tB.SampleLevel(S,u+float2(o.x,-o.y),l).rgb+tB.SampleLevel(S,u+float2(-o.x,o.y),l).rgb);w+=k;}
     c=lerp(c,b/w,BLOOM);c=air(p,c);float2 v=u-.5;c*=1-dot(v,v)*.55;float hot=max(c.r,max(c.g,c.b))*EXPO;c=enc(aces(c*EXPO));c=lerp(dot(c,float3(.3,.59,.11)).xxx,c,SATU);
-    float n=(h21(sp.xy)-.5)/255;return float4(sat(c*uLight+n),1-GLOW(hot)+n);}   // alpha: 1 less how much of it is light (mk5_hdr.hpp)
+    c+=GRAIN;float n=(h21(sp.xy)-.5)/255;return float4(sat(c*uLight+n),1-GLOW(hot)+n);}   // alpha: 1 less how much of it is light (mk5_hdr.hpp)
 )HLSL";
 inline constexpr char kCourtyard[] = R"HLSL(// Light only (sky, light, air); the art stays: the full moon and incense
 static const float CXP=267-(cam-366)*.1;          // the moon is far behind: it drifts a tenth of the way
@@ -499,6 +502,44 @@ float3 air(float2 p,float3 c){
     c+=rgb(255,160,70)*motes(p+float2(cam,0),3,31,.4)*1.6;
     [loop]for(int s=0;s<ND;++s){float2 o=float2(SX[s],199.5-CTOP*.82/AS);c=lerp(c,rgb(186,184,200)*.55,sat(smoke(p,o,s*7+4,118,24)*.42));}
     return c;}
+)HLSL";
+inline constexpr char kDeadPool[] = R"HLSL(// MK2's DEAD POOL, the cellar of the hooks: a brown wet wall, the red fire behind the grates, a cold lamp overhead, acid that holds both. Layers: wall, hooks (flags), acid (sp1), grates (sp2), what is behind them (moon)
+#define BLOOM .055
+#define EXPO 1.25
+#define SATU .92
+#define GRAIN (h21(floor(sp.xy*1440/res.y/1.4))+h21(floor(sp.xy*1440/res.y/1.4)+37.7)+h21(floor(sp.xy*1440/res.y/1.4)+91.3)-1.5)*.026*(.35+.65*sat(1-hot))
+static const float kGrate[]={309,497,784,969};   // the grates, in the arena
+#define I3(r,g,b,k) (rgb(r,g,b)*(k))
+float ch(int k,float2 p,float l){float2 u=UV(p);if(k<4)return SMP(tM0,u,l)[k];if(k<8)return SMP(tM1,u,l)[k-4];return k==8?SMP(tM2,u,l).x:SMP(tAlb,u,l).a;}
+float chs(int k,float2 p,float l){float e=exp2(l)*.0625;return .25*(ch(k,p+float2(e,e),l)+ch(k,p+float2(-e,e),l)+ch(k,p+float2(e,-e),l)+ch(k,p+float2(-e,-e),l));}
+// The art's own relief, from the logarithm of its light (Masks): what stands out at three sizes, the slow shading left out
+float2 rise(float2 p,float l,float e){return float2(SMP(tM2,UV(p+float2(e,0)),l).z-SMP(tM2,UV(p-float2(e,0)),l).z,SMP(tM2,UV(p+float2(0,e)),l).z-SMP(tM2,UV(p-float2(0,e)),l).z)/(2*e);}
+float2 relief(float2 p){return clamp(-.812*(1.1*rise(p,.7,.3)+.4*rise(p,2.6,.8)+.7*rise(p,4.2,2.4)-2.2*rise(p,5,8)),-.34,.34);}
+// The light painted into the wall, taken out in part
+float plain(float2 p){float2 v=0;[unroll]for(int i=0;i<5;++i){float2 q=p+(i==1?float2(14,0):i==2?float2(-14,0):i==3?float2(0,14):i==4?float2(0,-14):0);v+=float2(SMP(tM2,UV(q),5).w,SMP(tM0,UV(q),5).w);}return pow(clamp(.48/(v.x/max(v.y,.02)+.03),.5,2.4),1.1);}
+// A grate's bar read along itself: thin and unbroken
+float bar(float2 p){float o=al(p,0),v=o,h=o;[unroll]for(int i=1;i<3;++i){v+=al(p+float2(0,2*i),0)+al(p-float2(0,2*i),0);h+=al(p+float2(2*i,0),0)+al(p-float2(2*i,0),0);}return .13*max(v,h)+.35*o;}
+struct Q{float3 P,N;float gl;float3 d,s;};
+void pl(inout Q q,float3 at,float3 c,float r,bool stop,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));[branch]if(max(e.r,max(e.g,e.b))<.0006)return;
+    [branch]if(stop&&q.P.z<28){float t=(30-q.P.z)/(at.z-q.P.z);float2 k=lerp(q.P.xy,at.xy,t);k.y/=AS;e*=1-.93*chs(5,k,2+t*1.5)*sm(0,.04,t);}   // the hooks stand in its way
+    q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
+float3 scene(float2 p,M m){float3 a=alb(p,0);float wl=sat(1-m.flags-m.moon),hook=m.flags>.5?1:0;[branch]if(wl>.01)a*=lerp(1,plain(p),m.temple);float3 a0=a;
+    a=lerp(lum(a).xxx,a,.75)*float3(1.02,.92,.82)*wl+lerp(lum(a).xxx,a,.3)*float3(.9,.92,.95)*m.flags;float4 mt=float4(.22,.42,1.2,1.3)*wl+float4(.9,.62,.35,2)*m.flags;
+    float2 w=p+float2(hook?(cam-387)*1.3+393:cam-151.2,0),g=(hook?float2(al(p,1)*9,p.y):w)*mt.w;   // the hooks hang at four depths: their grain is held by the art itself
+    float n0=fbm(g,5);float2 gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*mt.z;a*=1+(n0-.5)*1.1*mt.z;
+    a*=1-.6*sm(.42,.68,fbm(w/float2(46,38)+7,5));[branch]if(p.y<206)a*=1-.484*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*sm(206,182,p.y);
+    Q q;q.P=float3(p.x,p.y*AS,30*m.flags);q.N=normalize(float3(relief(p)-gr*.7,.62));q.gl=mt.y;q.d=0;q.s=0;
+    float ao=1-.75*sat((chs(5,p,4.6)*.5+chs(5,p,5.8)*.7)*1.1)*(1-m.flags);ao=max(ao*(1-.5*exp(-abs(p.y-206)/7)*(1-.5*m.flags)),.12);
+    q.d=lerp(I3(60,70,46,.3),I3(110,112,118,.40),.5-.5*q.N.y)*ao;pl(q,float3(267,-90,150),I3(190,196,205,.9),170,false,.12);
+    [loop]for(int i=0;i<4;++i){float x=kGrate[i]-cam,on=sat((x+33)/66)*sat((567-x)/66);[branch]if(on>0)pl(q,float3(x,70,46),I3(255,74,34,5)*on,34,true,.06);}   // as much of its light as of it is on the screen
+    float3 c=a*q.d*(.35+.65*ao)+q.s*mt.x*(.4+1.2*n0)*(.35+1.95*lum(a0));
+    [branch]if(m.sp2+m.moon>.003&&p.y<160){float rx=abs(p.x+cam-kGrate[3]),low=rx<48?max(sm(101,100.2,p.y),sm(18.4,17.6,rx)*sm(108,107.3,p.y)):1;   // the round grate ends in solid iron: no fire past its last row
+        float hl=sat(m.moon+m.sp2*sm(.28,.22,bar(p))*low)*(1-m.flags)*sm(.12,.35,chs(9,p,5.2));c=lerp(c*lerp(1,.22,m.sp2),lerp(I3(170,26,10,.9),I3(255,98,36,1.35),pow(sat(p.y/122),1.5))*(.45+1.1*fbm(p/float2(26,34)+float2(0,tim*.2),5)),hl);}
+    return c;}
+float3 floorp(float2 p,M m,float3 c){float acid=sat(m.sp1+m.moon)*sm(172,178,p.y);[branch]if(acid<.004)return c;float x=p.x+cam+6;
+    float2 r=float2(fbm(float2(x*.10,(p.y-170)*.9-tim*.5),4)-.5,fbm(float2(x*.07+9,(p.y-170)*.8+tim*.4),4)-.5);float3 rf=sm(222,214,p.y)*reflect2(p,177,1.5,float3(r.x*.5,-1,r.y*.7),.35,1);
+    return lerp(c,I3(34,58,26,.35)*(.35+1.1*fbm(float2(x*.05,p.y*.3),4))+rf*(.62+1.2*sm(.62,.75,fbm(float2(x*.22,p.y*1.3-tim),4))),acid);}
+float3 air(float2 p,float3 c){float2 v=(p+float2(-uOff,uMore.w))/SZ-.5;float d=dot(v,v);c*=(1-.85*d)/(1-.55*d);return lerp(c*float3(.97,1,1.05),c,sat(lum(c)*(1-.55*d)*EXPO*6));}
 )HLSL";
 inline constexpr char kWasteland[] = R"HLSL(// MK2's WASTELAND, two worlds: a banded planet and a pale moon over the violet dusk; the arcade's ruins lit from the open sky
 #define BLOOM .13
