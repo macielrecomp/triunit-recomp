@@ -294,11 +294,20 @@ void art_scenes() {
         const auto lit = run(kept, 0x00605048u, 1), dark = run(kept, 0, 0); mk2art::Work fresh;
         check(lit[0][shadow] == 0 && lit[0][man] == 0x00ff0000u && lit[2][man] == (lit[1][man] & 0xffffff), (name + "a shadow and a fighter stay, the scenery under them is the look's").c_str());
         size_t changed = 0, bright = 0; for (size_t i = 0; i < lit[0].size(); ++i) { changed += lit[0][i] != 0x00605048u + uint32_t(i % 7) * 0x080808u; bright += i != man && dark[0][i]; }
-        check(changed > lit[0].size() / 50, (name + "the scenery takes the look").c_str()); check(!bright, (name + "a black frame stays black").c_str());
+        if (stage == unsigned(mk2art::Stage::lair)) check(changed == 2, (name + "painted by the window alone, here only the shadow and the fighter are another colour").c_str());
+        else check(changed > lit[0].size() / 50, (name + "the scenery takes the look").c_str());
+        check(!bright, (name + "a black frame stays black").c_str());
         check(run(fresh, 0x00605048u, 1) == lit, (name + "the same frame, whatever the pass kept").c_str());
         mk2art::Work one; mk5stage::RowWorkers::inside() = true; const auto alone = run(one, 0x00605048u, 1); mk5stage::RowWorkers::inside() = false;
         check(alone == lit, (name + "one thread or the row workers, the same frame").c_str());
     }
+}
+// The floor's first row is looked for under the HUD: eight pixels of its palette on the picture's first line, for a frame, are not it.
+void art_floor_row() {
+    constexpr unsigned w = 534, h = 254; std::vector<uint8_t> mask(w * h, uint8_t(16 * mk2art::kWallL)); std::vector<uint32_t> raw(w * h, 0x00605048u), shown = raw;
+    std::fill(mask.begin() + 161 * w, mask.end(), uint8_t(16 * mk2art::kFloorL)); std::fill_n(mask.begin(), 8, uint8_t(16 * mk2art::kFloorL));
+    mk2art::Frame f; f.stage = mk2art::Stage::lair; mk5stage::StagePass s; mk2art::Hand(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, raw.data(), s);
+    check(s.fall == 5, "art: stray floor pixels on the first line do not move the Lair's light");
 }
 // The nearer plane of two that share a palette: its draw's own pixels (here every graphics byte is 0xff: all but the rows'
 // skipped ends) take the shape's kind, flipped or not, on their page and lines only; other kinds stay.
@@ -429,7 +438,7 @@ void art_in_the_scanout() {
 }
 
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
+    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

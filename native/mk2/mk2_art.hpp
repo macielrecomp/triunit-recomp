@@ -14,7 +14,7 @@ namespace mk2art {
 using namespace mk5art;
 using mk5look23::Bits;
 using mk5look23::Span;
-enum class Stage : uint8_t { none, deadpool, tomb, wasteland, tower, forest, armory, portal, kahn, pit2, count };   // appended only: MK2_DARK_STAGES' bit is Stage - 1
+enum class Stage : uint8_t { none, deadpool, tomb, wasteland, tower, forest, armory, portal, kahn, pit2, lair, count };   // appended only: MK2_DARK_STAGES' bit is Stage - 1
 constexpr uint32_t kAll = (1u << (unsigned(Stage::count) - 1)) - 1;
 // A pixel's kind, a nibble. kStone: any scenery the table does not name.
 enum Part : uint8_t { kOut, kClear, kStone, kFloor, kSource, kFar, kMetal, kChain, kDisc, kColumn, kFigure };
@@ -44,7 +44,7 @@ inline Part OfPalette(Stage stage, uint32_t palette, unsigned index) {
 }
 // Arenas no look has the key of: the Dead Pool (its floor) and the Pit II's bottom (the fall drops the arena's palettes).
 struct Key { Stage stage; uint32_t palette; };
-inline constexpr Key kKeys[] = {{Stage::deadpool, 0xffab68f0}, {Stage::pit2, 0xffafc270}};
+inline constexpr Key kKeys[] = {{Stage::deadpool, 0xffab68f0}, {Stage::pit2, 0xffafc270}, {Stage::lair, 0xffad2230}};   // the Lair: painted by the window alone; without it, the look before
 inline Stage Of(mk5look23::Look look) {
     using L = mk5look23::Look;
     switch (look) {
@@ -123,6 +123,8 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::portal, 0xffac2960, kMoonL}, {Stage::portal, 0xffac1920, kLitL}, {Stage::portal, 0xffac1d30, kLitL},   // the moon, the vortex and its veil
     {Stage::kahn, 0xffac2df0, kCloudL}, {Stage::kahn, 0xffac5160, kCloudL}, {Stage::kahn, 0xffafa9f0, kMidL}, {Stage::kahn, 0xffac31c0, kWallL},   // the sky's clouds and moon, the crowd
     {Stage::kahn, 0xffac4970, kWallL}, {Stage::kahn, 0xffac39b0, kWallL}, {Stage::kahn, 0xffac3dc0, kPropsL},   // the arena; the throne and the posts
+    {Stage::lair, 0xffad16e0, kMidL}, {Stage::lair, 0xffad2230, kWallL}, {Stage::lair, 0xffad2640, kWallL}, {Stage::lair, 0xffad2060, kFloorL},   // the wall behind, the near piers
+    {Stage::lair, 0xffad1c50, kPropsL}, {Stage::lair, 0xffad1ac0, kPropsL}, {Stage::lair, 0xffad1420, kPropsL},   // bones, plinths, chains
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
 inline uint8_t Behind(Stage stage) { return stage == Stage::deadpool ? kMoonL : kSkyL; }   // what the page's clear shows: the fire behind the grates keeps its colour, a sky does not
@@ -690,9 +692,9 @@ inline constexpr unsigned kUnderCeiling = 128;   // the HUD strip's last row whi
 inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage::StagePass& s) {
     const size_t n = size_t(p.width) * p.height; s.arena = mk5stage::kStages2 + unsigned(f.stage); s.world = p.world; s.tick = f.tick; s.light = s.fade = f.light;
     const bool pool = f.stage == Stage::deadpool, tomb = f.stage == Stage::tomb; if (f.stage != Stage::wasteland) s.world += f.was - f.cam;   // the page shown was drawn with the camera of the frame before
-    const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : f.stage == Stage::armory ? 192 : f.stage == Stage::portal || f.stage == Stage::kahn ? 212 : 210;
-    constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there
-    s.fall = pool ? int(top) + FirstRow(low, kLitL, rest - int(top)) - rest : FirstRow(p, kFloorL, rest) - rest;   // the acid's first row, or the floor's
+    const int rest = pool ? 176 : tomb ? 203 : f.stage == Stage::tower ? 181 : f.stage == Stage::armory ? 192 : f.stage == Stage::portal || f.stage == Stage::kahn ? 212 : f.stage == Stage::lair ? 156 : 210;
+    constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there, and a few pixels of the first line the floor's, for a frame
+    s.fall = int(top) + FirstRow(low, pool ? kLitL : kFloorL, rest - int(top)) - rest;   // the acid's first row, or the floor's
     if (tomb && s.fall == 0) s.fall = FirstRow(p, kMidL, 77) - 77;   // under its ceiling no floor is seen: the columns' tops
     if (f.stage == Stage::forest) {   // the brush's last row: how much of the path shows under it changes as the camera goes
         int y = int(p.height); for (Planes row = p; row.height = 1, y > 0; --y) if (row.mask = p.mask + size_t(y - 1) * p.width; FirstRow(row, kMidL, -1) == 0) break;
@@ -713,7 +715,7 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
     if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
         if (w.strip.empty() && f.stage == Stage::tomb && w.stage.fall > 0) w.strip.assign(raw, raw + kUnderCeiling * p.width);   // that strip is no next screen
-        if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal || f.stage == Stage::kahn) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
+        if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal || f.stage == Stage::kahn || f.stage == Stage::lair) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
             const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
             w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
             for (size_t i = 0; i < n; ++i) if (const uint8_t k = p.mask[i] & 15; k && k != kShadeL) w.stage.kinds[i] &= uint8_t(~mk5stage::kStageFront);   // where the game has wiped blood or letters off: the painted scenery, not the arcade's
