@@ -114,6 +114,9 @@ inline constexpr LayerFact kLayers[] = {
     {Stage::tomb, 0xffab7a10, kMidL}, {Stage::tomb, 0xffab8200, kWallL}, {Stage::tomb, 0xffab85c0, kWallL}, {Stage::tomb, 0xffab7df0, kWallL}, {Stage::tomb, 0xffab89b0, kWallL},
     {Stage::tomb, 0xffab7520, kCloudL}, {Stage::tomb, 0xffab7110, kCloudL}, {Stage::tomb, 0xffab6d00, kCloudL}, {Stage::tomb, 0xffafa330, kFarL},   // the last: the dragons in flight
     {Stage::tower, 0xffab8e70, kWallL}, {Stage::tower, 0xffab95c0, kPropsL}, {Stage::tower, 0xffab9260, kLitL}, {Stage::tower, 0xffafe9b0, kCloudL}, {Stage::tower, 0xffafa4a0, Layer(kOut)},   // the last: the monk outside, as the arcade drew it
+    {Stage::forest, 0xffabb2d0, kSkyL}, {Stage::forest, 0xffabb650, kFarL}, {Stage::forest, 0xffabb8f0, kFarL}, {Stage::forest, 0xffabbce0, kFarL},   // the first: trunks that jump as the camera goes, lost in the haze
+    {Stage::forest, 0xffabaec0, kMidL}, {Stage::forest, 0xffabd040, kMidL}, {Stage::forest, 0xffabc840, kMidL}, {Stage::forest, 0xffabcc40, kMidL},
+    {Stage::forest, 0xffabd2d0, kWallL}, {Stage::forest, 0xffaf9bd0, kWallL}, {Stage::forest, 0xffabc440, kPropsL}, {Stage::forest, 0xffabc0e0, kPropsL},   // the nearest trunks, then those behind them
     {Stage::wasteland, 0xffaba3c0, kCloudL}, {Stage::wasteland, 0xffab99d0, kMidL}, {Stage::wasteland, 0xffaba700, kPropsL},
     {Stage::wasteland, 0xffabaa50, kWallL}, {Stage::wasteland, 0xffab9fb0, kPropsL}};
 inline uint8_t Behind(Stage stage) { return stage == Stage::deadpool ? kMoonL : kSkyL; }   // what the page's clear shows: the fire behind the grates keeps its colour, a sky does not
@@ -685,6 +688,10 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
     constexpr unsigned top = 120; Planes low = p; low.mask += size_t(top) * p.width; low.height -= top;   // a flashing letter borrows the acid's palette, up there
     s.fall = pool ? int(top) + FirstRow(low, kLitL, rest - int(top)) - rest : FirstRow(p, kFloorL, rest) - rest;   // the acid's first row, or the floor's
     if (tomb && s.fall == 0) s.fall = FirstRow(p, kMidL, 77) - 77;   // under its ceiling no floor is seen: the columns' tops
+    if (f.stage == Stage::forest) {   // the brush's last row: how much of the path shows under it changes as the camera goes
+        int y = int(p.height); for (Planes row = p; row.height = 1, y > 0; --y) if (row.mask = p.mask + size_t(y - 1) * p.width; FirstRow(row, kMidL, -1) == 0) break;
+        s.fall = y ? y - 220 : 0;
+    }
     const size_t ground = pool || tomb ? size_t(std::max(0, rest + s.fall - (tomb ? 20 : 0))) * p.width : n;   // no floor layer in the Dead Pool, a wall behind the Tomb's: a shadow falls on what is from here on, a letter's edge is above
     // Leaving a fight, the game copies the HUD's strip over the page: a window off the arcade's would show it twice. That HUD is still: its rows stay (under the Tomb's ceiling the strip lies lower).
     const size_t first = f.left && s.kinds.size() == n ? (tomb && s.fall > 0 ? kUnderCeiling : 56) * size_t(p.width) : 0, ceiling = tomb ? size_t(std::max(0, s.fall)) * p.width : 0; s.colours.resize(n); s.kinds.resize(n); bool own = false;
@@ -699,7 +706,7 @@ inline void Hand(const Frame& f, const Planes& p, const uint32_t* raw, mk5stage:
 inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w) {
     if (f.gpu && f.held && w.stage.arena && w.stage.kinds.size() == size_t(p.width) * p.height) {
         if (w.strip.empty() && f.stage == Stage::tomb && w.stage.fall > 0) w.strip.assign(raw, raw + kUnderCeiling * p.width);   // that strip is no next screen
-        if (f.stage == Stage::tower) {   // one more page comes, bits of the window out of place: the last good one stays until a quarter of the picture is another
+        if (f.stage == Stage::tower || f.stage == Stage::forest) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
             const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
             w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
             if (other > n / 4) for (uint8_t& k : w.stage.kinds) k |= mk5stage::kStageFront;
