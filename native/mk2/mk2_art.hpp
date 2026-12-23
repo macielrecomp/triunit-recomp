@@ -716,13 +716,13 @@ inline void Apply(const Frame& f, const Planes& p, const uint32_t* raw, Work& w)
         if (f.stage == Stage::tower || f.stage == Stage::forest || f.stage == Stage::armory || f.stage == Stage::portal || f.stage == Stage::kahn) {   // one more page comes, bits of the scenery out of place: the last good one stays until a quarter of the picture is another
             const size_t n = w.stage.kinds.size(); if (w.strip.empty()) w.strip.assign(raw, raw + n);
             w.stage.tick = f.tick; size_t other = 0; for (size_t i = 0; i < n; ++i) other += raw[i] != w.strip[i];
-            if (f.stage == Stage::portal || f.stage == Stage::kahn) for (size_t i = 0; i < n; ++i) if (const uint8_t k = p.mask[i] & 15; f.stage == Stage::kahn ? k && k != kShadeL : k == kFloorL && (w.stage.kinds[i] & 15) == kFloorL) w.stage.kinds[i] &= uint8_t(~mk5stage::kStageFront);   // where the game has wiped the blood off, or Kahn's Arena's letters: the painted scenery, not the arcade's
+            for (size_t i = 0; i < n; ++i) if (const uint8_t k = p.mask[i] & 15; k && k != kShadeL) w.stage.kinds[i] &= uint8_t(~mk5stage::kStageFront);   // where the game has wiped blood or letters off: the painted scenery, not the arcade's
             if (other > n / 4) for (uint8_t& k : w.stage.kinds) k |= mk5stage::kStageFront;
             return;
         }
         w.stage.tick = f.tick; size_t front = 0;
         for (size_t i = 0; i < w.stage.kinds.size(); ++i) {
-            if (i < w.strip.size() ? raw[i] != w.strip[i] : (raw[i] & 0xffffff) != w.stage.colours[i]) w.stage.kinds[i] |= mk5stage::kStageFront;   // the next screen, drawn over it bit by bit
+            if ((raw[i] & 0xffffff) != w.stage.colours[i] && (i >= w.strip.size() || raw[i] != w.strip[i])) w.stage.kinds[i] |= mk5stage::kStageFront;   // the next screen, drawn over it bit by bit
             front += (w.stage.kinds[i] & mk5stage::kStageFront) != 0;
         }
         if (f.stage == Stage::tomb && front > w.stage.kinds.size() / 4) for (uint8_t& k : w.stage.kinds) k |= mk5stage::kStageFront;   // the page slides away: its plain sky would stay behind
