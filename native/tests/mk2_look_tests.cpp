@@ -379,6 +379,26 @@ void between_rounds() {
         b.Frame(s); check(shown() == last, "after a fight: its page with the table cleared is not shown"); b.Frame(s); check(shown() != last, "after a fight: for one frame");
     }
 }
+// HDR: under a stage the window paints, the arcade's own sky, moon and lava light nothing (the scene says itself where it
+// is lit); without it they do, as before.
+void old_light_under_the_art() {
+    const uint32_t was = mk5stage::gpu_stages.load();
+    for (const auto stage : {mk2art::Stage::pit2, mk2art::Stage::armory}) for (const bool wide : {false, true}) for (const bool painted : {false, true}) {
+        const bool pit = stage == mk2art::Stage::pit2; const uint32_t bit = 1u << (mk5stage::kStages2 + unsigned(stage) - 1);
+        Board b(wide ? 250 : 52); b.video.look_graphics = &kGraphics;
+        if (pit) {
+            b.Palette(0x21, 0xffac1230, {0, 0x0c63, 0x5294}); b.Palette(0x22, 0xffafc270, {0, 0x0c63, 0x5294}); Whites(b, kMoonArts[0].picture.palette);
+            mk2::BootVideo::Moon(b.video.moons, 0, Anchor(0, 470, 1 - 20), 0x8002, 0);
+        } else { b.Palette(0x21, 0xffabd790, {0, 0x0c63, 0x5294}); b.Palette(0x22, 0xffabf580, {0, 0x0c63, 0x5294}); }
+        b.Palette(0, kClear2, {0}); for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = 0x2102; b.video.CopyBackdrop(512, 512, true);
+        mk5stage::gpu_stages = painted ? was | bit : was & ~bit;
+        mk2::Scanout s(true); s.stages = mk2art::kAll; if (wide) s.EnableWidePresentation(); b.Frame(s); std::vector<uint8_t> lit = s.emissive();
+        if (wide) s.PresentWide([&](auto&, auto&, auto&, auto&, auto& e) { lit = e; });
+        const auto n = std::count_if(lit.begin(), lit.end(), [](uint8_t v) { return v & 1; });
+        check(painted ? n == 0 : n > 0, painted ? "HDR: the old scenery lights nothing under the painted stage" : "HDR: the old scenery lights without it");
+    }
+    mk5stage::gpu_stages = was;
+}
 // Kahn's end: the page of one colour between two stages is the painted sky's, in his mode alone and with the window's stages on.
 void kahns_end_colour() {
     const uint32_t was = mk5stage::gpu_stages.load(), kahn = 1u << (mk5stage::kStages2 + unsigned(mk2art::Stage::kahn) - 1);
@@ -519,7 +539,7 @@ void art_in_the_scanout() {
 }
 
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); kahns_end_colour(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
+    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); kahns_end_colour(); old_light_under_the_art(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

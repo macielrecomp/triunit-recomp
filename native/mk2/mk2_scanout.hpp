@@ -194,6 +194,7 @@ class Scanout {
                 tower_pan_=((TowerCentre(box)-int(column)+56)&511)-56-mk5look23::kTowerCentre;break;}}
         moon_sky_=ExpandRgb555(video.palette_ram[mk5look23::kPit2Sky])&0xffffff;
         if(stages)ReadArt(video,slot,word,page,column);
+        if(art_on_&&art_.gpu)emit_.scene={};   // the window's scene says itself where it is lit (mk5_scanout.cpp): not the old sky, moon and lava under it
         art_.wait=mode==unsigned(mk2doors::kMode)&&door_slot_<0;
         if(stages&&!art_on_&&look_.look==mk5look23::Look::none)ReadScene(video,slot,word);
     }
@@ -561,7 +562,7 @@ public:
                 const auto blood=enabled?video.BloodPixel(row+at):0;
                 uint8_t moon=0;const bool looked=!blood&&look_&&enabled;   // Look is a function of the pen here: the backdrop reuses it
                 shown[x]=looked?Look(moons_,pens[at]&0x7fff,rgb,page_line,int(at),&moon):blood?blood:rgb;
-                if(glow&&moon)glow[x]=moon==2;
+                if(glow&&moon)glow[x]=moon==2&&emit_.scene;
                 if(blood){blood_cover_.push_back(first+x);shade_.Cover(video.BloodPen(row+at),video.BloodFloor(row+at),palette);}
                 if(behind) {
                     const uint16_t pen=enabled?video.BackdropPixel(row+at):0;
@@ -690,7 +691,7 @@ public:
                        sky_apart?cls==mk5look23::kSky||cls==mk5look23::kHaze||cls==mk5look23::kRamp:moon_column(int(dest_x),int((column+unsigned(source))&511)))&&
                        !video.BloodPixel(row+((column+unsigned(source))&511))))){
                         uint8_t moon=0;const uint32_t c=Look(wide_moons_,pen,out[dest_x],page_line,int(dest_x),&moon);
-                        if(c!=(source>=0?blood_work_[size_t(rows_)*width_+size_t(source)]:out[dest_x])){sources[dest_x]=kVent;bloods[dest_x]=c;if(lit&&moon)*lit=moon==2;}
+                        if(c!=(source>=0?blood_work_[size_t(rows_)*width_+size_t(source)]:out[dest_x])){sources[dest_x]=kVent;bloods[dest_x]=c;if(lit&&moon)*lit=moon==2&&emit_.scene;}
                     }
                 }
             }
