@@ -321,6 +321,74 @@ void art_floor_row() {
     // A stage's first frame still shows the screen before: dark, nothing of it in front.
     std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kFloorL)); f.fresh = true; hand(mk2art::Stage::tower); check(s.light == 0 && s.fade == 0 && std::none_of(s.kinds.begin(), s.kinds.end(), [](uint8_t k) { return k & mk5stage::kStageFront; }), "art: a stage's first frame is dark");
     f.fresh = false; hand(mk2art::Stage::tower); check(s.light == 1, "art: its second is lit");
+    // The Forest: a letter's dark edge is above row 200, a fighter's shadow falls on the ground from there on, grass and all.
+    std::fill(mask.begin(), mask.end(), uint8_t(16 * mk2art::kClear | mk2art::kShadeL)); hand(mk2art::Stage::forest);
+    check(s.kinds[size_t(150) * w + 200] != s.kinds[size_t(210) * w + 200], "art: the Forest's ground takes the shadows from row 200 on");
+}
+// The fight's page, held after it: what the game moves on it stays behind the painted scenery until the next screen comes; then that shows, pixel by pixel.
+void art_held_page() {
+    constexpr unsigned w = 534, h = 254;
+    for (const auto stage : {mk2art::Stage::deadpool, mk2art::Stage::tomb, mk2art::Stage::forest, mk2art::Stage::tower}) {
+        std::vector<uint8_t> mask(w * h, uint8_t(17 * mk2art::kWallL)); std::vector<uint32_t> raw(w * h, 0x00605048u), shown = raw; mk2art::Work work;
+        mk2art::Frame f; f.stage = stage; f.gpu = true; const auto apply = [&] { mk2art::Apply(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, raw.data(), work); };
+        const auto put = [&](size_t x, uint32_t c) { for (size_t y = 100; y < 200; ++y) for (size_t i = 0; i < 100; ++i) { raw[y * w + x + i] = c; mask[y * w + x + i] = 0; } };
+        const auto front = [&](size_t x) { return (work.stage.kinds[size_t(150) * w + x + 50] & mk5stage::kStageFront) != 0; };
+        apply(); f.held = true; f.wait = true; put(100, 0x00112233u); apply(); check(!front(100), "art: the held page's own changes stay behind the scenery");
+        f.wait = false; put(300, 0x00445566u); apply(); check(front(300) && !front(100), "art: the next screen shows over it, and nothing else");
+    }
+}
+// Outside the fights the palettes alone name the stage: the one most of them are of; its floor alone counts as one.
+void art_named() {
+    using S = mk2art::Stage; unsigned found = 9;
+    const auto named = [&](std::vector<uint32_t> held) { return mk2art::Named([&](unsigned s) { return s < held.size() ? held[s] : 0u; }, found); };
+    check(named({}) == S::none && found == 0, "art: no palette, no stage");
+    check(named({0xffaba3c0, 0, 0xffab99d0, 0xffabfab0}) == S::wasteland && found == 2, "art: the stage most palettes are of");
+    check(named({0xffabfab0}) == S::pit2 && found == 1, "art: one palette names a stage, and says it is alone");
+}
+// The continue's doors: each comes in from the wide frame's end, the kept fight between them, and at rest today's frame stays.
+void continue_doors() {
+    using namespace mk2doors; constexpr int W = mk5wide::kLayerWidth, H = 254, M = mk5wide::kWideMargin;
+    check(At(45 + 100, 488 - 94) == Doors{100, 94} && At(45 + 214, 488 - 208) == kRest, "doors: their columns from their trims");
+    check(!At(45 + 100, 488 - 60) && !At(45 + 22, 488 - 16) && !At(45 + 220, 488 - 214), "doors: no other strips are the doors");
+    const auto close = [&](Doors d) {
+        mk2doors::Picture was, now; was.shown.assign(size_t(W) * H, 0xff0000ffu); now.shown.assign(size_t(W) * H, 0xff00ff00u);   // the fight; the arcade's scenery today
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) if (x >= M + d.left - kRest.left && x < M + d.left) now.shown[size_t(y) * W + x] = 0xffff0000u; else if (W - 1 - x >= M + d.right - kRest.right && W - 1 - x < M + d.right) now.shown[size_t(y) * W + x] = 0xffff0001u;
+        Close(was, now, d, false, 7); return now.shown; };
+    for (const int left : {25, 100, 190}) {
+        const auto p = close({left, left - 6}); const uint32_t* row = p.data() + size_t(100) * W; int fight = 0, arcade = 0, first = W, last = -1;
+        for (int x = 0; x < W; ++x) { arcade += row[x] == 0xff00ff00u; if (row[x] == 0xff0000ffu) { ++fight; first = std::min(first, x); last = x; } }
+        check(!arcade, "doors: none of the arcade's scenery shows"); check(fight > 0 && last - first + 1 == fight && std::abs(first - (W - 1 - last)) < 8, "doors: the fight between them, in the middle");
+        check(row[0] != 0xff0000ffu && row[W - 1] != 0xff0000ffu, "doors: they start at the wide frame's ends");
+    }
+    check(close(kRest)[size_t(100) * W] == 0xff00ff00u, "doors: at rest the frame is the game's own");
+}
+// Between two rounds the page still being drawn is not shown.
+void between_rounds() {
+    for (const bool wide : {false, true}) {
+        Board b(wide ? 250 : 52); b.Palette(0x21, 0xffaba3c0, {0, 0x2108, 0x4210}); b.Palette(0x22, 0xffab99d0, {0, 0x2108, 0x4210});
+        const auto page = [&](uint16_t pen) { for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = pen; };
+        mk2::Scanout s(true); s.stages = mk2art::kAll; if (wide) s.EnableWidePresentation();
+        const auto shown = [&] { return wide ? s.wide_presentation() : s.presentation(); };
+        page(0x2102); b.Frame(s); b.Frame(s);
+        b.board.vcount = 20; b.board.display_address = 0x10; s.Line(b.board, b.video); b.Mode(6); b.board.vcount = 21; s.Line(b.board, b.video);   // the mode changes while the frame is out
+        const auto kept = shown();
+        page(0x2101); b.Frame(s); check(shown() == kept, "between rounds: the frame before stays for one");
+        b.Frame(s); check(shown() != kept, "between rounds: and for one alone");
+        b.Mode(5); page(0x2102); b.Frame(s); b.board.vcount = 20; b.board.display_address = 0x10; s.Line(b.board, b.video); b.Mode(7); b.board.vcount = 21; s.Line(b.board, b.video); const auto last = shown();
+        for (const unsigned slot : {0x21u, 0x22u}) { const size_t i = (mk2::wide::kPaletteTable + slot * mk2::wide::kPaletteEntry - 0x01000000) / 16; b.ram[i] = b.ram[i + 1] = 0; }
+        b.Frame(s); check(shown() == last, "after a fight: its page with the table cleared is not shown"); b.Frame(s); check(shown() != last, "after a fight: for one frame");
+    }
+}
+// Kahn's end: the page of one colour between two stages is the painted sky's, in his mode alone and with the window's stages on.
+void kahns_end_colour() {
+    const uint32_t was = mk5stage::gpu_stages.load(), kahn = 1u << (mk5stage::kStages2 + unsigned(mk2art::Stage::kahn) - 1);
+    for (const bool wide : {false, true}) for (const int step : {0, 1, 2}) {
+        Board b(wide ? 250 : 52); b.Mode(step == 1 ? 4 : 11); b.video.palette_ram[0x2101] = 0x350d; for (size_t i = 512; i < 1024; ++i) b.video.vram[i] = 0x2101;
+        mk5stage::gpu_stages = step == 2 ? was & ~kahn : was | kahn; mk2::Scanout s(true); s.stages = mk2art::kAll; if (wide) s.EnableWidePresentation(); b.Frame(s);
+        const auto& p = wide ? s.wide_presentation() : s.presentation(); const auto n = [&](uint32_t c) { return std::count_if(p.begin(), p.end(), [&](uint32_t v) { return (v & 0xffffff) == c; }); };
+        check(step ? n(0x6b426b) > 0 && !n(0xa86a4c) : !n(0x6b426b) && n(0xa86a4c) > 0, "Kahn's end: the page of one colour takes the new sky's");
+    }
+    mk5stage::gpu_stages = was;
 }
 // The nearer plane of two that share a palette: its draw's own pixels (here every graphics byte is 0xff: all but the rows'
 // skipped ends) take the shape's kind, flipped or not, on their page and lines only; other kinds stay.
@@ -451,7 +519,7 @@ void art_in_the_scanout() {
 }
 
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
+    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); kahns_end_colour(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

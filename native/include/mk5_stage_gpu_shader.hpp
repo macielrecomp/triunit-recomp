@@ -634,6 +634,11 @@ static const float C0=452;     // the camera of the sheet
 #define PACE (SZ.x<500?float4(.3125,.5,.625,.75):float4(.1855,.407,.555,.703))   // of the planes behind the first one, far to near: the arcade's, and the wide picture's
 #define SUN float2(300,150)    // the haze stands still on the screen as the arcade's farthest trunks do, the sun in it
 #define Y0 220.
+#define YB 207.                // the ground goes on under the brush up to here
+// The path's edge: tufts rooted on it and over it, no straight cut. x: with the scenery. rgb: their light, a: their cover; dim: what they keep off the ground
+float4 tufts(float2 q,float e,out float dim){float4 o=0;dim=0;[loop]for(int i=0;i<3;++i){float cw=2.1+.5*i;[loop]for(int j=-3;j<=3;++j){float id=floor(q.x/cw)+j,a=h11(id*1.37+i*31.7),cl=sat(vn(float2(id*cw/19+i*5.3,i*3.1))*2.1-.6);
+        if(h11(id*2.11+i*17.3)<cl*1.15){float hi=(4.5+10*h11(id*3.7+i))*(.45+.75*cl),rx=(id+a)*cw,ry=Y0-2+i*2.4+(h11(id*5.3+i*7)-.35)*5*cl,t=(ry-q.y)/hi,dx=q.x-rx-(h11(id*7.9+i*3)-.5)*9*t*t-.35*sin(tim*1.3+rx*.11)*t*t;
+            dim=max(dim,.75*cl*exp(-abs(q.y-ry-1)/2.6-abs(q.x-rx)/3.2));[branch]if(t>0&&t<1){float k=sat((.62*(1-t*t)+.12-abs(dx))*1.7+.5);float3 g=lerp(I3(34,34,14,.35),lerp(I3(150,150,44,.95),I3(196,140,50,.9),h11(id*9.1)),t*t)*(.2+e*(.3+.85*t));o=lerp(o,float4(g,1),k);}}}}return o;}
 float glo(float2 p,float2 c,float r){return exp(-length((p-c)*float2(1,AS))/r);}
 float gap(float2 p,float l){return SMP(tM0,UV(p),l).x;}
 float thru(float2 p,float l){return dot(SMP(tM0,UV(p),l).xyz,1);}   // where no near trunk stands: what the sun reaches the path by
@@ -648,24 +653,27 @@ float3 skyc(float2 p){return lerp(I3(16,12,14,.6),I3(150,94,62,.7),pow(sat((p.y-
 float rays(float2 p){float2 d=(SUN-p)*.9/28;float j=h21(p*res.y/SZ.y),a=0,w=1,t=0;[loop]for(int i=0;i<28;++i){a+=dot(SMP(tM0,UV(p+d*(i+j)),2).xy,float2(1,.35))*w;t+=w;w*=.965;}return a/t;}
 struct Q{float3 P,N;float gl;float3 d,s;};
 void pl(inout Q q,float3 at,float3 c,float r,float wrap){at.y*=AS;float3 D=at-q.P;float l=length(D);D/=l;float n=sat((dot(q.N,D)+wrap)/(1+wrap));float3 e=c/(1+l*l/(r*r));
-    [branch]if(at.z<0&&q.P.z>0){float t=-q.P.z/(at.z-q.P.z);float2 k=lerp(q.P.xy,at.xy,t);k.y/=AS;e*=thru(k,1.5+t*1.2)*step(1,k.y)*sm(2,9,q.P.z);}   // on the path: between the trunks only
+    [branch]if(at.z<0&&q.P.z>0){float t=-q.P.z/(at.z-q.P.z);float2 k=lerp(q.P.xy,at.xy,t);k.y=min(k.y/AS,YB-2);e*=thru(k,1.5+t*1.2)*step(1,k.y);}   // on the path: between the trunks only
     q.d+=e*n;float3 H=normalize(D+normalize(float3(0,-.12,1)));q.s+=e*pow(sat(dot(q.N,H)),lerp(5,160,q.gl*q.gl))*lerp(.6,7,q.gl)*sat(n*4);}
 float3 scene(float2 p,M m){float back=m.sky+m.far;[branch]if(back>.003){float2 b=SMP(tM0,UV(p),1.7).xy+1e-4;m.far=back*b.y/(b.x+b.y);m.sky=back-m.far;}   // out of the lens's focus
-    float open=m.sky;open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float f=m.flr;bool fl=f>.5;float wl=sat(1-back-m.trees-f);float3 c=0;
-    [branch]if(open<.997){float3 a0=alb(p,1.7*m.far+.7*m.trees);a0=max(a0+(a0-alb(p,2.4))*.55*wl,a0*.3);float3 a=lerp(lum(a0).xxx,a0,.7)*float3(1,.97,.93)*(wl+f)+lerp(lum(a0).xxx,a0,.4)*float3(.4,.34,.32)*m.far+lerp(lum(a0).xxx,a0,.8)*float3(.85,.95,.8)*m.trees+a0*m.sky;
+    float open=m.sky;open=sat(lerp(open,open/max(1-m.solid,.05),sm(.55,.25,m.solid)));float f=m.flr;float wx=p.x+GONE;
+    [branch]if(p.y>YB-6&&p.y<Y0&&f<.5){float e=sm(YB+4,Y0-1,p.y+11*(fbm(float2(wx/13,p.y/9),4)-.5)+5*(vn(float2(wx/3.1,p.y/2.2))-.5));if(e>.5){m.trees=m.flags=m.temple=m.far=m.sky=0;open=back=0;f=1;}}   // earth between the bushes
+    bool fl=f>.5;float wl=sat(1-back-m.trees-f);float3 c=0;
+    [branch]if(open<.997){float2 pa=fl&&p.y<Y0?float2(p.x,2*Y0+1-p.y):p;float3 a0=alb(pa,1.7*m.far+.7*m.trees);a0=max(a0+(a0-alb(pa,2.4))*.55*wl,a0*.3);float3 a=lerp(lum(a0).xxx,a0,.7)*float3(1,.97,.93)*(wl+f)+lerp(lum(a0).xxx,a0,.4)*float3(.4,.34,.32)*m.far+lerp(lum(a0).xxx,a0,.8)*float3(.85,.95,.8)*m.trees+a0*m.sky;
         float near=1-m.far;float z=100/max(p.y-112,2);float4 pc=PACE;float way=GONE*(m.flags>.5?pc.w:m.trees<.5?1:p.y<173?pc.x:p.y<182?pc.y:p.y<192?pc.z:1);
         float2 w=fl?float2((p.x-267+GONE*(.00389*p.y+.1495))*z+471,z*200):p+float2(way+(m.flags>.5?275:172),0),g=w*1.3*(fl?float2(1,1):float2(1.7,.38));
         float4 mt=float4(.10,.2,1.5,0)*(wl+f)+float4(.06,.2,.75,0)*(m.far*.3+m.trees);float k=mt.z*(fl?sat(1.5-z*.5):1)*near;
         float n0=.5;float2 gr=0;[branch]if(near>.01){n0=fbm(g,5);gr=float2(fbm(g+float2(.22,0),5)-n0,fbm(g+float2(0,.22),5)-n0)*k;a*=1+(n0-.5)*1.1*k;a*=1-.45*sm(.42,.68,fbm(w/float2(46,38)+7,5))*near;
             [branch]if(p.y<Y0&&!fl)a*=1-.55*sm(.17,.40,fbm(float2(w.x/2.6,w.y/70)+3,4)*fbm(w/float2(30,60)+5,3))*near*sm(Y0,Y0-24,p.y);}
         float2 rl=relief(p)*(fl?2:1)-.6*rise(p,.3,.3)*wl;Q q;q.gl=mt.y;q.d=0;q.s=0;
-        q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-Y0)/(254-Y0)))):float3(p.x,p.y*AS,-260*m.far-110*m.trees);q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-m.far*.5)-gr*.7,.62));
-        float ao=max((1-.35*(1-thru(p,5))*sat(m.far+m.trees))*(1-.5*exp(-abs(p.y-Y0)/7)),.12);
+        q.P=fl?float3(p.x,(Y0+30)*AS,max(.01,90*sat((p.y-YB)/(254-YB)))):float3(p.x,p.y*AS,-260*m.far-110*m.trees);q.N=normalize(fl?float3(rl.x*.55-gr.x*.7,-1,.22+rl.y*.5-gr.y):float3(rl*(1-m.far*.5)-gr*.7,.62));
+        float ao=max((1-.35*(1-thru(p,5))*sat(m.far+m.trees))*(1-(fl?.55*exp(-max(p.y-YB,0)/6):.3*exp(-abs(p.y-Y0)/5))),.12);
         q.d=(lerp(I3(34,32,30,.25),I3(74,96,142,.72),.5-.5*q.N.y)*(fl?.9:1)+I3(255,160,90,.8)*spillo(p,fl?float3(0,-.6,.8):q.N))*ao;
         pl(q,float3(SUN.x,140,-60),I3(255,158,78,14),210,.06);pl(q,float3(240,40,110),I3(150,165,205,1.05),120,.12);pl(q,float3(SUN.x,120,34),I3(255,150,74,1.2),90,.12);
         c=a*q.d*(.35+.65*ao)+q.s*mt.x*near*(.4+1.2*n0)*(.35+1.95*lum(a0));
         c=lerp(c,I3(120,82,66,.5)*(.75+.5*fbm(p/float2(60,22)+tim*.02,4)),sat((m.far+m.trees*.15+wl*.06)*.42*(.55+.45*sat((p.y-20)/120))));}
-    [branch]if(open>.003)c=lerp(c,skyc(p),open);
+    [branch]if(open>.003){float3 k=skyc(p);[branch]if(p.y>160){float2 u=float2(p.x+GONE*PACE.z,p.y);float n=fbm(u/float2(9,5),4),l=fbm(u/float2(1.5,3.4)+n*3,4),e=exp(-abs(p.x-SUN.x)/110);k=lerp(k,lerp(lerp(I3(36,29,13,.5),I3(122,92,40,.66),e),lerp(I3(104,88,34,.6),I3(196,152,60,.75),e),sm(.34,.72,l*.7+n*.35))*(.6+.6*e),sm(169,174,p.y+10*(n-.5)+4*(l-.5)));}c=lerp(c,k,open);}   // under the bushes' tops the ground goes on in the haze: no sky
+    [branch]if(p.y>YB-9&&p.y<Y0+12){float dim,e=.12+1.1*thru(float2(p.x,YB-8),3.5)*(.35+.65*exp(-abs(p.x-SUN.x)/150));float4 g=tufts(float2(wx,p.y),e,dim);c=lerp(c*(1-dim*(fl?1:.4)),g.rgb,g.a);}
     c+=I3(255,160,84,.75)*pow(rays(p),1.4)*exp(-length((p-SUN)*float2(1,AS))/150)*(1-.85*open)*(.7+.6*fbm(p/float2(34,20)+tim*.03,4));
     float2 up=float2(p.x+GONE*.4,p.x+GONE*(m.flags>.5?PACE.w:1));   // the canopy
     [branch]if(back>.003&&p.y<130)c*=lerp(1,sm(34,122,p.y+16*fbm(float2(up.x/22,2),4)-8),sat(back));[branch]if(p.y<73)c*=lerp(1,sm(16,66,p.y+14*fbm(float2(up.y/14,3),4)-7),sat(wl+m.trees));return c;}
