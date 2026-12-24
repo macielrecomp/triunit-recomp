@@ -28,6 +28,11 @@ void check(mk2::BootVideo& video, mk2::Scanout& scanout, const mk2::Program& pro
         video.KeepBlood(x, y, flip, 0x0404);
         video.palette_ram[slot+4] = video.palette_ram[slot+6] = video.palette_ram[slot+11] = 0x03e0;
         video.DrawBlood(0, 0, 0, xy(400, 254));
+        // The painted stages' pool of the splash's last picture as it is drawn (flipped: leftwards from its right edge) is the kept one's.
+        video.Pool(2, flip ? x + 34 : x, y, flip, 0);
+        const auto& pools = video.Pools(0);
+        if (pools.size() != 2 || pools[0].x != pools[1].x || pools[0].y != pools[1].y || pools[0].flip != pools[1].flip)
+            throw std::runtime_error("MK2 the landing splash's pool is not where its stain stays");
         std::vector<uint8_t> rgb;
         for (unsigned dy = 0; dy < 11; ++dy) {
             for (unsigned dx = 0; dx < 35; ++dx) {

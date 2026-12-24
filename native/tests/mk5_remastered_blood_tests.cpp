@@ -155,6 +155,27 @@ int main(int argc, char** argv) try {
           "floor blood: the fighter's covered underlay dims with the stains");
     negative(fighter.underlay[p] != kept, "fighter underlay kept bright through a fade");
 
+    // The painted stages' pools (mk5_gore.hpp): a kept splash's lies in its box; a landing splash's, flipped or not, lies where
+    // its last picture does from the first one on, the arcade's walk and the wide one telling it once; the last picture is the floor's.
+    {
+        Rig r(program, graphics, kBright); auto& v = *r.video; const auto& last = v.splashes.back(); constexpr int x = 140, y = 224;
+        check(v.Pools(0).size() == 1 && v.Pools(0)[0].x == int(kX) && v.Pools(0)[0].y == int(kY) && v.Pools(0)[0].part == 256, "pools: the kept splash's");
+        for (const bool flip : {false, true}) for (size_t k = 0; k < v.splashes.size(); ++k) {
+            const auto& s = v.splashes[k]; const auto from = [&](const Mk5LiveVideo::Splash& p) { return flip ? x + p.x : x - p.x; };   // the draw's x: the object's point at column x
+            v.pools[0].clear(); v.Pool(int(k), from(s), unsigned(y - s.y), flip); v.Pool(int(k), from(s), unsigned(y - s.y), flip);
+            const auto& p = v.Pools(0); check(p.size() == 1 && p[0].x == (flip ? from(last) - last.width + 1 : from(last)) && p[0].y == y - last.y && p[0].flip == flip && p[0].part == Mk5LiveVideo::kGrown[k], "pools: a landing splash's, in its last picture's place");
+        }
+        v.pools[0].clear(); auto& d = v.regs; d.fill(0); const uint32_t source = 0x02000000u + last.source;
+        d[2] = uint16_t(source); d[3] = uint16_t(source >> 16); d[4] = 160; d[5] = y; d[6] = uint16_t(last.width); d[7] = uint16_t(v.blood_sprite.height); d[8] = 0x0100; d[13] = 255; d[17] = 399;
+        for (size_t i = 0; i < r.memory.vram.size(); ++i) v.backdrop[i] = uint16_t(kFloorPen | Mk5LiveVideo::backdrop_owner);
+        v.Write(0, 1, 0xe012);
+        const auto pool = v.Pools(0); need(pool.size() == 1, "the flipped splash's draw makes its pool"); unsigned drawn = 0, stars = 0, inside = 0;
+        for (size_t i = 0; i < 256 * 512; ++i) if (r.memory.vram[i] != kFloorPen) { ++drawn; stars += v.Star(i); const int a = int(i % 512) - pool[0].x, b = int(i / 512) - pool[0].y; inside += a >= 0 && a < last.width && b >= 0 && b < v.blood_sprite.height && v.blood_sprite.pixels[size_t(b * last.width + last.width - 1 - a)]; }
+        check(drawn > 50 && stars == drawn && inside == drawn && v.BackdropPixel(size_t(y) * 512 + 150) % 0x8000 == kFloorPen, "pools: the flipped last picture's own pixels, the floor under them known");
+        negative(!v.Star(0), "a pixel without a splash taken for one");
+        r.Draw(); negative(!v.Star(size_t(y + 4) * 512 + 145), "a splash's pixels kept through the page's next build");
+    }
+
     // A stage gives its palettes back one frame before its picture leaves (Mk5Scanout::ReadLook): that frame keeps the look, the next does not.
     Rig k(program, graphics, kBright);
     constexpr uint32_t kSlot = mk5widescreen::kPaletteTable + 3 * mk5widescreen::kPaletteEntry, kCourtyard = 0xffe854c0;

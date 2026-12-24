@@ -137,9 +137,11 @@ struct BootVideo {
         for(size_t k=0;k<landings.size();++k)if(r[2]==landings[k].low&&r[3]==landings[k].high)return int(k);
         return -1;
     }
-    // Its pool while it falls, where its last picture will lie: x, y the picture's corner in VRAM's page.
+    // Its pool while it falls, where its last picture will lie: x, y where its draw starts in VRAM's page.
     void Pool(int k,int x,int y,bool flip,unsigned page){
         const bool other=k>int(kFlat[0]);const auto& l=landings[size_t(k)];const auto& last=landings[kFlat[other]];
+        if(x>=768)x-=1024;
+        if(flip)x-=l.width-1;   // a flipped draw goes left from its x
         const auto hot=[&](const Splash& s){return flip?s.width-1-s.x:s.x;};
         pools[page].push_back({int16_t(x+hot(l)-hot(last)),int16_t(y+l.y-last.y),flip,uint8_t(other),kGrown[size_t(k)]});
     }

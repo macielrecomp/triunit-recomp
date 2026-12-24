@@ -83,7 +83,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
                 if(fighter_complete.serial)for(auto pixel:fighter_blood)
                     if(fighter_complete.covered[pixel])fighter_complete.underlay[pixel]=blood_shade.Apply(fighter_complete.underlay[pixel]);
                 // The persistent blood pass can cover actor texels retained on the page.
-                if(fighter_complete.serial)for(auto pixel:blood_cover){
+                if(fighter_complete.serial && !art.gpu)for(auto pixel:blood_cover){
                     fighter_complete.opaque_order[pixel]=UINT64_MAX;
                     fighter_complete.covered[pixel]=0;
                     fighter_complete.underlay[pixel]=complete[pixel];
@@ -92,12 +92,13 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             }
             if(scenery_visible){backdrop_complete.swap(backdrop_work);backdrop_work.resize(complete.size());}   // non-empty: the backdrop is on
             else backdrop_complete.clear();
+            gore_done=gore;
             if(art && art_work.size()==complete.size()){art_complete.swap(art_work);art_done=art;
                 if(!wide_present){   // 4:3: the looks by place over the arcade frame itself (in widescreen, ComposeWide's)
                     const bool covered=fighter_complete.serial!=0;
                     mk5art::Apply(art_done,{complete.data(),backdrop_complete.empty()?nullptr:backdrop_complete.data(),covered?fighter_complete.underlay.data():nullptr,
                         covered && !fighter_complete.backdrop.empty()?fighter_complete.backdrop.data():nullptr,art_complete.data(),width_,height_,art_done.cam+int(kWideWidth-width_)/2,covered?fighter_complete.covered.data():nullptr},art_cache);
-                    fighter_complete.dressing=art_cache.dressing;}
+                    Bleed(0);fighter_complete.dressing=art_cache.dressing;}
             }else{art_complete.clear();art_done={};fighter_complete.dressing={};}
             if(!select.now)select_done={};
             else{const auto cell=select_done.cell;select_done=select.now;select_done.cell=cell;if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
@@ -125,7 +126,10 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     uint16_t dpy=edge.dpyadr;if(!(io[8]&0x400))dpy^=0xfffc;
     unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00),col=((((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1);
     const bool enabled=(io[8]&0x8000)!=0;
-    if(!look_read)ReadLook();
+    if(!look_read){
+        ReadLook();
+        if(presentation && !look_kept){gore=presentation->Pools((row>>17)&1);for(auto& g:gore){g.x=int16_t(g.x-int(col&511));g.y=int16_t(g.y-int(row>>9&255));}}   // in the arcade's frame
+    }
     const bool hud_line=hud&&hud.Line(row>>9);
     const auto shown=[&](uint16_t pen){const uint32_t rgb=expand_rgb(memory.palette[pen&0x7fff]);return look?look_memo.Pen(look,pen&0x7fff,rgb,rows_):rgb;};
     // The looks by place (mk5_look.hpp): this page line's boxes; a pixel at a VRAM index and screen column. A neighbour
@@ -144,7 +148,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     for(unsigned x=0;x<width_;++x){
         const auto index=row+((col+x)&511);
         const auto pixel=rows_*width_+x;
-        const auto blood=presentation && enabled?presentation->BloodPixel(index):0;
+        auto blood=presentation && enabled?presentation->BloodPixel(index):0;
+        if(blood && art.gpu && presentation->BeforeStain(index))blood=0;   // the GPU's stage lays the stain on its floor: the letters stand before it
         const uint16_t pen=uint16_t(memory.vram.at(index));
         const uint32_t pen_rgb=enabled?placed(pen,index,int(x)):0;   // also the backdrop's, when it holds the same pen
         work.at(pixel)=blood?blood:pen_rgb;
@@ -167,10 +172,12 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     // The looks by place's kinds, in a loop of their own: in the one above they cost every arena's scanout ~0.35 ms a frame.
     if(art)for(unsigned x=0;x<width_;++x){
         const auto index=row+((col+x)&511);
-        const bool blood=presentation && enabled && presentation->BloodPixel(index);
-        const uint8_t shown_kind=enabled && !blood?art.Of(uint16_t(memory.vram[index])):0;
+        const bool blood=!art.gpu && presentation && enabled && presentation->BloodPixel(index);   // the GPU's stage paints it on its floor (Bleed)
+        const bool star=art.gpu && enabled && presentation && presentation->Star(index);           // and a splash's flat picture: the floor is shown there
+        uint8_t shown_kind=enabled && !blood?art.Of(star?uint16_t(presentation->BackdropPixel(index)&0x7fff):uint16_t(memory.vram[index])):0;
+        if(art.gpu && enabled && !shown_kind && presentation && presentation->BloodPixel(index) && !presentation->BeforeStain(index))shown_kind=art.Of(presentation->BackdropPixel(index)&0x7fff);   // a stain over a shadow lies on the floor too
         uint8_t under_kind=shown_kind;
-        if(!backdrop_work.empty()){const uint16_t b=enabled?presentation->BackdropPixel(index):0;under_kind=(b&Mk5LiveVideo::backdrop_owner) && (!blood || art.gpu)?art.Of(b&0x7fff):0;}   // the GPU's stage goes on under a stain
+        if(!backdrop_work.empty()){const uint16_t b=enabled?presentation->BackdropPixel(index):0;under_kind=(star||(b&Mk5LiveVideo::backdrop_owner)) && !blood?art.Of(b&0x7fff):0;}
         art_work[rows_*width_+x]=uint8_t(shown_kind|under_kind<<4);
     }
     if(presentation && presentation->FighterVideo().enabled()){
@@ -231,7 +238,7 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         if(draw_sampler.valid)draw_sampler.Pixel(layer.book,dest,at,pen,enabled && shown);
         // A floor stain shown there (the presenter's, over the draw the record names) is no draw's: no 8x block covers it.
         if(stained && enabled && shown && (same?presentation && presentation->BloodPixel(row+((col+unsigned(column))&511)):layer.Enabled() && wide_video->WideBloodPixel(at))){
-            draw_sampler.Generated(dest);
+            if(!art.gpu)draw_sampler.Generated(dest);   // the GPU's stage has none over it: the record goes on naming the draw (a shadow)
             // F4: where the stain's picture stands (mk5presentation::PlaceStains)
             if(const uint32_t tag=same?presentation->BloodTag(row+((col+unsigned(column))&511)):at<layer.blood_tag.size()?layer.blood_tag[at]:0u){
                 auto& s=draw_sampler.work.stain;if(s.empty())s.assign(draw_sampler.work.writer.size(),0u);s[dest]=tag;}
@@ -264,11 +271,19 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
     }
     if(!wide_art_work.empty() && enabled)for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){   // the margins' kinds: the pixel is its own scenery (apart, as in line())
         const size_t dest=size_t(rows_)*kWideWidth+dest_x,at=base+dest_x;
-        if(wide_source_work[dest]!=kRaw || wide_blood_work[dest] || (layer.Enabled() && !layer.Shown(at)))continue;
-        const uint16_t pen=layer.Enabled()?layer.pens[at]:memory.vram[row+((col+dest_x-margin)&511)];
+        if(wide_source_work[dest]!=kRaw || (wide_blood_work[dest] && !art.gpu) || (layer.Enabled() && !layer.Shown(at)))continue;
+        const int under=art.gpu?wide_video->WideUnder(at):-1;   // a splash's flat picture: the floor is shown there
+        if(under>=0)wide_look_work[dest]=0x80000000u|expand_rgb(under&0x8000?layer.Colour(at,uint16_t(under),memory.palette.data(),wide_dim_work):memory.palette[size_t(under)]);
+        const uint16_t pen=under>=0?uint16_t(under):layer.Enabled()?layer.pens[at]:memory.vram[row+((col+dest_x-margin)&511)];
         const uint8_t k=pen&0x8000?art.Booked(layer.booked_pointer[pen>>8&0x7f],pen&0xff):art.Of(pen);wide_art_work[dest]=uint8_t(k|k<<4);
     }
     if(layer.Enabled())layer.AuditRow(wide_audit_work,row>>9);
+}
+// The floor's blood into the painted stage (mk5_gore.hpp); move: the arcade's column 0 in the frame.
+void Mk5Scanout::Bleed(int move)const{
+    auto& s=art_cache.dressing.stage;s.gore=art_done.gpu && s.arena && !gore_done.empty();if(!s.gore)return;
+    auto stains=gore_done;for(auto& g:stains)g.x=int16_t(g.x+move);
+    mk5gore::Pour(s.colours,unsigned(s.colours.size()/height_),height_,stains,wide_video?wide_video->Stamps():presentation->Stamps());
 }
 // The wide frame of the Remastered layers: a pixel with an arcade column takes that column's data (colour with blood,
 // backdrop, fighter order and cover); a pixel only the shadow has is its raw colour as scenery, or its floor stain dimmed
@@ -301,7 +316,7 @@ void Mk5Scanout::ComposeWide()const{
             x+=run;continue;
         }
         const uint32_t raw=wide_look[i]?wide_look[i]&0xffffff:wide_complete[i],blood=wide_blood[i]?frame_shade.Apply(wide_blood[i]):0,shown=blood?blood:raw;
-        const uint32_t scenery=source==kRaw && !blood?(raw&0xffffff)|mk5stage::scenery:0;
+        const uint32_t scenery=source==kRaw && (!blood || art_done.gpu)?(raw&0xffffff)|mk5stage::scenery:0;
         wide_presentation_[i]=shown;if(backdrop)wide_backdrop_[i]=scenery;if(layer_lit)wide_emissive_[i]=wide_emit[i]&&!blood;
         if(fighters){f.underlay[i]=shown&0xffffff;f.opaque_order[i]=UINT64_MAX;f.covered[i]=0;if(fighter_backdrop)f.backdrop[i]=scenery;}
         ++x;
@@ -313,7 +328,7 @@ void Mk5Scanout::ComposeWide()const{
         for(size_t i=0;i<n;++i){const int source=sources[i];wide_art_mask_[i]=source>=0?art_complete[(i/kWideWidth)*width_+size_t(source)]:wide_art[i];}
         mk5art::Apply(art_done,{wide_presentation_.data(),backdrop?wide_backdrop_.data():nullptr,fighters?f.underlay.data():nullptr,fighter_backdrop?f.backdrop.data():nullptr,
             wide_art_mask_.data(),kWideWidth,height_,art_done.cam+wide_shift_,fighters?f.covered.data():nullptr},art_cache);
-        f.dressing=art_cache.dressing;
+        Bleed(move);f.dressing=art_cache.dressing;
     }
     if(select_done)ShowSelect(f.dressing.stage,wide_presentation_,kWideWidth);
     if(fighters)for(auto layer:fighter_complete.layers){layer.x+=move;f.layers.push_back(std::move(layer));}

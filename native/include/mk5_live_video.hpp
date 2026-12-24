@@ -2,6 +2,7 @@
 #include "mk5_irq.hpp"
 #include "mk5_fighter_video.hpp"
 #include "mk5_blood_shade.hpp"
+#include "mk5_gore.hpp"
 #include "mk5_wide.hpp"
 #include "mk5_look.hpp"
 #include <algorithm>
@@ -36,6 +37,18 @@ class Mk5LiveVideo {
     std::vector<uint8_t> blood_layer;
     std::vector<uint16_t> blood_pen;    // per video RAM word under a stain: the floor of its splash pixel
     std::vector<uint8_t> blood_floor;
+    // The painted stages' floor blood (mk5_gore.hpp), none of it state: each page's stains (VRAM columns, page lines), none
+    // of them covered, made again by each DrawBlood; a splash's three pictures as it lands; where its flat last one was
+    // drawn (star: the pen, wide_star: the layer's, over the pen in wide_under), the pool being in its place.
+    struct Splash {uint32_t source=0;int16_t width=0,x=0,y=0;};
+    static constexpr std::array<uint16_t,3> kGrown{110,200,256};
+    std::array<Splash,3> splashes;mk5gore::Stamp stamp;std::array<std::vector<mk5gore::Stain>,2> pools;
+    std::vector<uint16_t> star,wide_star,wide_under;std::array<bool,2> starred{};
+    int Landing(uint32_t source)const;
+    void Starred(unsigned y);
+    void Pool(int picture,int x,unsigned y,bool flip);
+    // The layer's word at `at` takes the splash's flat picture, over the pen it held before it.
+    void WideStar(size_t at,uint16_t before){if(!wide_star[at]||wide_star[at]!=before)wide_under[at]=before;wide_star[at]=wide.pens[at];}
     std::vector<uint16_t> backdrop;
     mk5presentation::FighterSurface fighters;
     mk5presentation::FighterSlots fighter_objects;
@@ -104,6 +117,7 @@ private:
         a(v.regs,v.due,v.pending,v.data_bank,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,v.backdrop,v.fighters,v.fighter_objects,v.held_prop,
           v.commands,v.completions,v.pixels_written,v.shift_loads,v.shift_stores,v.look_boxes,v.look_wide_boxes);
         v.WideFields(a);
+        if constexpr(A::reading)for(auto& p:v.pools)p.clear();   // another fight's
     }
     // Widescreen state (W4), with a presence mark: a session without the layer drops a file's, one with it starts over from
     // VRAM when the file has none. The shadow pass never spans a ContinueMain call: its own per-pass values are not state.
@@ -155,6 +169,14 @@ public:
     // The floor of the stain word at `index` (meaningful where BloodPixel is not 0): pen | kTaken and its brightness then.
     uint16_t BloodPen(size_t index)const{return blood_pen.empty()?0:blood_pen[index];}
     uint8_t BloodFloor(size_t index)const{return blood_floor.empty()?0:blood_floor[index];}
+    const std::vector<mk5gore::Stain>& Pools(unsigned page)const{return pools[page];}
+    const mk5gore::Stamp* Stamps()const{return &stamp;}
+    bool Star(size_t index)const{return index<star.size()&&star[index]==(m.vram[index]|0x8000u);}
+    // A stain's word that something stands on before the floor (the continue's letters): neither scenery nor a fighter's
+    // shadow (its pens: the first palette's 1 to 15).
+    bool BeforeStain(size_t index)const{return !backdrop.empty()&&!(backdrop[index]&backdrop_owner)&&m.vram[index]>15&&!Star(index);}
+    // The pen under a splash's flat picture on the wide layer, -1: none there.
+    int WideUnder(size_t at)const{return at<wide_star.size()&&wide_star[at]&&wide_star[at]==wide.pens[at]?int(wide_under[at]):-1;}
     void Update();
     uint16_t Read(unsigned offset)const;
     void Write(uint32_t pc,unsigned offset,uint16_t value);

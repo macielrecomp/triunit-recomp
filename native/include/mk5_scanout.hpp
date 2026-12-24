@@ -2,6 +2,7 @@
 #include "mk5_irq.hpp"
 #include "mk5_fighter_video.hpp"
 #include "mk5_blood_shade.hpp"
+#include "mk5_gore.hpp"
 #include "mk5_wide.hpp"
 #include "mk5_projectiles.hpp"
 #include "mk5_art.hpp"
@@ -38,6 +39,7 @@ class Mk5Scanout {
     mk5art::Frame art,art_done;std::vector<uint8_t> art_work,art_complete,wide_art_work,wide_art;mutable std::vector<uint8_t> wide_art_mask_;mutable mk5art::Work art_cache;
     mk5select::Follow select;mutable mk5select::Screen select_done;bool select_leaving=false;   // the select screen painted by the window (mk5_select.hpp)
     void ShowSelect(mk5stage::StagePass&,const std::vector<uint32_t>&,unsigned width)const;
+    std::vector<mk5gore::Stain> gore,gore_done;void Bleed(int move)const;   // the painted stages' floor blood: of the frame being collected, of the last whole one (not state)
     void ReadLook();
     mk5presentation::FighterCapture fighter_work;
     mk5presentation::FighterFrame fighter_complete;

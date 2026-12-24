@@ -131,6 +131,10 @@ Mk5LiveVideo::Mk5LiveVideo(const VerifiedMk5GlyphBank& bank,ResetTrace& s,Mk5Mem
         if(pixel>count)throw std::runtime_error("MK5 invalid original blood palette index");
         blood_sprite.pixels[i]=uint8_t(pixel);
     }
+    for(unsigned k=0;k<splashes.size();++k){
+        const uint32_t at=dword(0xffde7c80+k*32);splashes[k]={dma_source(dword(at+64)),int16_t(word(at)),int16_t(word(at+32)),int16_t(word(at+48))};}
+    stamp=mk5gore::Stamp(blood_sprite.pixels.data(),blood_sprite.width,blood_sprite.height);
+    star.resize(m.vram.size());
     blood_layer.resize(m.vram.size());
     blood_pen.resize(m.vram.size());
     blood_floor.resize(m.vram.size());
@@ -216,6 +220,7 @@ void Mk5LiveVideo::ObserveBlood(uint32_t pc,const ResetTrace& s){
         std::fill(blood_pen.begin(),blood_pen.end(),0);
         std::fill(blood_floor.begin(),blood_floor.end(),0);
         std::fill(wide.blood.begin(),wide.blood.end(),uint8_t(0));
+        for(auto& p:pools)p.clear();
         return;
     }
     const auto mode=word(0x01051190);
@@ -235,6 +240,24 @@ void Mk5LiveVideo::ObserveBlood(uint32_t pc,const ResetTrace& s){
     blood_stains.try_emplace({int16_t(word(object+0x90)),int16_t(word(object+0xb0)),flip},
                              BloodStain{std::vector<uint16_t>(area),std::vector<uint8_t>(area)});
 }
+// A splash being drawn on the floor: which of its pictures, -1 none.
+int Mk5LiveVideo::Landing(uint32_t source)const{
+    if(blood_layer.empty())return -1;
+    for(size_t k=0;k<splashes.size();++k)if(splashes[k].source==source)return int(k);
+    return -1;
+}
+void Mk5LiveVideo::Starred(unsigned y){
+    starred[y>>8&1]=true;
+    if(wide.Enabled() && wide_star.size()!=wide.pens.size()){wide_star.assign(wide.pens.size(),0);wide_under.assign(wide.pens.size(),0);}
+}
+// Its pool, where its last picture will lie: x, y where its draw starts in VRAM (flipped: its right edge). The arcade's walk and the wide one both tell it.
+void Mk5LiveVideo::Pool(int picture,int x,unsigned y,bool flip){
+    const auto& s=splashes[size_t(picture)];const auto& last=splashes.back();
+    const auto hot=[&](const Splash& p){return flip?p.width-1-p.x:p.x;};
+    const mk5gore::Stain at{int16_t((flip?x-(s.width-1):x)+hot(s)-hot(last)),int16_t(int(y&255)+s.y-last.y),flip,0,kGrown[size_t(picture)]};
+    auto& pool=pools[y>>8&1];
+    if(std::none_of(pool.begin(),pool.end(),[&](const mk5gore::Stain& p){return p.x==at.x&&p.y==at.y&&p.flip==at.flip&&p.part==at.part;}))pool.push_back(at);
+}
 // F4: the splash's picture as shown (flipped or not) for the frame record, its context handed once a session.
 uint32_t Mk5LiveVideo::StainTag(bool flip){
     if(!wide.book.On()||!blood_sprite.width||!blood_sprite.height)return 0;
@@ -250,9 +273,14 @@ uint32_t Mk5LiveVideo::StainTag(bool flip){
 // The program's palette fades dim the stains in the scanout (mk5_blood_shade.hpp): each splash pixel keeps the pen of
 // the word it first covers here and that pen's brightness through the palette of this draw.
 void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
-    if(blood_stains.empty())return;
     const auto page_x=uint16_t(s.a[5]),page_y=uint16_t(s.a[5]>>16);
     if(page_y!=0 && page_y!=256)return;
+    auto& pool=pools[page_y?1:0];pool.clear();
+    if(std::exchange(starred[page_y?1:0],false)){
+        std::fill_n(star.begin()+page_y*512,256*512,uint16_t(0));
+        if(!wide_star.empty())std::fill_n(wide_star.begin()+page_y*mk5wide::kLayerWidth,256*mk5wide::kLayerWidth,uint16_t(0));
+    }
+    if(blood_stains.empty())return;
     std::fill_n(blood_layer.begin()+page_y*512,256*512,0);
     // Widescreen: the stains over the wide window too (screen x -67+d .. 467+d, layer column page_x+x+11-d), into the wide
     // blood layer; the stains' own state (the pen they first cover) stays the arcade's.
@@ -271,6 +299,7 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
     for(auto& [pose,stain]:blood_stains){
         const auto [origin_x,origin_y,flip]=pose;
         const uint32_t tag=StainTag(flip);
+        pool.push_back({int16_t(page_x+origin_x-camera_x),int16_t(origin_y-camera_y),flip});
         for(int dy=0;dy<blood_sprite.height;++dy){
             const int y=origin_y-camera_y+dy;
             if(y<top || y>=bottom || y>=256)continue;
@@ -338,9 +367,12 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     uint16_t* const vram=m.vram.data();const size_t vram_size=m.vram.size();
     uint8_t* const blood_out=blood_layer.empty()?nullptr:blood_layer.data();uint16_t* const scene=backdrop.empty()?nullptr:backdrop.data();
     const bool record=wide.book.On();const auto layer=wide.Pens((r[8]>>8)&0x7f);
+    const int landing=d.fill||owner?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
+    if(landing>=0){const int x=r[4]&0x3ff;Pool(landing,x>=768?x-1024:x,r[5],(r[1]&16)!=0);}
+    if(flat)Starred(r[5]);
     Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
         if(dest>=vram_size)(void)m.vram.at(dest);
-        vram[dest]=pen;if(record)wide.book.Write(true,dest,vram_author);
+        vram[dest]=pen;if(flat)star[dest]=uint16_t(pen|0x8000);if(record)wide.book.Write(true,dest,vram_author);
         fighters.Write(draw,dest,uint16_t(pen|(scenery?backdrop_owner:0)),owner?BloodPixel(dest):0);
         if(blood_out)blood_out[dest]=0;
         if(scene){
@@ -352,7 +384,8 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
             const int column=int(dest&511);const auto at=wide.At(dest);
             if(at>=0 && (!merge || (column>=mk5wide::kMargin && column<mk5wide::kMargin+mk5wide::kVisible))){
                 const uint8_t under=owner?uint8_t(layer.fixed[size_t(at)]&mk5wide::Layer<uint8_t>::kActor):0;   // a shadow under a fighter
-                layer(size_t(at),pen,!world);layer.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
+                const uint16_t before=wide.pens[size_t(at)];layer(size_t(at),pen,!world);if(flat)WideStar(size_t(at),before);
+                layer.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
         }
     });
 }
@@ -463,6 +496,9 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     DmaShape d;if(!Shape(r,gfx,d))return;
     if(!backdrop.empty())LookBox(r,d,look_wide_boxes,mk5look::kChainArt);   // the blood on the chains the layer alone shows
     constexpr int first=mk5wide::kWideMargin,last=first+mk5wide::kVisible;
+    const int landing=d.fill?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
+    if(landing>=0)Pool(landing,int(r[4])-mk5wide::kExtra+(e.fixed?0:wide.shift),r[5],(r[1]&16)!=0);
+    if(flat)Starred(r[5]);
     const bool actor=mk5wide::Layer<uint8_t>::ActorDraw(r[1]);
     // The draw record: each part drawn is the draw at its layer x within that part's clip.
     const auto blit=[&]{
@@ -475,7 +511,7 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
         const auto layer=wide.Pens((r[8]>>8)&0x7f);const size_t size=wide.pens.size();
         Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
             if(dest>=size)return;
-            layer(dest,pen,e.fixed);if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
+            const uint16_t before=wide.pens[dest];layer(dest,pen,e.fixed);if(flat)WideStar(dest,before);if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
     };
     if((wide.whole || unmade) && !e.fixed){r[16]=0;r[17]=mk5wide::kLayerWidth-1;blit();return;}
     if(lo+mk5wide::kExtra<first){r[16]=0;r[17]=first-1;blit();}
