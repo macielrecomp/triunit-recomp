@@ -29,15 +29,6 @@ uint32_t ram_pointer(const Mk5MemoryBuffers& memory,uint32_t bit){
 // A non-stream DMA command over registers r (r[1] the command): its size, scale and source; false outside the supported
 // modes (skip compression, more than 1048576 output samples, a source beyond the graphics ROMs).
 struct DmaShape {unsigned width,height,bpp,xstep,ystep;uint32_t source;bool fill;};
-// A look's art (mk5_look.hpp) drawn unscaled: its box on its page.
-void LookBox(const std::array<uint16_t,18>& r,const DmaShape& d,mk5look::Boxes& boxes){
-    if(d.fill || d.xstep!=256 || d.ystep!=256)return;
-    const int kind=mk5look::FindArt(d.source,d.width,d.height);if(kind<0)return;
-    const auto [left,top]=mk5draw::ArtCorner(r[1],r[4],r[5],mk5draw::Art{d.source,0,uint16_t(d.width),uint16_t(d.height),0},r[0]);
-    const mk5look::Box box{int16_t(left),uint16_t(top),uint16_t(d.width),uint16_t(d.height),uint8_t(kind),(r[1]&16)!=0,(r[1]&32)!=0};
-    auto& page=boxes[(box.top>>8)&1];
-    if(page.size()<mk5look::kMostBoxes && std::find(page.begin(),page.end(),box)==page.end())page.push_back(box);
-}
 bool Shape(const std::array<uint16_t,18>& r,const std::vector<uint8_t>& gfx,DmaShape& d){
     const uint16_t value=r[1];
     d.width=r[6]&1023;d.height=r[7]&1023;d.bpp=(value>>12)&7;if(!d.bpp)d.bpp=8;
@@ -362,7 +353,6 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
             wide.Author(merge||e.booked?wide.book.Add(e):vram_author);
         }
     }
-    if(!backdrop.empty())LookBox(r,d,look_boxes);
     if(scenery&&!d.fill&&d.source>=kMonks&&d.source<kMonks+6*kMonkStep&&(d.source-kMonks)%kMonkStep==0&&WidePalette((r[8]>>8)&0x7f)==kMonkPalette)monks[r[5]>>8&1]=int8_t((d.source-kMonks)/kMonkStep);
     // The buffers read once (the byte stores below would have them read again per pixel); vram.at keeps its range check.
     uint16_t* const vram=m.vram.data();const size_t vram_size=m.vram.size();

@@ -42,26 +42,21 @@ void Mk5Scanout::ReadLook(unsigned page){
         else select={};
         select_leaving=mode==mk5select::kLeaving;
     }
-    const mk5look::Frame last=look;const auto last_hud=hud;const auto last_emit=emit;const mk5art::Frame last_art=art;look={};hud={};art={};
+    const auto last_hud=hud;const auto last_emit=emit;const mk5art::Frame last_art=art;hud={};art={};
     emit=mk5look23::Emissive(mk5look23::kEmitKeys1,mk5look23::kEmitRules1,mk5look23::kProjectiles1,pointer);
     if(!presentation)return;
     if(Shifting(mode)||(mode<16&&(kAfterModes>>mode&1)))hud=mk5look23::ReadHud(mk5look23::kHud1,mk5look23::kHudBand1,1,pointer,rom,ram);
     else if(const auto* k=mk5look23::Screen(mk5look23::kScreens1,mode,pointer)){hud=mk5look23::ReadHud(k->rules,k->count,256,1,pointer,rom,ram,mk5look23::kScreenFade);hud.low=k->low;}
-    look=mk5look::Read([&](unsigned s){return s<kPaletteSlots && PaletteUsed(memory.ram,kPaletteTable+s*kPaletteEntry)?presentation->WidePalette(s):0u;},
-                       [&](uint32_t bit){return presentation->RomWord(bit);},[&](unsigned pen){return memory.palette[pen];},height_);
-    const uint16_t sky=memory.palette[0x003f];
-    if(uint8_t(look.arena)!=look_arena || mk5look::Sum(sky)>mk5look::Sum(look_sky)){look_arena=uint8_t(look.arena);look_sky=sky;}
-    look.Sky(sky,look_sky);look.night=expand_rgb(sky);
-    const auto stage=stages?mk5art::Stage(look.arena,pointer):mk5look::Arena::none;look.art=stage!=mk5look::Arena::none && (stages>>(unsigned(stage)-1)&1);
+    const auto arena=mk5look::Read(pointer);const uint16_t sky=memory.palette[0x003f];
+    if(uint8_t(arena)!=look_arena || mk5look::Sum(sky)>mk5look::Sum(look_sky)){look_arena=uint8_t(arena);look_sky=sky;}
+    const auto stage=stages?mk5art::Stage(arena,pointer):mk5look::Arena::none;const bool on=stage!=mk5look::Arena::none && (stages>>(unsigned(stage)-1)&1);   // off: the arcade's stage
     const auto view=presentation->page_views[page].known?presentation->page_views[page]:presentation->ReadView();
-    art=look.art?mk5art::Read(stage,pointer,rom,ram,view.camera,uint32_t(frames_),look.sky,view.scroll[stage==mk5look::Arena::lair?4:1],mk5art::BackWall(stage,view.shown),mk5art::Seat(stage,view.shown)):mk5art::Frame{};
+    art=on?mk5art::Read(stage,pointer,rom,ram,view.camera,uint32_t(frames_),mk5look::SkyFade(sky,look_sky),view.scroll[stage==mk5look::Arena::lair?4:1],mk5art::BackWall(stage,view.shown),mk5art::Seat(stage,view.shown)):mk5art::Frame{};
     if(art.gpu)emit.scene={};   // the window's scene says itself where it is lit
-    if(!art || stage!=mk5look::Arena::tym)look={};   // Test Your Might's art is drawn over that look; the stages' take the arcade's colours, or are the arcade's
     // The game gives a stage's palettes back one frame before its picture leaves the screen (a round's or a fight's end): that
     // frame keeps the look of the one before, or the stage flashes in the arcade's colours.
-    const auto staged=[](const mk5look::Frame& l,const mk5art::Frame& a){return l.arena!=mk5look::Arena::none||bool(a);};
-    look_kept=!look_kept&&staged(last,last_art)&&!staged(look,art);
-    if(look_kept){look=last;hud=last_hud;emit=last_emit;art=last_art;}
+    look_kept=!look_kept&&last_art&&!art;
+    if(look_kept){hud=last_hud;emit=last_emit;art=last_art;}
     // A round's or a fight's start (the game's modes 5 and 6): it lets go of the fight's palettes at once (2 of 9 on the Pit, 5 to 12 of 15 to 18 elsewhere) and builds the scenery
     // anew over the next frames. A frame that does not follow the last one (a loaded state) tells nothing, and what was marked before it
     // no longer holds (its number may come round again); run-ahead goes back a frame or two.
@@ -113,7 +108,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             if(!select.now)select_done={};
             else{const auto cell=select_done.cell;select_done=select.now;select_done.cell=cell;if(!wide_present)ShowSelect(fighter_complete.dressing.stage,complete,width_);}
             if(wide_video){
-                if(wide_soft_work&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins)
+                if(wide_soft_work&&!art_done.gpu&&wide_work.size()==size_t(kWideWidth)*height_){   // a menu's soft sides (mk5wide::SoftMargins); a painted stage has its own
                     mk5wide::SoftMargins(wide_work.data(),height_,true,[&](size_t i){if(wide_present){wide_source_work[i]=kRaw;wide_blood_work[i]=0;}
                         if(!wide_emit_work.empty())wide_emit_work[i]=0;
                         if(draw_sampler.valid)draw_sampler.Generated(i);});
@@ -143,13 +138,6 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     }
     const bool hud_line=hud&&hud.Line(row>>9);
     const auto shown=[&](uint16_t pen){return expand_rgb(memory.palette[pen&0x7fff]);};
-    // The moon's light (mk5_look.hpp): its box on this page line; a pixel at a screen column. placed is inlined by force:
-    // with Place in it the compiler left it out of line, a call for every pixel of every screen (+0.6 ms a frame).
-    if(look)look.Near(presentation->look_boxes[(row>>17)&1],row>>9,col,look_near);else look_near.clear();
-    look.Light(look_lit,look_near,row>>9,rows_);
-    const bool moonlit=look.Moonlit();const std::pair<int,int> reach=look.Reach(look_near);
-    const auto placed=[&](uint16_t pen,size_t index,int x)__attribute__((always_inline)){const uint32_t rgb=shown(pen);
-        return x<reach.first||x>=reach.second?rgb:look.Place(pen&0x7fff,rgb,unsigned(index>>9),x,look_near,look_lit);};
     if((emit||hud)&&!emissive_seen){emissive_work.assign(work.size(),0);emissive_seen=true;}
     if(art)art_work.resize(work.size());else art_work.clear();   // every pixel of every line written below
     const bool marks=emit||hud_line;   // off it every byte stays the 0 the frame starts with
@@ -159,7 +147,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         auto blood=presentation && enabled?presentation->BloodPixel(index):0;
         if(blood && art.gpu && presentation->BeforeStain(index))blood=0;   // the GPU's stage lays the stain on its floor: the letters stand before it
         const uint16_t pen=uint16_t(memory.vram.at(index));
-        const uint32_t pen_rgb=enabled?placed(pen,index,int(x)):0;   // also the backdrop's, when it holds the same pen
+        const uint32_t pen_rgb=enabled?shown(pen):0;   // also the backdrop's, when it holds the same pen
         work.at(pixel)=blood?blood:pen_rgb;
         if(marks){   // an emissive pen shown (not under the blood); the HUD's kind and fade above it
             emissive_work[pixel]=enabled && !blood?uint8_t((emit&&emit.Of(pen)==mk5look23::kEmit)|(hud_line?hud.Of(pen):0)):0;
@@ -172,7 +160,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             const uint16_t backdrop=enabled?presentation->BackdropPixel(index):0;
             const bool scenery=(backdrop&Mk5LiveVideo::backdrop_owner) && !blood;
             const uint16_t under=uint16_t(backdrop&~Mk5LiveVideo::backdrop_owner);
-            backdrop_work[pixel]=!enabled?0:under==pen?pen_rgb:placed(under,index,int(x));
+            backdrop_work[pixel]=!enabled?0:under==pen?pen_rgb:shown(under);
             if(scenery)backdrop_work[pixel]|=mk5stage::scenery;
             scenery_visible|=scenery;
         }
@@ -195,14 +183,6 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         fighter_work.Line(presentation->FighterVideo(),rows_,row,col,work.data()+start,
                           backdrop_work.empty()?nullptr:backdrop_work.data()+start,
                           shown,enabled);
-        // The wide frame shows the arcade's scenery under a fighter (ComposeWide): with its window moved, a moon's sky
-        // there is lit by the column it shows at.
-        const int moved=moonlit && wide_video && wide_present && wide_video->WideLayer().Enabled()?wide_video->WideLayer().page_shift[(row>>17)&1]:0;
-        if(!look_near.empty() && enabled)fighter_work.Covered(rows_,[&](unsigned x,uint32_t& under,uint32_t& behind){   // the scenery under a fighter
-            if(!(behind&mk5stage::scenery))return;
-            const size_t index=row+((col+x)&511);
-            const uint16_t pen=presentation->BackdropPixel(index)&0x7fff;
-            under=placed(pen,index,int(x)-(look.Of(pen)==mk5look::kSky?moved:0))&0xffffff;behind=under|mk5stage::scenery;});
         for(unsigned x=0;x<width_;++x)
             if(presentation->FighterVideo().Blood(row+((col+x)&511)))fighter_blood.push_back(rows_*width_+x);
     }
@@ -225,7 +205,6 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
     const size_t base=size_t(row>>9)*mk5wide::kLayerWidth;   // the layer's line (mk5_wide.hpp)
     // The record's stain test, per pixel, only on a line that holds a stain (most hold none).
     const bool stained=draw_sampler.valid && ((presentation && presentation->BloodRow(row)) || (layer.Enabled() && wide_video->WideBloodRow(base)));
-    const bool moonlit=look.Moonlit();const std::pair<int,int> reach=look.Reach(look_near);
     for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){
         const auto index=row+((col+dest_x-margin)&511);
         const size_t dest=size_t(rows_)*kWideWidth+dest_x,at=base+dest_x;
@@ -254,16 +233,6 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         wide_source_work[dest]=source;
         wide_blood_work[dest]=source==kRaw && shown && layer.Enabled()?wide_video->WideBloodPixel(at):0;
         if(!wide_emit_work.empty())wide_emit_work[dest]=enabled && shown && !wide_blood_work[dest] && emit.Of(pen)==mk5look23::kEmit;   // the margins' emissives
-        // The moon stays on the screen (a fixed draw) while the window moves the world, and its light reaches the margins:
-        // under it a pixel's look is measured from the column it shows at; with the window moved that holds for the arcade's
-        // columns too (the arcade frame keeps its own).
-        const size_t place=row+((col+unsigned(column))&511);
-        const auto moon_place=[&](uint32_t rgb)__attribute__((always_inline)){return hud>=reach.first && hud<reach.second?look.Place(pen,rgb,row>>9,hud,look_near,look_lit):rgb;};
-        if(look && source==kRaw && shown && !(pen&0x8000)){   // the look of a pen only the layer shows
-            const uint32_t rgb=moon_place(wide_work[dest]);
-            if(rgb!=wide_work[dest])wide_look_work[dest]=0x80000000u|rgb;
-        }else if(moonlit && shift && source>=0 && !look_near.empty() && !fixed && look.Of(pen)==mk5look::kSky && !(presentation && presentation->BloodPixel(place)))
-            wide_look_work[dest]=0x80000000u|moon_place(wide_work[dest]);
     }
     if(!wide_art_work.empty() && enabled)for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){   // the margins' kinds: the pixel is its own scenery (apart, as in line())
         const size_t dest=size_t(rows_)*kWideWidth+dest_x,at=base+dest_x;
@@ -311,7 +280,7 @@ void Mk5Scanout::ComposeWide()const{
             if(fighters){std::copy_n(fighter_complete.underlay.data()+a,run,f.underlay.data()+i);std::copy_n(fighter_complete.opaque_order.data()+a,run,f.opaque_order.data()+i);
                 std::copy_n(fighter_complete.covered.data()+a,run,f.covered.data()+i);
                 if(fighter_backdrop)std::copy_n(fighter_complete.backdrop.data()+a,run,f.backdrop.data()+i);}
-            for(size_t k=i;k<i+run;++k)if(const uint32_t l=wide_look[k]){   // the Pit's halo where the wide frame shows it (wide_line)
+            for(size_t k=i;k<i+run;++k)if(const uint32_t l=wide_look[k]){   // the floor under a splash's flat picture (wide_line)
                 const uint32_t rgb=l&0xffffff;wide_presentation_[k]=rgb;
                 if(backdrop && (wide_backdrop_[k]&mk5stage::scenery))wide_backdrop_[k]=(wide_backdrop_[k]&0xff000000u)|rgb;
                 if(fighters && !f.covered[k]){f.underlay[k]=rgb;if(fighter_backdrop && (f.backdrop[k]&mk5stage::scenery))f.backdrop[k]=(f.backdrop[k]&0xff000000u)|rgb;}

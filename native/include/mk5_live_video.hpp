@@ -148,9 +148,7 @@ private:
     uint64_t FighterOwner(uint32_t caller)const;
 public:
     static constexpr uint16_t backdrop_owner=0x8000;
-    // The moon's light (mk5_look.hpp, Remastered): the box of its art drawn on each page since its build began.
-    mk5look::Boxes look_boxes;
-    mk5look::Boxes look_wide_boxes;   // nothing writes it any more; it holds its place in the save state
+    mk5look::Boxes look_boxes,look_wide_boxes;   // nothing writes them any more; they hold their place in the save state
     // The camera and the planes' scrolls each page was built with (the wide layer's own in widescreen): the RAM's are already the next page's when a page is shown.
     // Not in the file: a load of the moment last saved (run-ahead's undo) takes the copy back, any other one the RAM's.
     struct PageView{int camera=0;std::array<int,mk5widescreen::kScrollSlots> scroll{},shown{};bool known=false;};   // shown: the wide layer's in widescreen
@@ -161,7 +159,6 @@ public:
         for(unsigned s=0;s<mk5widescreen::kScrollSlots;++s)v.scroll[s]=v.shown[s]=at(mk5widescreen::kScrollFirst+s*0x20+16);
         return v;}
     PageViews page_views{},kept_views{};std::array<uint64_t,2> kept_views_at{};
-    void LookPage(unsigned page_row){if(!backdrop.empty()){look_boxes[(page_row>>8)&1].clear();look_wide_boxes[(page_row>>8)&1].clear();}}
     // A word of the program ROM (the Remastered presentation's; 0 without it): the stage looks' ROM palettes (mk5_look.hpp).
     uint16_t RomWord(uint32_t bit)const{
         if(!rom_program || bit<0xff800000u || size_t(bit-0xff800000u)/8+1>=rom_program->bytes.size())return 0;

@@ -1,7 +1,7 @@
 // MK1's painted stages through the scanout: which frames are the window's to paint (mk5_art.hpp) and the reserve, the
-// arcade's own stage, on every pixel, where the painted one is off, not ready or the GPU is slow; the moon's light under
-// Test Your Might (mk5_look.hpp); a fade to black stays black; what the frame handed to the window says. Built with
-// -fno-access-control (the scanline observer).
+// arcade's own stage, on every pixel, where the painted one is off, not ready or the GPU is slow;
+// a fade to black stays black; what the frame handed to the window says. Built with -fno-access-control (the scanline
+// observer).
 #include "mk5_scanout.hpp"
 #include "mk5_live_video.hpp"
 #include "mk5_save_state.hpp"
@@ -49,14 +49,6 @@ struct Rig {
         for (unsigned y = 0; y < kRows; ++y) for (unsigned x = 0; x < 512; ++x)
             memory.vram[(kTop + y) * 512 + x] = x == kLeft + 40 ? kFighter : y < kRows / 2 ? kSky : kMountain;
     }
-    // A moonlit frame as Test Your Might holds it, without its art's own pass over it.
-    void Moonlit() {
-        screen->stages = 1u << (unsigned(mk5look::Arena::tym) - 1);
-        for (unsigned v = 0; v <= kRows; ++v) {
-            irq->scanline_observer_(Mk5ScanlineEvent{v, uint16_t(v), uint16_t((kTop + v) << 4), false}, epoch.io);
-            if (!v) { screen->art = {}; screen->art_work.clear(); screen->wide_art_work.clear(); }
-        }
-    }
     void Present() { for (unsigned v = 0; v <= kRows; ++v) irq->scanline_observer_(Mk5ScanlineEvent{v, uint16_t(v), uint16_t((kTop + v) << 4), false}, epoch.io); }
     uint32_t At(unsigned x, unsigned y) const { return screen->pixels()[y * kWidth + x] & 0xffffff; }
 };
@@ -80,7 +72,7 @@ int main(int argc, char** argv) try {
             const uint32_t bit = 1u << (unsigned(key.arena) - 1); const std::string name = "reserve: arena " + std::to_string(unsigned(key.arena));
             const auto arcade = [&](uint32_t stages, uint32_t ready, bool slow) {
                 a.screen->stages = stages; mk5stage::gpu_stages = ready; mk5stage::gpu_slow = slow; a.Present();
-                return !a.screen->art && !a.screen->look && a.screen->pixels() == plain.screen->pixels(); };
+                return !a.screen->art && a.screen->pixels() == plain.screen->pixels(); };
             check(arcade(0, 0x3f, false), (name + " off is the arcade's").c_str());
             check(arcade(0x3f, 0, false), (name + " not ready is the arcade's").c_str());
             check(arcade(0x3f, 0x3f & ~bit, false), (name + " not ready while others are is the arcade's").c_str());
@@ -92,61 +84,6 @@ int main(int argc, char** argv) try {
     r.Present(); bool black = true;
     for (unsigned y = 0; y < kRows; ++y) for (unsigned x = 0; x < kWidth; ++x) black &= r.At(x, y) == 0;
     check(black, "looks: a fade to black stays black");
-    // The moon's light Test Your Might's art is drawn over (Shrine A, 18/12). By hand: the sky at a distance from the moon's
-    // centre (exp, where the product reads a table: a level apart at most), the moon's body; its centre at frame (78, 6.5).
-    constexpr unsigned kMoonSlot = 6, kHillSlot = 7; constexpr float kMoonY = 6.5f;
-    constexpr uint16_t kMoonPen = kMoonSlot << 8 | 4, kRockPen = kHillSlot << 8 | 4, kHillSkyPen = kHillSlot << 8 | 13;
-    const auto near1 = [](uint32_t x, uint32_t y) { for (unsigned k = 0; k < 24; k += 8) if (std::abs(int(x >> k & 255) - int(y >> k & 255)) > 1) return false; return true; };
-    const auto pack = [](mk5look::Rgb c) { return mk5look::Pack(c.r, c.g, c.b); };
-    const auto dist = [&](int x, unsigned y, int cx = 78) { const float dx = float(x - cx), dy = float(y) - kMoonY; return std::sqrt(dx * dx + dy * dy); };
-    const auto lit = [](uint32_t away, float d) {
-        const float t = std::max(d - 36.6f, 0.f), glow = .16f * std::exp(-t / 3) + .05f * std::exp(-t / 12);
-        return mk5look::Rgb{float(away >> 16 & 255) + 255 * glow, float(away >> 8 & 255) + 255 * glow * 76 / 188, float(away & 255) + 255 * glow * 50 / 188};
-    };
-    const auto body = [](float tone, float d) { const float q = std::min(d / 36.6f, 1.f); return mk5look::Ramp(mk5look::kBrick, tone, 1 - .45f * q * q * q); };
-    const auto moon_rig = [&](Rig& r, int left) {
-        r.Hold(kMoonSlot, 0xffea9120); r.Hold(kHillSlot, 0xffea9940); r.Hold(10, mk5art::kTymKey);
-        const auto put = [&](unsigned x, unsigned y, uint16_t pen) { r.memory.vram[(kTop + y) * 512 + kLeft + x] = pen; };
-        put(48, 7, kMoonPen); put(74, 32, kMoonPen); put(75, 33, kMoonPen); put(5, 38, kRockPen); put(6, 38, kHillSkyPen);
-        r.video->look_boxes[0] = {mk5look::Box{int16_t(kLeft + left), uint16_t(kTop - 30), 77, 74, mk5look::kMoonArt, false, false}};
-    };
-    // Every pixel of a moonlit frame, the arcade's and the wide one, is Frame::Place without the scanout's shortcuts (no
-    // remembered row, no reach): the wide frame's arcade columns are the arcade frame's, but a sky's under a moved window.
-    const auto exact = [&](Rig& r) {
-        constexpr unsigned W = Mk5Scanout::kWideWidth; constexpr int kMargin = int(W - kWidth) / 2;
-        r.Moonlit();
-        const mk5look::Frame& f = r.screen->look; const auto& layer = r.video->wide; const int shift = layer.page_shift[0]; const mk5look::Lit none;
-        std::vector<mk5look::Box> boxes;
-        for (unsigned y = 0; y < kRows; ++y) {
-            f.Near(r.video->look_boxes[0], kTop + y, kLeft, boxes);
-            const auto place = [&](uint16_t pen, int x) { return f.Place(pen, expand(r.memory.palette[pen]), kTop + y, x, boxes, none); };
-            for (unsigned x = 0; x < kWidth; ++x) if (r.At(x, y) != place(uint16_t(r.memory.vram[(kTop + y) * 512 + kLeft + x]), int(x))) return false;
-            for (unsigned x = 0; x < W; ++x) {
-                const int hud = int(x) - kMargin, column = hud + shift; const uint16_t pen = layer.pens[size_t(kTop + y) * W + x]; const mk5look::Class c = f.Of(pen);
-                const bool arcade = column >= 0 && column < int(kWidth) && pen == r.memory.vram[(kTop + y) * 512 + kLeft + unsigned(column)] && !(shift && c == mk5look::kSky);
-                if ((r.screen->wide_presentation()[y * W + x] & 0xffffff) != (arcade ? r.At(unsigned(column), y) : place(pen, hud))) return false;
-            }
-        }
-        return true;
-    };
-    Rig s(program, graphics, true, 0xffe81360);
-    moon_rig(s, 40); s.Moonlit();
-    const uint32_t sky = expand(kSkyFull), mountain = expand(s.memory.palette[kMountain]), rock = expand(s.memory.palette[kRockPen]);
-    const float tone = std::clamp((mk5look::Luma(expand(s.memory.palette[kMoonPen])) - 62) / 120, 0.f, 1.f);
-    check(s.screen->look.arena == mk5look::Arena::shrine && s.screen->look.Of(kHillSlot << 8 | 21) == mk5look::kSky && s.screen->look.Of(kRockPen) == mk5look::kPlain &&
-          s.At(0, 0) == sky && near1(s.At(30, 0), pack(lit(sky, dist(30, 0)))) && !near1(s.At(30, 0), sky) && s.At(0, 30) == mountain && s.At(5, 38) == rock,
-          "looks: Test Your Might's sky is the game's, lit only near the moon");
-    check(near1(s.At(78, 0), pack(body(.45f, dist(78, 0)))) && dist(75, 33) < 30 && near1(s.At(75, 33), pack(body(tone, dist(75, 33)))), "looks: the moon's body, on the sky and on its art");
-    {   // widescreen: the glow ends at its reach, by the column a pixel shows at with the window moved too
-        s.video->wide.Enable(s.memory.vram, false); s.screen->EnableWidePresentation(*s.video);
-        for (unsigned y = 0; y < kRows; ++y) for (unsigned x = 0; x < Mk5Scanout::kWideWidth; ++x) {
-            const size_t at = size_t(kTop + y) * Mk5Scanout::kWideWidth + x; s.video->wide.pens[at] = y < kRows / 2 ? kSky : kMountain; s.video->wide.written[at] = 1;
-        }
-        bool shrine_exact = exact(s);
-        s.video->wide.page_shift[0] = 8; shrine_exact &= exact(s);
-        s.video->wide.page_shift[0] = -8; shrine_exact &= exact(s);
-        check(shrine_exact, "looks: every pixel of the moon's frames is Place's, the window moved too");
-    }
     {   // Test Your Might is known by its own pedestals, whoever plays: one fighter's palette stood for it once, and the others got the Warrior Shrine's painting
         const auto stage = [](mk5look::Arena look, uint32_t held) { return mk5art::Stage(look, [held](unsigned s) { return s == 9 ? held : 0u; }); };
         check(stage(mk5look::Arena::shrine, 0xffe97020) == mk5look::Arena::tym && stage(mk5look::Arena::shrine, 0xffea3560) == mk5look::Arena::shrine
@@ -177,15 +114,15 @@ int main(int argc, char** argv) try {
         constexpr unsigned w = 534, h = 254; std::vector<uint32_t> shown(w * h, 0x00606060u); std::vector<uint8_t> mask(w * h, uint8_t(mk5art::kSolid * 17));
         for (unsigned y = 210; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(mk5art::kGround * 17);
         const auto fall = [&](mk5look::Arena arena) { mk5art::Frame f; f.arena = arena; mk5art::Work work; mk5art::Hand(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 366}, work); return work.dressing.stage.fall; };
-        check(fall(mk5look::Arena::courtyard) == 5 && fall(mk5look::Arena::shrine) == 20, "art: the floor's row gives the frame's height");
+        check(fall(mk5look::Arena::courtyard) == 5 && fall(mk5look::Arena::palace) == 26, "art: the floor's row gives the frame's height");
         for (unsigned y = 160; y < 165; ++y) for (unsigned x = 4; x < 21; ++x) mask[y * w + x] = uint8_t(mk5art::kGround * 17);
         check(fall(mk5look::Arena::courtyard) == 5, "art: a small piece of the floor's kind does not move the Courtyard");
     }
-    {   // the processor's two, on a frame of every kind, wide and 4:3: a fighter and a shadow stay, the scenery changes; the game's black (its fades) stays
+    {   // the processor's one, on a frame of every kind, wide and 4:3: a fighter and a shadow stay, the scenery changes; the game's black (its fades) stays
         // black, so no colour of the pass's own escapes them; and what a pass keeps from another arena or size changes nothing.
         mk5art::Work kept;
-        for (const unsigned w : {534u, 400u}) for (const auto arena : {mk5look::Arena::pitfloor, mk5look::Arena::tym}) {
-            constexpr unsigned h = 254; const std::string name = "art: arena " + std::to_string(unsigned(arena)) + " at " + std::to_string(w) + ": ";
+        for (const unsigned w : {534u, 400u}) {
+            constexpr unsigned h = 254; const auto arena = mk5look::Arena::pitfloor; const std::string name = "art: the Pit's floor at " + std::to_string(w) + ": ";
             std::vector<uint8_t> mask(w * h), covered(w * h);
             for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(17 * (y >= 190 ? unsigned(mk5art::kGround) : 1 + (x / 9 + y / 7) % 15));
             const size_t shadow = 200 * w + 5, man = 235 * w + 209; mask[shadow] &= 0xf0; mask[man] &= 0xf0; covered[man] = 1;
@@ -228,7 +165,7 @@ int main(int argc, char** argv) try {
         constexpr unsigned w = 400, h = 254; std::vector<uint32_t> shown(w * h, 0x00112233u); std::vector<uint8_t> mask(w * h, uint8_t(mk5art::kAir * 17));
         for (unsigned y = 20; y < h; ++y) for (unsigned x = 100; x < 120; ++x) { mask[y * w + x] = uint8_t(mk5art::kColumn * 17); shown[y * w + x] = 0x00445566u; }
         for (unsigned y = 10; y < 30; ++y) for (unsigned x = 50; x < 200; ++x) { mask[y * w + x] = 0; shown[y * w + x] = 0x00ff0000u; }   // the bar
-        mk5art::Frame f; f.arena = mk5look::Arena::shrine; mk5art::Work work; mk5art::Hand(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, work);
+        mk5art::Frame f; f.arena = mk5look::Arena::palace; mk5art::Work work; mk5art::Hand(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 0}, work);
         const auto& stage = work.dressing.stage; const auto is = [&](unsigned x, unsigned y, unsigned kind, uint32_t rgb) { return stage.kinds[y * w + x] == (kind | mk5stage::kStageFront) && stage.colours[y * w + x] == rgb; };
         bool own = true; for (unsigned x = 50; x < 200; ++x) for (unsigned y = 10; y < 30; ++y) { const bool column = x >= 100 && x < 120 && y >= 20; own &= is(x, y, column ? unsigned(mk5art::kColumn) : unsigned(mk5art::kAir), column ? 0x00445566u : 0x00112233u); }
         check(own, "art: the scenery under the life bars is the column's own");

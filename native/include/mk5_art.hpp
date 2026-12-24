@@ -23,12 +23,6 @@ inline constexpr Fact kFacts[] = {   // Palace Gates A (st_palace.py): the sheet
     {mk5look::Arena::palace, 0xffe80540, kSolid}, {mk5look::Arena::palace, 0xffe80950, kSolid}, {mk5look::Arena::palace, 0xffe8a800, kSolid}, {mk5look::Arena::palace, 0xffe860f0, kSolid},
     {mk5look::Arena::palace, 0xffe87f60, kSolid}, {mk5look::Arena::palace, 0xffe88b90, kSolid}, {mk5look::Arena::palace, 0xffe8b020, kSolid},
     {mk5look::Arena::palace, 0xffe8b430, kSolid}, {mk5look::Arena::palace, 0xffe88370, kSolid},
-    // Warrior Shrine B (st_shrine.py)
-    {mk5look::Arena::shrine, 0xffea9120, kMoon}, {mk5look::Arena::shrine, 0xffea9940, kMountain}, {mk5look::Arena::shrine, 0xffe821c0, kTrees},
-    {mk5look::Arena::shrine, 0xffe80d60, kColumn}, {mk5look::Arena::shrine, 0xffe80950, kColumn}, {mk5look::Arena::shrine, 0xffe81a40, kStatue},
-    {mk5look::Arena::shrine, 0xffe829e0, kStatue}, {mk5look::Arena::shrine, 0xffe81770, kFlag}, {mk5look::Arena::shrine, 0xffe80f50, kFlag},
-    {mk5look::Arena::shrine, 0xffe81360, kGround}, {mk5look::Arena::shrine, 0xffe81db0, kGround}, {mk5look::Arena::shrine, 0xffe80540, kSolid},
-    {mk5look::Arena::shrine, 0xffe825d0, kSolid},
     // The Pit B (st_pit.py)
     {mk5look::Arena::pit, 0xffea9120, kMoon}, {mk5look::Arena::pit, 0xffea9940, kMountain}, {mk5look::Arena::pit, 0xffea9530, kCloud},
     {mk5look::Arena::pit, 0xffe8c440, kGround}, {mk5look::Arena::pit, 0xffe8c030, kSolid}, {mk5look::Arena::pit, 0xffe8cc60, kSolid},
@@ -52,6 +46,12 @@ inline constexpr Fact kFacts[] = {   // Palace Gates A (st_palace.py): the sheet
     {mk5look::Arena::lair, 0xffe953f0, kWall}, {mk5look::Arena::lair, 0xffe94c80, kWall}, {mk5look::Arena::lair, 0xffe945e0, kWall},
     {mk5look::Arena::lair, 0xffe948a0, kBack}, {mk5look::Arena::lair, 0xffe94e10, kStatue}, {mk5look::Arena::lair, 0xffe95220, kGround},
     {mk5look::Arena::lair, 0xffeaa470, kEye}, {mk5look::Arena::lair, 0xffe95800, kSolid},
+    // Warrior Shrine
+    {mk5look::Arena::shrine, 0xffea9120, kMoon}, {mk5look::Arena::shrine, 0xffea9940, kMountain}, {mk5look::Arena::shrine, 0xffe821c0, kTrees},
+    {mk5look::Arena::shrine, 0xffe80d60, kColumn}, {mk5look::Arena::shrine, 0xffe80950, kColumn}, {mk5look::Arena::shrine, 0xffe81a40, kStatue},
+    {mk5look::Arena::shrine, 0xffe829e0, kStatue}, {mk5look::Arena::shrine, 0xffe81770, kFlag}, {mk5look::Arena::shrine, 0xffe80f50, kFlag},
+    {mk5look::Arena::shrine, 0xffe81360, kGround}, {mk5look::Arena::shrine, 0xffe81db0, kGround}, {mk5look::Arena::shrine, 0xffe80540, kSolid},
+    {mk5look::Arena::shrine, 0xffe825d0, kSolid},
     // The Courtyard: only the GPU's pass paints it (mk5_stage_gpu.hpp)
     {mk5look::Arena::courtyard, 0xffe848a0, kMountain}, {mk5look::Arena::courtyard, 0xffe80f50, kTemple}, {mk5look::Arena::courtyard, 0xffe858d0, kTemple},
     {mk5look::Arena::courtyard, 0xffe831b0, kTemple}, {mk5look::Arena::courtyard, 0xffe854c0, kGround}, {mk5look::Arena::courtyard, 0xffe83860, kFlag},
@@ -59,7 +59,7 @@ inline constexpr Fact kFacts[] = {   // Palace Gates A (st_palace.py): the sheet
     {mk5look::Arena::courtyard, 0xffe80950, kSolid}, {mk5look::Arena::courtyard, 0xffe83c70, kSolid}, {mk5look::Arena::courtyard, 0xffe84080, kSolid},
     {mk5look::Arena::courtyard, 0xffe85ce0, kSolid}, {mk5look::Arena::courtyard, 0xffe860f0, kSolid}, {mk5look::Arena::courtyard, 0xffe83450, kSolid},
     {mk5look::Arena::courtyard, 0xffe84cb0, kGround},   // the last: the floor's own piece at both walls
-    // Test Your Might B (st_tym.py)
+    // Test Your Might
     {mk5look::Arena::tym, 0xffea9120, kMoon}, {mk5look::Arena::tym, 0xffe81770, kFlag}, {mk5look::Arena::tym, 0xffe97020, kBlock},
     {mk5look::Arena::tym, 0xffe81db0, kGround}, {mk5look::Arena::tym, 0xffe81360, kGround}, {mk5look::Arena::tym, 0xffe80d60, kSolid},
     {mk5look::Arena::tym, 0xffe80950, kSolid}, {mk5look::Arena::tym, 0xffe80f50, kSolid}};
@@ -76,8 +76,8 @@ template <class Pointer> mk5look::Arena Stage(mk5look::Arena look, Pointer&& poi
     if (key) for (unsigned s = 0; s < 128; ++s) if (pointer(s) == key) return key == kTymKey ? mk5look::Arena::tym : mk5look::Arena::pitfloor;
     return look;
 }
-// Drawn by the passes below. The six stages are the window's (mk5_stage_gpu.hpp) or, without it, the arcade's own.
-inline bool ByPasses(mk5look::Arena a) { return a == mk5look::Arena::tym || a == mk5look::Arena::pitfloor; }
+// Drawn by the pass below. The stages are the window's (mk5_stage_gpu.hpp) or, without it, the arcade's own.
+inline bool ByPasses(mk5look::Arena a) { return a == mk5look::Arena::pitfloor; }
 // The scenery built anew (a round's or a fight's start): for two to four frames the arcade shows it half drawn, out of place
 // or without its palettes. A painted stage has nothing whole to be made of then: the window keeps the last frame it showed
 // (Mk5Window::Keep) for kLeast frames, and on until one is like the frame before it and is not mostly bare sky.
@@ -414,50 +414,6 @@ inline void PitFloor(const Frame& f, const Planes& p, Work& w) {
         }
     });
 }
-inline Rgbf Flame(float t) { return Ramp(t, {{0, {0, 0, 0}}, {.18f, {60, 8, 2}}, {.36f, {170, 34, 4}}, {.55f, {244, 104, 14}}, {.75f, {255, 190, 60}}, {1, {255, 246, 190}}}); }
-// Test Your Might B, "provacao de fogo" (st_tym.py B), over today's colours: a red night, the place lit by two braziers that
-// stand on the wide picture's sides (the game's own 400 columns end at 67), where it now goes on instead of today's blur.
-inline void Might(const Frame& f, const Planes& p, Work& w) {
-    static constexpr int kPots[] = {38, 496};
-    const int W = int(p.width), H = int(p.height), left = (534 - W) / 2; const float light = f.light, k = f.fade; const size_t n = size_t(W) * H;
-    if (Fresh(f, p, w)) Share(H, [&](int from, int to) { for (int y = from; y < to; ++y) for (int x = 0; x < W; ++x)
-        w.sky[size_t(y) * W + x] = Mul(Ramp(float(y) / 206, {{0, {5, 2, 4}}, {.6f, {34, 9, 8}}, {1, {116, 36, 16}}}), .55f + .8f * Noise(float(x + left) / 46, float(y) / 26 + 3, 74, 4)); });
-    MakeTone(w.tone[0], light, 1, {{0, {8, 5, 5}}, {110, {84, 60, 48}}, {255, {236, 190, 140}}});
-    Lumas(p, w); Relief(p, w, 0, 1, 1, [](uint8_t kd) { return !kd || kd == kAir || kd == kMoon; });
-    w.rain.assign(n, 0);
-    for (uint32_t j = 0; j < 130; ++j) {   // embers, rising
-        const uint32_t h = Hash(j, 8); const float v = .35f + .65f * float(h & 255) / 255, up = std::fmod(float(h >> 8 & 255) + float(f.tick) * (.5f + v), 210.f);
-        const int y = 230 - int(up), x = int(float((h >> 16) % 534) + 5 * std::sin(up / 17 + float(j))) - left; if (x < 0 || x >= W - 1 || y < 1 || y >= H) continue;
-        const float a = v * std::min(1.f, (210 - up) / 60); uint8_t* o = &w.rain[size_t(y) * W + x]; o[0] = Byte(a); o[1] = std::max(o[1], Byte(a * .4f)); o[-W] = std::max(o[-W], Byte(a * .4f));
-    }
-    const float burn = .94f + .12f * Noise(float(f.tick) / 6, 3.5f, 5, 2);
-    float reach[1024], beside[1024];
-    for (int x = 0; x < W; ++x) { reach[x] = beside[x] = 0; for (int a : kPots) { const float d = float(x + left - a); reach[x] += std::exp(-d * d / (120.f * 120)); beside[x] += std::exp(-d * d / 3600); } }
-    Rows(H, [&](int y) {
-        const float Y = float(y), wide = std::exp(-((Y - 150) / 120) * ((Y - 150) / 120)), close = std::exp(-((Y - 150) / 76) * ((Y - 150) / 76)) * .26f * burn * light;
-        for (int x = 0; x < W; ++x) {
-            const size_t i = size_t(y) * W + x; if (!Under(p, i)) continue;
-            const int X = x + left, side = left ? 0 : X < 67 ? 67 - X : X > 466 ? X - 466 : 0, fold = (side - 1) % 40, q = fold < 20 ? fold : 39 - fold;   // a side's column: the picture's last 20, to and fro
-            const size_t s = !side ? i : size_t(y) * W + size_t(X < 67 ? 67 + q : 466 - q); const uint8_t kd = side && y < 200 ? uint8_t(kAir) : Under(p, s);
-            const Rgbf c = Unpack(Source(p, s)); const float rel = w.relief[s]; const float lx = reach[x] * wide * burn, dx = float(X - kPots[X >= 267]); Rgbf o;
-            if (!kd || kd == kAir) o = Mul(w.sky[i], k);
-            else if (kd == kMoon) o = {c.r * .85f, c.g * .6f, c.b * .5f};
-            else if (kd == kFlag) { const float a = .5f + .7f * lx; o = {c.r * .8f * a, c.g * .5f * a, c.b * .4f * a}; }
-            else if (kd == kBlock) o = Mul(At(w.tone[0], Luma(c)), 1 + .5f * rel);
-            else o = Add(Mul(Grade(c, .5f, .42f, 1, .74f, .72f), 1 - .25f * float(std::max(side - 1, 0)) / 67), {c.r * 1.35f, c.g * .62f, c.b * .2f}, std::min(lx, 1.f) * (.62f + .6f * rel) * .95f);
-            const float ax = std::fabs(dx);
-            if (ax < 30 && y >= 88 && y < 192) {   // the flames: narrower and torn as they rise
-                const float t = (192 - Y) / 104, b = ax / (19 * (1 - .45f * t)), heat = std::exp(-b * b * b * b) * 1.02f - t * 1.05f + (Noise(float(X) / 8, (Y + float(f.tick) * 2.4f) / 15, 5, 3) - .5f) * (.7f + 1.7f * t);
-                if (heat > .1f) { const Rgbf a = Mul(Flame(std::min(heat, 1.f)), light); o = {std::max(o.r, a.r), std::max(o.g, a.g), std::max(o.b, a.b)}; }
-            }
-            o = Add(o, {255, 120, 30}, beside[x] * close);
-            const float bowl = (Y - 188) / 20; if ((y >= 188 && y < 208 && ax < 25 - bowl * bowl * 16) || (y >= 208 && y < 250 && ax < 4 + std::clamp(Y - 240, 0.f, 10.f)))
-                o = Mul(Add({30, 17, 13}, {168, 84, 30}, std::clamp(.25f + dx / 25 * (X < 267 ? 1.f : -1.f), 0.f, 1.f) * .75f + (y < 190 ? .7f : 0.f)), light);
-            o = Add(o, {255, 190, 90}, float(w.rain[i]) / 255 * .4f * light);
-            Put(p, i, mk5look::Pack(o.r, o.g, o.b));
-        }
-    });
-}
 inline constexpr int kHudRows = 48;   // the clock, the bars and the names stand above it
 // The frame handed to the GPU's pass: the planes keep the arcade's colours. A pixel whose scenery is not known (no owner
 // under it) takes its neighbour's.
@@ -468,7 +424,7 @@ inline void Hand(const Frame& f, const Planes& p, Work& w) {
         const bool covered = p.covered && p.covered[i], shadow = shown == kAir && ((back && back != kAir) || (covered && p.width != 534));
         return uint8_t(shadow ? mk5stage::kStageShadow : !shown && !covered ? mk5stage::kStageFront : 0); };
     const bool throne = f.arena == mk5look::Arena::throne; const int rest = throne ? 209 : f.arena == mk5look::Arena::lair ? 157 : f.arena == mk5look::Arena::pit ? 204 : f.arena == mk5look::Arena::shrine ? 190 : f.arena == mk5look::Arena::courtyard ? 205 : 184;
-    s.fall = FirstRow(p, throne ? kRug : kGround, rest, f.arena == mk5look::Arena::courtyard ? 4 : 0) - rest;
+    s.fall = f.arena == mk5look::Arena::tym ? 0 : FirstRow(p, throne ? kRug : kGround, rest, f.arena == mk5look::Arena::courtyard ? 4 : 0) - rest;
     s.wall = f.back; s.seat = f.seat;
     // The Pit's strikes: Storm's times and places.
     const uint32_t turn = f.tick / 240, h = Hash(turn, 0), age = f.tick % 240 - (turn ? h % 200 : 0);   // unsigned: before it too
@@ -482,7 +438,7 @@ inline void Hand(const Frame& f, const Planes& p, Work& w) {
         s.kinds[i] = uint8_t(k | front(i, shown, back)); s.colours[i] = c;
     }
     // Under the life bars and the clock the scenery goes on down its column (above and below each meet halfway): taken from
-    // the left, a whole bar was sky and the Shrine's columns had a lit edge around it.
+    // the left, a whole bar was sky and a column under it had a lit edge.
     const auto known = [&](int x, int y) { return y >= 0 && y < int(p.height) && p.mask[size_t(y) * p.width + size_t(x)]; };
     for (int x = 0; x < int(p.width); ++x) for (int y = 0; y < kHudRows; ++y) {
         if (known(x, y)) continue;
@@ -498,6 +454,5 @@ inline void Apply(const Frame& f, const Planes& p, Work& w) {
     if (f.gpu) { w.dressing.rain = {}; Hand(f, p, w); return; }
     w.dressing = {};
     if (f.arena == mk5look::Arena::pitfloor) PitFloor(f, p, w);
-    else if (f.arena == mk5look::Arena::tym) Might(f, p, w);
 }
 }  // namespace mk5art

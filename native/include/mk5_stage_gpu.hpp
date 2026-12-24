@@ -22,7 +22,7 @@
 // its picture, the arcade's own scenery shows. Linux and macOS: the same passes in mk5_window_sdl.cpp (paint_stage), their shaders built by
 // tools/window/shaders.py from these texts.
 namespace mk5stagegpu {
-inline constexpr unsigned kWide=534,kHeight=254,kStages=19;   // 1..6 MK1's, mk5select::kArena, then mk5stage::kStages2 + mk2art::Stage
+inline constexpr unsigned kWide=534,kHeight=254,kStages=19;   // 1..7 MK1's, mk5select::kArena, then mk5stage::kStages2 + mk2art::Stage
 // A stage: its shader and what each mk5art::Kind is to it, a nibble a kind: 0 sky, 1 far, 2 trees, 3 temple, 4 floor,
 // 5 flags, 6 cloud, 7 moon, 8 and 9 its own two, 10 solid. nullptr: none.
 // art: the size of the picture it is painted from (LoadArt), 0: none; without the file the stage stays the arcade's.
@@ -32,8 +32,8 @@ constexpr uint64_t Slots(std::initializer_list<std::pair<unsigned,unsigned>> lis
 constexpr uint64_t kLayers=Slots({{1,0},{2,1},{3,2},{4,3},{5,4},{6,5},{7,6},{8,7},{9,8},{10,9}});   // MK2's kinds are the slots, plus one (mk2art::Layer)
 inline constexpr Stage kStage[kStages+1]={{},{kCourtyardPlate,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{2432,1328}},{kPalacePlate,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,.86f},{4688,1952}},
     {kPit,Slots({{1,0},{2,1},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThronePlate,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f},{4032,1616}},
-    {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f}},
-    {},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}}};
+    {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrinePlate,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f},{5248,2160}},
+    {kMightPlate,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1},{2160,1040}},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}}};
 // The pictures some of MK1's stages are painted from, made on this machine and kept out of the repository: <folder>/<arena>.art,
 // the folder in MK1_STAGE_ART: "TUSA", width, height and 0 (32-bit words), then the rows, RGBA, colour times cover.
 struct Art{unsigned width=0,height=0;std::vector<uint8_t> rgba;explicit operator bool()const{return !rgba.empty();}};
