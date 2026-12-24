@@ -22,12 +22,8 @@ float fighter(int s,float2 p){return (p.x<0)==(s==0)?tF.SampleLevel(S,Q(p),1).a:
 bool on(int s){return s?cur.w>0:cur.z>0;}
 float2 vor(float2 p){float2 i=floor(p),f=p-i;float a=9,b=9,id=0;[loop]for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){float2 g=float2(x,y),r=g+h22(i+g)*.8+.1-f;float d=dot(r,r);if(d<a){b=a;a=d;id=h21(i+g+5);}else if(d<b)b=d;}return float2(sqrt(b)-sqrt(a),id);}
 #define FL .852                                    // the floor's line
-#define TX (hw>.8?.752:.612)                       // the torches
-static const float TY=.405;
-#define FIRE rgb(255,150,72)
 #define SEAM .806                                  // where the wide picture's corner pillars start
 static const float2 MED=float2(.527,.146);static const float MR=.114;   // the medals
-float fk(int i){return .86+.28*vn(float2(tim*4+i*9.1,i*3.3));}
 float crack(float2 p,float s,float seed,float gate){float2 w=float2(fbm(p*7+seed,4),fbm(p*7+seed+31,4))-.5;float2 v=vor(p*s+w*1.15+seed);float g=sm(gate,gate+.16,fbm(p*2.3+seed*3.1,3));return (1-sm(0,.012+.020*g,v.x))*g;}
 float seg(float2 p,float2 a,float2 b){float2 q=p-a,d=b-a;return length(q-d*sat(dot(q,d)/dot(d,d)));}
 // An old sign, no alphabet's: strokes on a lattice of three by four, and a bow
@@ -67,17 +63,8 @@ bool ground(float2 p){return p.y>FL&&!(abs(p.x)<.4062&&p.y<.976);}
 )HLSL"
     R"HLSL(#define KEY rgb(222,216,206)*.86
 #define AMB rgb(118,122,136)*.30
-float3 flame(float2 p,int i){float2 q=(p-float2(i?TX:-TX,TY-.006))/float2(.034,.138);float y=-q.y;if(y<-.08||y>1.25||abs(q.x)>1.7)return 0;
-    float bend=(fbm(float2(y*2.6-tim*1.6,i*7+1),4)-.5)*1.5*sat(y+.1);float n=fbm(float2(q.x*2.4+i*5,y*4.2-tim*2.4),5),n2=fbm(float2(q.x*6+i*3,y*9-tim*4.2),4);float w=.42*(1-y)+.10;float x=abs(q.x-bend);
-    float d=w*2.1*sm(-.06,.10,y)-x+(n-.5)*1.25*(.35+y)+(n2-.5)*.45-pow(sat(y),2.2)*.55;float k=sm(0,.62,d),core=sm(.35,1.05,d)*(1-.6*y);return (rgb(255,70,14)*2.4*k+rgb(255,150,46)*3.*k*k+rgb(255,226,150)*4.*core)*fk(i);}
-// an iron basket on an arm from the wall
-float3 torch(float2 p,float3 c){[unroll]for(int i=0;i<2;++i){float2 q=p-float2(i?TX:-TX,TY);float ax=abs(q.x),y=q.y;if(ax>.06||y<-.045||y>.205)continue;
-    float w=y<.030?.0275-.012*sm(-.02,.03,y):y<.050?.0155-.45*(y-.030):y<.185?.0066-.016*(y-.050):0;float d=max(ax-w,max(.004-y,y-.185));
-    [unroll]for(int b=0;b<3;++b){float yy=b==0?-.022:b==1?-.004:.012;float ww=b==0?.0300:b==1?.0290:.0262;d=min(d,box(q-float2(0,yy),float2(ww,.0024)));}
-    float bars=max(abs(abs(fmod(ax+.0052,.0118)-.0059))-.0015,max(-y-.034+.010*sat(ax/.03),y-.012));bars=max(bars,ax-.0290);d=min(d,bars);
-    d=min(d,box(q-float2(0,.034),float2(.0170,.0032)));d=min(d,box(q-float2(0,.104),float2(.0135,.0062)));d=min(d,length(q-float2(0,.190))-.0082);
-    float nx=clamp(q.x/max(w,.006),-1,1);float nz=sqrt(1-nx*nx*.9);
-    c*=1-.70*exp(-pow(max(ax-w,0)/.014,2))*step(0,y)*step(y,.196);float3 k=rgb(50,43,40)*(.5+.8*fbm(p*190,3));float3 L=AMB*1.4+FIRE*2.7*fk(i)*exp(-max(y,0)/.055)*(.22+.78*nz);c=lerp(c,k*L*2+FIRE*.40*pow(nz,14)*exp(-max(y,0)/.10),aa(d));}return c;}
+#define WARM rgb(255,176,112)
+// torches: MK1's, none here
 struct Baked{float4 still:SV_Target0;float4 torches:SV_Target1;float4 stone:SV_Target2;};
 Baked Bake(float4 sp:SV_Position){float2 p=P(sp.xy);float4 g=tA.SampleLevel(S,Q(p),0);float h=g.a;float3 a=g.rgb;bool fl=ground(p);float e=1/res.y;float ax=abs(p.x);
     float2 G=float2(hh(p+float2(e,0),0)-hh(p-float2(e,0),0),hh(p+float2(0,e),0)-hh(p-float2(0,e),0))/(2*e);float e2=3.*e;float2 G2=float2(hh(p+float2(e2,0),1.6)-hh(p-float2(e2,0),1.6),hh(p+float2(0,e2),1.6)-hh(p-float2(0,e2),1.6))/(2*e2);float2 D=clamp(G*.60+G2*.80,-3.5,3.5);bool line_=ax>.4062&&abs(p.y-FL)<e2*2;if(line_)D=0;
@@ -85,25 +72,22 @@ Baked Bake(float4 sp:SV_Position){float2 p=P(sp.xy);float4 g=tA.SampleLevel(S,Q(
     float bronze=!fl?sm(1.035,1.0,length(medal(p))):0;
     float jit=h21(sp.xy);float3 l=normalize(float3(-.30*sign(p.x)*sat(ax*6),-.80,.52));l=normalize(float3(-.34,-.76,.55));float sh=shade(p,h,l,.060,jit);
     float top=exp(-pow(max(length((p-float2(0,.20))*float2(.72,.62))-.12,0)/.46,2));   // a soft light from above the grid
-    float3 L=AMB*(.62+.38*N.z-.25*N.y)+KEY*sat(dot(N,l))*sh*(.30+.85*top)*(fl?.62:1);float3 sp3=0;float2 torches[2];float m=1;
-    [unroll]for(int i=0;i<2;++i){float3 T=float3((i?TX:-TX)-p.x,TY-.060-p.y,.125-(!fl?h:-.02));if(fl)T=float3((i?TX:-TX)-p.x,-(FL-TY)*.85,.26-(p.y-FL)*1.6);float d=length(T);float3 t=T/d;float s=fl?1:shade(p,h,t,min(d*.5,.07),jit);float w=(fl?1.7:3.3)/(1+pow(d/(fl?.26:.118),2.5));float3 H=normalize(t+float3(0,0,1));torches[i]=w*s*float2(sat(dot(N,t)*.92+.08)*2.1,pow(sat(dot(N,H)),bronze>.5?26:18)*(bronze>.5?.30:.05));}
+    float3 L=AMB*(.62+.38*N.z-.25*N.y)+KEY*sat(dot(N,l))*sh*(.30+.85*top)*(fl?.62:1);float3 sp3=0;float m=1;
+    // a steady warm light down each side, from above the picture
+    [unroll]for(int i=0;i<2;++i){float3 T=float3((i?.62:-.62)-p.x,(fl?-.45:-.16)-p.y,fl?.55:.30-h);float d=length(T);float3 t=T/d;float s=fl?1:shade(p,h,t,.07,jit);float w=(fl?.75:1.35)/(1+pow(d/(fl?.95:.36),2.8));float3 H=normalize(t+float3(0,0,1));L+=WARM*w*s*sat(dot(N,t)*.92+.08);sp3+=WARM*w*s*pow(sat(dot(N,H)),bronze>.5?26:18)*(bronze>.5?.22:.03);}
     sp3+=KEY*sh*pow(sat(dot(N,normalize(l+float3(0,0,1)))),bronze>.5?22:24)*(bronze>.5?rgb(220,160,104)*.42:.026);
     if(!fl){if(ax>.4062)m*=1-.70*exp(-(FL-p.y)/.030)-.18*exp(-(FL-p.y)/.012);float2 q=p-float2(0,.527559);float o=box(q-float2(.006,.012),float2(.4062,.448));if(box(q,float2(.4062,.448))>0)m*=1-.66*exp(-max(o,0)/.016);m*=lerp(1,.55,sm(.05,.0,p.y));if(ax>.55)m*=1-.55*exp(-max(SEAM-ax,0)/.022)*step(ax,SEAM);}
     else{m*=lerp(.28,1,sm(0,.045,p.y-FL));float o=ax-.4062;m*=o>0?1-.62*exp(-o/.030):.40+.6*sm(.0,.02,p.y-.976);}
-    Baked o_;o_.still=float4((a*L*2.1+sp3)*m,1);o_.torches=float4(torches[0],torches[1])*m;o_.stone=float4(a,1);return o_;}
+    Baked o_;o_.still=float4((a*L*2.1+sp3)*m,1);o_.torches=0;o_.stone=float4(a,1);return o_;}
 )HLSL"
-    R"HLSL(float4 Floor(float4 sp:SV_Position):SV_Target{float2 p=P(sp.xy),q0=sp.xy/res;bool fl=ground(p);float3 a=tI.SampleLevel(S,q0,0).rgb,c=tG.SampleLevel(S,q0,0).rgb;float4 lamps=tH.SampleLevel(S,q0,0);
-    c+=FIRE*(fk(0)*(a*lamps.x+lamps.y)+fk(1)*(a*lamps.z+lamps.w));
+    R"HLSL(float4 Floor(float4 sp:SV_Position):SV_Target{float2 p=P(sp.xy),q0=sp.xy/res;bool fl=ground(p);float3 a=tI.SampleLevel(S,q0,0).rgb,c=tG.SampleLevel(S,q0,0).rgb;
     c+=a*curslight(p,.020)*3.*(fl?0:1);if(fl){if(cur.z>0)c+=a*C1*.7*pulse()*exp(-pow((p.x-at(cur.x).x)/.20,2))*(at(cur.x).y>.7?1:.12);if(cur.w>0)c+=a*C2*.7*pulse()*exp(-pow((p.x-at(cur.y).x)/.20,2))*(at(cur.y).y>.7?1:.12);}
     int id;float cd=cell(p,id);if(cd<0)c=lin(port(id,p))*.42;
     [unroll]for(int q=0;q<2;++q)if(on(q)){float x=q?FX:-FX;float2 d2=(p-float2(x,FEET-.004))/float2(.095,.013);if(fl)c*=1-.82*exp(-dot(d2,d2));float2 d3=(p-float2(x+(q?-.05:.05),FEET-.020))/float2(.16,.026);if(fl)c*=1-.50*exp(-dot(d3,d3));if(!fl&&cd>.016){float f=0;[loop]for(int j2=0;j2<5;++j2)f+=fighter(q,p-float2((q?-1:1)*(.026+.005*j2),.010+.004*j2));c*=1-.50*f/5;}}
-    // smoke low over the floor, lit by the fire
-    {float s=fbm(float2(p.x*2.6-tim*.035,p.y*6.5+tim*.02),5);float v=exp(-pow((p.y-.80)/.15,2))*sm(.42,.78,s);float2 g=float2(length(p-float2(-TX,TY)),length(p-float2(TX,TY)));c+=(rgb(96,92,92)*.20+FIRE*.16*(exp(-g.x/.32)+exp(-g.y/.32)))*v*(cd<.016?0:1);}
+    // smoke low over the floor
+    {float s=fbm(float2(p.x*2.6-tim*.035,p.y*6.5+tim*.02),5);float v=exp(-pow((p.y-.80)/.15,2))*sm(.42,.78,s);c+=rgb(104,94,86)*.22*v*(cd<.016?0:1);}
     float3 k=curs(p,id);
-    c=torch(p,c);c+=flame(p,0)+flame(p,1);[unroll]for(int j3=0;j3<2;++j3)c+=FIRE*.13*fk(j3)*exp(-length(p-float2(j3?TX:-TX,TY-.06))/.062);
     if(any(k>0)){float r=abs(cd-.0050)-.0042;c=lerp(c,k*2.6*pulse()+k*.0,aa(r));c+=k*1.6*exp(-max(r,0)/.0042)*pulse()*(cd>0?1:.0);c+=rgb(190,255,170)*(k.g>k.r?1:0)*1.0*pulse()*aa(abs(cd-.0050)-.0012)+rgb(255,190,170)*(k.r>k.g?1:0)*1.0*pulse()*aa(abs(cd-.0050)-.0012);}
-    [unroll]for(int e=0;e<2;++e){float s=e?19.:34.;float2 u=p*s+float2(sin(tim*.7+p.y*7+e*3)*.55,tim*(e?.9:1.5));float2 fi=floor(u),r=h22(fi+e*57);float near=e?.055*sm(.42,.55,abs(p.x)):.24*exp(-pow((abs(p.x)-TX)/.10,2));
-        if(r.x<near){float2 o=frac(u)-.2-.6*r.yx;float d=length(o*float2(1,.62))/s;c+=rgb(255,128,40)*7*sat(1-d/.0017)*sm(.0,.25,p.y)*(.5+.5*sin(tim*3+r.y*40));}}
     return float4(max(c,0),1);}
 float4 Post(float4 sp:SV_Position):SV_Target{float2 u=sp.xy/res,p=P(sp.xy);float3 c=tB.SampleLevel(S,u,0).rgb;float3 b=0;float w=0;[loop]for(int i=2;i<8;++i){float k=pow(.72,i-2);float2 o=exp2(i)/res*.5;b+=k*.25*(tB.SampleLevel(S,u+o,i).rgb+tB.SampleLevel(S,u-o,i).rgb+tB.SampleLevel(S,u+float2(o.x,-o.y),i).rgb+tB.SampleLevel(S,u+float2(-o.x,o.y),i).rgb);w+=k;}b/=w;
     float hot=max(c.r,max(c.g,c.b));c=lerp(c,b,.10);float2 v=u-.5;c*=1-dot(v,v)*.95;c=pow(aces(c*1.12),1/2.2);
