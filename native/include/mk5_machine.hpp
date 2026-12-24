@@ -50,6 +50,7 @@ struct DswRead16 {
 };
 // IN0|IN1<<16 and IN2|DSW<<16 as the CPU reads them at 01600000h/01600020h.
 struct BootDiInputs {uint32_t in01,in2_dsw;};
+inline bool operator==(const BootDiInputs& a,const BootDiInputs& b){return a.in01==b.in01 && a.in2_dsw==b.in2_dsw;}
 struct BootDiState {std::array<uint16_t,1024> shiftreg{};uint64_t completed_handlers=0;};
 struct BootDiInstruction {uint32_t source_pc,next_pc;uint64_t cycles;};
 // Raw CMOS snapshot file: exactly 16384 bytes, 8192 little-endian words.

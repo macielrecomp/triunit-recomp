@@ -52,6 +52,7 @@ void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigne
     else std::swap(impl->fighters,fighters);
     std::swap(impl->draws,draws);
 }
+void Mk5Window::Keep(const mk5draw::Frame&){}
 void Mk5Window::Frontier(uint32_t){if(impl->closed)throw std::runtime_error("frontier submitted after window close");}
 // MK2_TEST_STATE="save@N,load@M": F5/F7 as the real window queues them, once the host sampled the input N (M) times.
 std::vector<Mk5Window::StateRequest> Mk5Window::TakeStateRequests(){

@@ -166,7 +166,9 @@ Result Exercise(const VerifiedMk5Program& p,const std::filesystem::path& root,co
 uint64_t RunAhead(const VerifiedMk5Program& p,const std::filesystem::path& root,const std::vector<uint16_t>& cmos,const VerifiedMk5GlyphBank& g,
                   const Inputs& tape,const std::filesystem::path& tracks,bool wide){
     struct Shown {std::vector<uint32_t> pixels;std::string layers;std::vector<uint8_t> emissive;};
-    Recording r;std::vector<Shown> real;uint64_t first=0,start=0;
+    Recording r;std::vector<Shown> real;uint64_t first=0,start=0;std::vector<int16_t> heard;
+    const auto flat=[](const Recording& of){std::vector<int16_t> all;for(const auto& block:of.pcm)all.insert(all.end(),block.begin(),block.end());return all;};
+    r.mode=Recording::Mode::record;
     const auto widen=[&](Session& s){if(wide){s.runner->EnableWide();s.screen->EnableWidePresentation(s.runner->Video());}};
     const auto shown=[](const Session& s){return Shown{s.screen->pixels(),Layers(*s.screen),s.screen->emissive()};};
     {
@@ -176,7 +178,19 @@ uint64_t RunAhead(const VerifiedMk5Program& p,const std::filesystem::path& root,
             a.UntilFrame(a.screen->frames()+1);real.push_back(shown(a));
             if(!first && !real.back().emissive.empty())first=a.screen->frames();
         }
-        check(real.size()==first+3-start,"a call completed two frames");
+        check(real.size()==first+3-start,"a call completed two frames");heard=flat(r);r.mode=Recording::Mode::off;
+    }
+    {   // the controls did not change: the frame ahead stays, with its sound, as the real one; every third frame is undone
+        Recording kept;kept.mode=Recording::Mode::record;Session b(p,root,cmos,g,tape,kept,&tracks);widen(b);b.UntilFrame(first-8);
+        mk2::state::Snapshot ahead;const auto fields=[&](auto& a){a(*b.runner,*b.screen,b.audio,b.gain);};
+        while(b.screen->frames()<first+3){
+            const auto now=b.screen->frames();ahead.Save(fields);mk5audio::SetGameAudioSpeculative(true);b.UntilFrame(now+1);
+            if(now%3)mk5audio::KeepGameAudioAhead();
+            else{ahead.Load(fields);mk5audio::SetGameAudioSpeculative(false);b.UntilFrame(now+1);}
+            const auto& e=real.at(size_t(now-start));const auto s=shown(b);
+            check(s.pixels==e.pixels && s.layers==e.layers && s.emissive==e.emissive,"a frame ahead that stayed is not the real one");
+        }
+        check(!heard.empty() && flat(kept)==heard,"a frame ahead that stayed changed the sound");
     }
     for(const bool file:{false,true})for(const unsigned phase:{0u,10u,20u}){
         Session b(p,root,cmos,g,tape,r,&tracks);widen(b);b.UntilFrame(first-2);b.in.instruction_budget=1000;

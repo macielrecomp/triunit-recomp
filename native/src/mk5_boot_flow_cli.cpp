@@ -293,6 +293,10 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     // Run-ahead (F6): each real frame is held; the frame after it, run from a snapshot, is shown, then undone.
                     const bool run_ahead=prepared_window&&prepared_window->RunAhead()&&host.audio&&host.gain&&screen;
                     mk2::state::Snapshot ahead;
+                    ahead.copy=[](void* to,const void* from,size_t size){   // 17 MB each way: the big blocks on several threads
+                        constexpr size_t kPart=size_t(1)<<17;const auto part=[&](unsigned k){const size_t at=k*kPart;std::memcpy(static_cast<uint8_t*>(to)+at,static_cast<const uint8_t*>(from)+at,std::min(kPart,size-at));};
+                        if(size<2*kPart)std::memcpy(to,from,size);else mk5stage::ForRows(unsigned((size+kPart-1)/kPart),part,1);
+                    };
                     // Training mode (F8): the window draws the inputs and the boxes the strike check tests (mk5_hitbox.hpp).
                     mk5hitbox::enabled=prepared_window&&prepared_window->Training();
                     const auto boxes=[&]{mk5hitbox::Capture(mk5hitbox::kMk1,m.ram);return mk5hitbox::Take();};
@@ -307,11 +311,25 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                         }else window->Present(screen->pixels(),screen->width(),screen->height(),
                                               screen->backdrop_pixels(),screen->fighter_frame(),boxes(),{},screen->emissive());
                     };
+                    const auto tally=[&](const TaskBodyResult& r){++main_calls;main_cycles+=r.reference_cycles;main_instructions+=r.instruction_count;main_yields+=r.yields;main_loops+=r.main_loops;};
+                    // The frame ahead that was shown and not yet undone (ahead_pending): its calls and the controls it ended with.
+                    const auto ahead_fields=[&](auto& a){a(runner,*screen,*host.audio,*host.gain);};
+                    bool ahead_pending=false;std::vector<TaskBodyResult> ahead_calls;auto ahead_di=o.body.active_di;
+                    const auto undo_ahead=[&]{
+                        if(!ahead_pending)return;
+                        ahead_pending=false;runner.CompactDiagnostics();mk5audio::TrimGameAudioDiagnostics();
+                        ahead.Load(ahead_fields);mk5audio::SetGameAudioSpeculative(false);
+                    };
                     const uint64_t call_limit=o.visual?(o.window_frames?20000ull+uint64_t(o.window_frames)*16:uint64_t(-1)):o.main_slices;
                     for(uint64_t call=0;call<call_limit;++call){
                         if(o.visual && !window && call>=20000){window_stop="window-start-budget";break;}
                         if(window){window->Mark(Mk5Window::kOther);if(!window->Pump()){window_stop="window-closed";break;}o.body.active_di=window->Inputs(*active_base);window->Mark(Mk5Window::kInput);}
-                        main=runner.ContinueMain(o.body,o.main_di_limit);main_executed=true;++main_calls;main_cycles+=main.reference_cycles;main_instructions+=main.instruction_count;main_yields+=main.yields;main_loops+=main.main_loops;
+                        // The frame ahead already is this real frame when the controls are still the ones it ended with: it stays, its
+                        // sound is let out, and nothing runs twice. Otherwise it is undone and the frame runs with the new ones.
+                        if(ahead_pending && window && o.body.active_di==ahead_di){
+                            ahead_pending=false;mk5audio::KeepGameAudioAhead();
+                            for(const auto& r:ahead_calls){tally(r);main=r;}
+                        }else{undo_ahead();main=runner.ContinueMain(o.body,o.main_di_limit);main_executed=true;tally(main);}
                         if(window)window->Mark(Mk5Window::kGame);
                         if(o.visual && main.stop==TaskBodyStop::DecompressorComplete){window=std::move(prepared_window);window->TakeStateRequests();/* drop keys pressed while loading */o.body.stop_after_decompression=false;o.body.instruction_budget=10000;shown_frame=screen->frames();continue;}
                         if(window && screen->frames()>shown_frame){
@@ -338,24 +356,24 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                             if(boundary)for(const auto request:window->TakeStateRequests())state_request(request);
                             if(run_ahead && window->RunAhead() && boundary && screen->frames()>shown_frame){
                                 // The next frame with the same live inputs: shown, never heard, then undone at a boundary.
-                                const auto fields=[&](auto& a){a(runner,*screen,*host.audio,*host.gain);};
                                 const auto real=screen->frames();const auto inputs=o.body.active_di;bool closed=false;
-                                ahead.Save(fields);mk5audio::SetGameAudioSpeculative(true);mk5hitbox::strikes.clear();   // the shown frame's own
+                                ahead.Save(ahead_fields);mk5audio::SetGameAudioSpeculative(true);mk5hitbox::strikes.clear();   // the shown frame's own
+                                ahead_pending=true;ahead_calls.clear();
                                 while(screen->frames()==real){
                                     if(!window->Pump()){closed=true;break;}
-                                    o.body.active_di=window->Inputs(*active_base);
-                                    const auto next=runner.ContinueMain(o.body,o.main_di_limit);
-                                    if(next.stop!=TaskBodyStop::Budget && next.stop!=TaskBodyStop::DiLimit)break; // the real run meets it
+                                    o.body.active_di=ahead_di=window->Inputs(*active_base);
+                                    ahead_calls.push_back(runner.ContinueMain(o.body,o.main_di_limit));const auto stop=ahead_calls.back().stop;
+                                    if(stop!=TaskBodyStop::Budget && stop!=TaskBodyStop::DiLimit)break; // the real run meets it
                                 }
-                                if(!closed && screen->frames()>real)present();
-                                runner.CompactDiagnostics();mk5audio::TrimGameAudioDiagnostics();
-                                ahead.Load(fields);mk5audio::SetGameAudioSpeculative(false);o.body.active_di=inputs;
-                                shown_frame=real;
+                                const bool whole=!closed && screen->frames()>real;
+                                if(whole)present();else undo_ahead();
+                                o.body.active_di=inputs;shown_frame=real;
                                 if(closed){window_stop="window-closed";break;}
                                 if(o.window_frames && window->frames()>=o.window_frames){window_stop="window-frame-limit";break;}
                             }}
                         if(main.stop!=TaskBodyStop::Budget && !(o.decompressor && main.stop==TaskBodyStop::DiLimit))break;
                     }
+                    undo_ahead();
                     switch(main.stop){
                         case TaskBodyStop::DecompressorComplete:stop="decompressor-complete";break;
                         case TaskBodyStop::DiLimit:stop="main-di-limit";break;

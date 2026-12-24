@@ -6,6 +6,7 @@
 // On with TRIUNIT_DRAW_RECORD set when the wide layer is enabled (mk5_wide.hpp), off by default.
 // The three boards' DMA (MK1, MK2, MK3) is MAME's dma_draw: Decode reads a draw's art from its key alone and Place puts
 // it where the record says, so a frame rebuilt from the record proves the record whole.
+#include <type_traits>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -183,6 +184,14 @@ struct Book {
     // The sampler's, not the record's: while a frame is sampled (logging), the draw each reused slot held (Frame::Resolve).
     mutable std::vector<std::pair<uint32_t, Draw>> replaced; mutable bool logging = false;
     bool On() const { return !vram.empty(); }
+    // A copy whose big lists go through copy(to, from, bytes): run-ahead makes one every frame.
+    template <class Copy> void CopyTo(Book& to, Copy&& copy) const {
+        static_assert(std::is_trivially_copyable_v<Draw>);
+        const auto list = [&](const auto& from, auto& into) { into.resize(from.size()); if (!from.empty()) copy(into.data(), from.data(), from.size() * sizeof from[0]); };
+        list(slots, to.slots); list(orders, to.orders); list(shadows, to.shadows); list(free, to.free);
+        list(layer, to.layer); list(vram, to.vram); list(layer_under, to.layer_under); list(vram_under, to.vram_under);
+        to.frame = frame; to.order = order; to.live = live; to.phases = phases; to.replaced = replaced; to.logging = logging; to.swept = swept;
+    }
     void Enable(size_t layer_size, size_t vram_size) {
         *this = Book{}; layer.assign(layer_size, kUnknown); vram.assign(vram_size, kUnknown);
         layer_under.assign(layer_size, kUnknown); vram_under.assign(vram_size, kUnknown);

@@ -483,7 +483,7 @@ struct Mk5Window::Impl {
     ComPtr<ID3D12Resource> texture,upload_buffer,readback;
     ComPtr<ID3D12Resource> stage_texture,stage_upload;
     // The stages painted on the GPU (mk5_stage_gpu.hpp): MK1's Remastered frames, not while the picture is validated against the CPU's (MK1_STAGE_GPU=1 there: the tests').
-    std::unique_ptr<mk5stagegpu::Pipeline> stage_gpu;bool stage_gpu_wanted=false,stage_gpu_shown=false,stage_gpu_guarded=true;mk5stagegpu::Ladder stage_ladder;std::wstring stage_shot;std::atomic<unsigned> stage_gpu_us{0};std::atomic<float> stage_gpu_rung{1};   // MK1_STAGE_SHOT=<file>: each frame as shown: width, height, 32-bit rows (diagnostics)
+    std::unique_ptr<mk5stagegpu::Pipeline> stage_gpu;bool stage_gpu_wanted=false,stage_gpu_shown=false,stage_gpu_guarded=true;mk5stagegpu::Ladder stage_ladder;std::wstring stage_shot;std::atomic<unsigned> stage_gpu_us{0},stage_painted{0};std::atomic<float> stage_gpu_rung{1};   // MK1_STAGE_SHOT=<file>: each frame as shown: width, height, 32-bit rows (diagnostics)
     std::array<ComPtr<ID3D12Resource>,2> prefiltered;
     ComPtr<ID3D12Resource> bezel_texture,bezel_upload;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT bezel_upload_layout{};
@@ -1298,7 +1298,7 @@ struct Mk5Window::Impl {
         const unsigned w=staged.width,h=staged.height;
         fighters_scaled=staged.actors;
         scenery_scaled=staged.scenery;
-        stage_gpu_shown=staged.painted;
+        stage_gpu_shown=staged.painted;stage_painted=stage_gpu_shown?staged.fighters.dressing.stage.arena:0;
         stage_scaled=stage_gpu_shown || scenery_scaled || fighters_scaled || !staged.scaled.empty();   // F5: a screen's pictures over its pixels repeated
         // The native filter chain uses the reconstructed base to avoid drawing a second actor edge.
         const auto& image=fighters_scaled?staged.fighters.underlay:staged.pixels;
@@ -2272,7 +2272,7 @@ std::string Mk5Window::presentation_json(bool live)const{
     std::lock_guard<std::mutex> lock(impl->stats_mutex);
     std::ostringstream s;s<<"{\"renderer\":\"D3D12-DXGI-flip\",\"vsync\":"<<((impl->sync_mode==0||!impl->tearing||impl->exclusive)?"true":"false")<<",\"sync_requested\":"<<impl->sync_mode<<",\"tearing_supported\":"<<(impl->tearing?"true":"false")<<",\"vrr_driver_monitor_verified\":false,\"fullscreen_start\":"<<(impl->fullscreen?"true":"false")<<",\"bezel\":"<<(impl->bezel?"true":"false")<<",\"color_mode\":"<<impl->color_mode<<",\"brightness\":"<<impl->brightness<<",\"gamepads_connected\":"<<impl->controller_count<<",\"gamepad_poll_ms\":4,\"native_frame_ms\":18.27925,\"high_refresh\":"<<(impl->high_refresh?"true":"false")<<",\"run_ahead\":\""<<(!impl->controls.runAhead?"off":impl->ahead_stopped?"stopped":"on")<<"\""<<",\"fighters_8x_guard\":\""<<(!impl->large_store?std::string("off"):std::array<const char*,4>{"on","testing@","stopped@","restored@"}[impl->guard]+(impl->guard?std::to_string(impl->guard_at):std::string()))<<"\""<<",\"audio_reserve_percent\":"<<mk5audio::output_reserve_percent.load()<<",\"repeated_frames\":"<<impl->repeats<<",\"producer_intervals\":"<<impl->producer_timing.json()<<",\"producer_work_ms\":"<<impl->work_timing.json()<<",\"late_frames\":"<<impl->late_frames<<",\"present_call_intervals\":"<<impl->display_timing.json()<<",\"ui_thread_isolated\":true,\"exclusive\":"<<(impl->exclusive?"true":"false")
       <<",\"submitted_frames\":"<<impl->frames<<",\"displayed_frames\":"<<impl->displayed<<",\"coalesced_host_frames\":"<<impl->coalesced
-      <<",\"stage_gpu_us\":"<<impl->stage_gpu_us<<",\"stage_gpu_scale\":"<<impl->stage_gpu_rung<<",\"stage_gpu_slow\":"<<int(mk5stage::gpu_slow)<<",\"frame_queue_limit\":"<<impl->frame_queue_limit
+      <<",\"stage_gpu_us\":"<<impl->stage_gpu_us<<",\"stage_gpu_scale\":"<<impl->stage_gpu_rung<<",\"stages_ready\":"<<mk5stage::gpu_stages<<",\"stage_painted\":"<<impl->stage_painted<<",\"stage_gpu_slow\":"<<int(mk5stage::gpu_slow)<<",\"frame_queue_limit\":"<<impl->frame_queue_limit
       <<",\"frame_preparation_ms\":"<<impl->prepare_timing.json()
       <<",\"mode_transitions\":"<<impl->toggles<<",\"mode_errors\":"<<impl->mode_errors<<",\"last_mode_hresult\":"<<impl->last_mode_error
       <<",\"occluded_present_attempts\":"<<impl->occluded_presents<<",\"last_present_hresult\":"<<impl->last_present_result<<",\"max_present_ms\":"<<impl->max_present_ms

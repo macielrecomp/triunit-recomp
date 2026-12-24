@@ -29,10 +29,10 @@ uint32_t ram_pointer(const Mk5MemoryBuffers& memory,uint32_t bit){
 // A non-stream DMA command over registers r (r[1] the command): its size, scale and source; false outside the supported
 // modes (skip compression, more than 1048576 output samples, a source beyond the graphics ROMs).
 struct DmaShape {unsigned width,height,bpp,xstep,ystep;uint32_t source;bool fill;};
-// A look's art (mk5_look.hpp) drawn unscaled: its box on its page (only: the one kind kept, -1 every kind).
-void LookBox(const std::array<uint16_t,18>& r,const DmaShape& d,mk5look::Boxes& boxes,int only=-1){
+// A look's art (mk5_look.hpp) drawn unscaled: its box on its page.
+void LookBox(const std::array<uint16_t,18>& r,const DmaShape& d,mk5look::Boxes& boxes){
     if(d.fill || d.xstep!=256 || d.ystep!=256)return;
-    const int kind=mk5look::FindArt(d.source,d.width,d.height);if(kind<0 || (only>=0 && kind!=only))return;
+    const int kind=mk5look::FindArt(d.source,d.width,d.height);if(kind<0)return;
     const auto [left,top]=mk5draw::ArtCorner(r[1],r[4],r[5],mk5draw::Art{d.source,0,uint16_t(d.width),uint16_t(d.height),0},r[0]);
     const mk5look::Box box{int16_t(left),uint16_t(top),uint16_t(d.width),uint16_t(d.height),uint8_t(kind),(r[1]&16)!=0,(r[1]&32)!=0};
     auto& page=boxes[(box.top>>8)&1];
@@ -426,7 +426,8 @@ void Mk5LiveVideo::WideRing(const WideEntry& e,std::vector<WideEntry>& to){
     for(const int move:{-part->length,part->length}){
         const int at=x+move;
         if(at<-256 || at>=768 || hi+move+mk5wide::kExtra<=0 || lo+move+mk5wide::kExtra>=mk5wide::kLayerWidth)continue;
-        auto copy=e;copy.object=0;copy.regs[4]=uint16_t((e.regs[4]&~0x3ffu)|(unsigned(at)&0x3ffu));to.push_back(copy);++wide_ring;
+        auto copy=e;copy.object=e.fixed?mk5widescreen::kRingCopy:0;if(copy.regs[1]&64)copy.regs[0]=0;   // whole: the game cut the part at the shadow's edge, not the copy
+        copy.regs[4]=uint16_t((e.regs[4]&~0x3ffu)|(unsigned(at)&0x3ffu));to.push_back(copy);++wide_ring;
     }
 }
 void Mk5LiveVideo::WideStage(const WideEntry& e){wide_staged.push_back(e);}
@@ -498,7 +499,6 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     const auto [lo,hi]=mk5wide::Span(r[4],r[6],r[10],(r[1]&16)!=0);
     r[4]=mk5wide::LayerX(r[4]);
     DmaShape d;if(!Shape(r,gfx,d))return;
-    if(!backdrop.empty())LookBox(r,d,look_wide_boxes,mk5look::kChainArt);   // the blood on the chains the layer alone shows
     constexpr int first=mk5wide::kWideMargin,last=first+mk5wide::kVisible;
     const int landing=d.fill?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
     if(landing>=0)Pool(landing,int(r[4])-mk5wide::kExtra+(e.fixed?0:wide.shift),r[5],(r[1]&16)!=0);
@@ -518,7 +518,8 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
             const uint16_t before=wide.pens[dest];layer(dest,pen,e.fixed);if(flat)WideStar(dest,before);if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
     };
     if((wide.whole || unmade) && !e.fixed){r[16]=0;r[17]=mk5wide::kLayerWidth-1;blit();return;}
-    if(lo+mk5wide::kExtra<first){r[16]=0;r[17]=first-1;blit();}
+    const bool ring=unmade&&(e.object==mk5widescreen::kRingCopy||std::any_of(wide_wrap.begin(),wide_wrap.end(),[&](const WideWrapPart& w){return w.object==e.object;}));
+    if(lo+mk5wide::kExtra<first){r[16]=0;r[17]=ring?first+mk5widescreen::kRingLate-1:first-1;blit();}
     if(hi+mk5wide::kExtra>last){r[16]=last;r[17]=mk5wide::kLayerWidth-1;blit();}
     if(e.fixed && hi+mk5wide::kExtra>first && lo+mk5wide::kExtra<last){   // its arcade pixels are the HUD's
         r[16]=first;r[17]=last-1;Blit(r,d,gfx,[&](size_t dest,uint16_t){if(dest<wide.fixed.size())wide.fixed[dest]|=mk5wide::Layer<uint8_t>::kFixed;},mk5wide::kLayerWidth);
@@ -586,7 +587,7 @@ void Mk5LiveVideo::WideFixedBackdrops(){
     for(size_t i=0;i<wide_staged.size()&&wide_staged[i].layer<0;++i){   // behind the world: before the first scenery list's draws
         const auto& e=wide_staged[i];
         const bool scaled=(e.regs[10]&&e.regs[10]!=0x100)||(e.regs[11]&&e.regs[11]!=0x100);
-        if(!e.fixed||!e.object||scaled||std::any_of(wide_wrap.begin(),wide_wrap.end(),[&](const WideWrapPart& w){return w.object==e.object;}))continue;
+        if(!e.fixed||e.object<=mk5widescreen::kRingCopy||scaled||std::any_of(wide_wrap.begin(),wide_wrap.end(),[&](const WideWrapPart& w){return w.object==e.object;}))continue;
         const auto [lo,hi]=mk5wide::Span(e.regs[4],e.regs[6],e.regs[10],(e.regs[1]&16)!=0);
         parts.push_back({lo+mk5wide::kExtra,hi+mk5wide::kExtra,unsigned((e.regs[8]>>8)&0x7f),i});
     }

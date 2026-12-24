@@ -69,6 +69,8 @@ bool Mk5TaskBodyRunner::pre_interrupt(uint32_t pc){
     }
     if(main_mode && video && pc==mk5widescreen::kBuilder){   // a page's build starts (after its clear): the looks' boxes
         const auto at=(mk5widescreen::kPageOrigin-0x01000000)/16+1;video->LookPage(m.ram[at]&0x1ff);}
+    if(main_mode && video && pc==mk5widescreen::kWalkStart)   // the camera moves between the build's start and its walk
+        video->page_views[m.ram[(mk5widescreen::kPageOrigin-0x01000000)/16+1]>>8&1]=video->ReadView();
     if(main_mode && video && video->WideEnabled())wide_pre(pc);
     return false;
 }
@@ -119,6 +121,7 @@ void Mk5TaskBodyRunner::shadow_window(uint32_t pc){
     for(unsigned slot=0;slot<w::kScrollSlots;++slot){
         const uint32_t scroll=w::kScrollFirst+slot*0x20;const auto arcade=ram_scroll(scroll);
         const auto wide=slot==w::kWorldSlot?int32_t(arcade+offset):layer.PlaneScroll(slot,arcade,camera,offset);
+        video->page_views[layer.page].shown[slot]=wide>>16;
         if(wide!=arcade){write(pc,scroll,32,uint32_t(wide));video->WideWhole();}
     }
 }

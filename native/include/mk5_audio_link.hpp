@@ -6,8 +6,10 @@ struct AudioDiagnosticCounts {uint64_t commands=0,events=0,samples=0;};
 AudioDiagnosticCounts GameAudioDiagnosticCounts();
 // Publishes pending samples first. Without a consumer, retains the full history.
 bool TrimGameAudioDiagnostics();
-// Run-ahead (F6): while on, published PCM never reaches the consumer and trims are not counted; the frame is undone.
+// Run-ahead (F6): while on, published PCM is held, not handed over, and trims are not counted. Off drops it (the frame is undone);
+// KeepGameAudioAhead hands it over (the frame stays).
 void SetGameAudioSpeculative(bool on);
+void KeepGameAudioAhead();
 // Exclusive scope for one new live history. It never attaches to a replay log.
 class GameAudioScope {
  WilliamsAudio* board;

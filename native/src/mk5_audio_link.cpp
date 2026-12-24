@@ -2,10 +2,12 @@
 #include "mk5_audio.hpp"
 #include "mk5_audio_output.hpp"
 #include <stdexcept>
+#include <vector>
 namespace mk5audio {
-namespace {thread_local WilliamsAudio* active=nullptr;thread_local AudioConsumer consumer;thread_local size_t consumed=0;thread_local AudioDiagnosticCounts discarded;thread_local bool speculative=false;
-void publish(){if(consumer && active){const auto& pcm=active->Pcm();if(pcm.size()>consumed){const auto& stereo=active->PresentationPcm();if(speculative){}else if(!stereo.empty()){if(stereo.size()!=pcm.size()*2)throw std::logic_error("presentation PCM alignment");consumer(stereo.data()+consumed*2,(pcm.size()-consumed)*2);}else consumer(pcm.data()+consumed,pcm.size()-consumed);consumed=pcm.size();}}}}
-void SetGameAudioSpeculative(bool on){speculative=on;}
+namespace {thread_local WilliamsAudio* active=nullptr;thread_local AudioConsumer consumer;thread_local size_t consumed=0;thread_local AudioDiagnosticCounts discarded;thread_local bool speculative=false;thread_local std::vector<int16_t> held;
+void publish(){if(consumer && active){const auto& pcm=active->Pcm();if(pcm.size()>consumed){const auto& stereo=active->PresentationPcm();const auto give=[](const int16_t* data,size_t count){if(speculative)held.insert(held.end(),data,data+count);else consumer(data,count);};if(!stereo.empty()){if(stereo.size()!=pcm.size()*2)throw std::logic_error("presentation PCM alignment");give(stereo.data()+consumed*2,(pcm.size()-consumed)*2);}else give(pcm.data()+consumed,pcm.size()-consumed);consumed=pcm.size();}}}}
+void SetGameAudioSpeculative(bool on){speculative=on;held.clear();}
+void KeepGameAudioAhead(){speculative=false;if(consumer && !held.empty())consumer(held.data(),held.size());held.clear();}
 namespace {
 void sync_active(uint64_t cycles){if(active){if(cycles>UINT64_MAX/16)throw std::overflow_error("TMS audio time");active->AdvanceMainTo(cycles*16);publish();if(!active->Frontier().empty())throw std::runtime_error("original audio frontier "+active->Frontier());}}
 void write_active(uint64_t cycles,uint16_t value){if(active){if(cycles>UINT64_MAX/16)throw std::overflow_error("TMS audio time");active->TmsInstructionWrite(cycles*16,value);publish();}}

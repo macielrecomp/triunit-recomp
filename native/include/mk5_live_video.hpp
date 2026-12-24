@@ -4,6 +4,7 @@
 #include "mk5_blood_shade.hpp"
 #include "mk5_gore.hpp"
 #include "mk5_wide.hpp"
+#include "mk5_widescreen.hpp"
 #include "mk5_look.hpp"
 #include <algorithm>
 #include <array>
@@ -122,7 +123,9 @@ private:
         a(v.regs,v.due,v.pending,v.data_bank,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,v.backdrop,v.fighters,v.fighter_objects,v.held_prop,
           v.commands,v.completions,v.pixels_written,v.shift_loads,v.shift_stores,v.look_boxes,v.look_wide_boxes);
         v.WideFields(a);
-        if constexpr(A::reading)for(auto& p:v.pools)p.clear();   // another fight's
+        const std::array<uint64_t,2> moment{v.pixels_written,v.shift_loads};
+        if constexpr(A::reading){for(auto& p:v.pools)p.clear();v.page_views=v.kept_views_at==moment?v.kept_views:PageViews{};}   // another fight's
+        else{v.kept_views=v.page_views;v.kept_views_at=moment;}
     }
     // Widescreen state (W4), with a presence mark: a session without the layer drops a file's, one with it starts over from
     // VRAM when the file has none. The shadow pass never spans a ContinueMain call: its own per-pass values are not state.
@@ -145,11 +148,19 @@ private:
     uint64_t FighterOwner(uint32_t caller)const;
 public:
     static constexpr uint16_t backdrop_owner=0x8000;
-    // The stage looks by place (mk5_look.hpp, Remastered): the boxes of their arts drawn on each page since its build began.
+    // The moon's light (mk5_look.hpp, Remastered): the box of its art drawn on each page since its build began.
     mk5look::Boxes look_boxes;
-    // The chains the widescreen shadow draws on its layer (WideOutside), in layer columns: with a window offset the wide
-    // frame shows them where VRAM has none (the lair's right end).
-    mk5look::Boxes look_wide_boxes;
+    mk5look::Boxes look_wide_boxes;   // nothing writes it any more; it holds its place in the save state
+    // The camera and the planes' scrolls each page was built with (the wide layer's own in widescreen): the RAM's are already the next page's when a page is shown.
+    // Not in the file: a load of the moment last saved (run-ahead's undo) takes the copy back, any other one the RAM's.
+    struct PageView{int camera=0;std::array<int,mk5widescreen::kScrollSlots> scroll{},shown{};bool known=false;};   // shown: the wide layer's in widescreen
+    using PageViews=std::array<PageView,2>;
+    PageView ReadView()const{
+        const auto at=[&](uint32_t bit){return int(int16_t(m.ram[(bit-0x01000000u)/16]));};
+        PageView v;v.camera=at(mk5widescreen::kCameraX);v.known=true;
+        for(unsigned s=0;s<mk5widescreen::kScrollSlots;++s)v.scroll[s]=v.shown[s]=at(mk5widescreen::kScrollFirst+s*0x20+16);
+        return v;}
+    PageViews page_views{},kept_views{};std::array<uint64_t,2> kept_views_at{};
     void LookPage(unsigned page_row){if(!backdrop.empty()){look_boxes[(page_row>>8)&1].clear();look_wide_boxes[(page_row>>8)&1].clear();}}
     // A word of the program ROM (the Remastered presentation's; 0 without it): the stage looks' ROM palettes (mk5_look.hpp).
     uint16_t RomWord(uint32_t bit)const{
@@ -233,7 +244,7 @@ public:
     uint16_t ShadowRead(unsigned offset)const{const auto v=shadow_regs.at(offset==0?1:offset);return offset<=1?uint16_t(v&0x7fff):v;}
     void WideEnd(bool complete){wide_plane.clear();wide_walk_drawn=complete;shadow_active=false;
         if(complete)WideFixedBackdrops();
-        if(!complete){wide_staged.clear();wide.bands.clear();wide.page_shift[wide.page]=wide.shift=0;wide.page_whole[wide.page]=wide.whole=false;}}   // the real walk, mirrored whole: centred
+        if(!complete){page_views[wide.page]=ReadView();wide_staged.clear();wide.bands.clear();wide.page_shift[wide.page]=wide.shift=0;wide.page_whole[wide.page]=wide.whole=false;}}   // the real walk, mirrored whole: centred
     uint64_t wide_faults=0,wide_streamer_skips=0;uint32_t wide_fault_pc=0;   // diagnostics, not state
     uint64_t wide_ring=0;   // ring copies staged (WideRing; diagnostics)
 };

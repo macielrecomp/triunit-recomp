@@ -32,14 +32,18 @@ template<class A,class K,class C,class Al> void Io(A&,std::set<K,C,Al>&);
 template<class A,class K,class V,class H,class E,class Al> void Io(A&,std::unordered_map<K,V,H,E,Al>&);
 template<class A> void Io(A&,std::string&);
 
+// Copies a run-ahead snapshot's big blocks; a game may share them out among its threads (Snapshot::copy).
+using Copy=void(*)(void* to,const void* from,size_t size);
+inline void PlainCopy(void* to,const void* from,size_t size){std::memcpy(to,from,size);}
 struct Writer {
     static constexpr bool reading=false;
+    Copy copy=PlainCopy;
     std::vector<uint8_t> bytes;
     bool snapshot=false;size_t used=0;   // snapshot: `bytes` is a buffer reused every frame, `used` its written length
     void Raw(const void* data,size_t size){
         if(!snapshot){bytes.insert(bytes.end(),static_cast<const uint8_t*>(data),static_cast<const uint8_t*>(data)+size);return;}
         if(bytes.size()<used+size)bytes.resize(std::max(used+size,bytes.size()*2));
-        std::memcpy(bytes.data()+used,data,size);used+=size;
+        copy(bytes.data()+used,data,size);used+=size;
     }
     uint64_t Size(uint64_t size){Raw(&size,sizeof size);return size;}
     template<class... T> void operator()(T&... values){(Io(*this,values),...);}
@@ -47,10 +51,10 @@ struct Writer {
 struct Reader {
     static constexpr bool reading=true;
     const uint8_t* at;const uint8_t* end;
-    bool snapshot=false;
+    bool snapshot=false;Copy copy=PlainCopy;
     void Raw(void* data,size_t size){
         if(size_t(end-at)<size)throw std::runtime_error("save state is truncated");
-        std::memcpy(data,at,size);at+=size;
+        copy(data,at,size);at+=size;
     }
     // Every element occupies at least one byte, which bounds a hostile count before any allocation.
     uint64_t Size(uint64_t){uint64_t size;Raw(&size,sizeof size);if(size>uint64_t(end-at))throw std::runtime_error("save state count exceeds its data");return size;}
@@ -114,10 +118,10 @@ template<class A> void Io(A& a,std::string& text){
 // Run-ahead (F6): a save state's payload kept in memory, without its header or hash; the buffer is reused per frame.
 // `fields(a)` passes the session's state list to the writer or the reader, as the game's save state does.
 struct Snapshot {
-    Writer saved;
-    template<class F> void Save(F&& fields){saved.used=0;saved.snapshot=true;fields(saved);}
+    Writer saved;Copy copy=PlainCopy;
+    template<class F> void Save(F&& fields){saved.used=0;saved.snapshot=true;saved.copy=copy;fields(saved);}
     template<class F> void Load(F&& fields){
-        Reader reader{saved.bytes.data(),saved.bytes.data()+saved.used,true};fields(reader);
+        Reader reader{saved.bytes.data(),saved.bytes.data()+saved.used,true,copy};fields(reader);
         if(reader.at!=reader.end)throw std::logic_error("run-ahead snapshot read a different length");
     }
 };

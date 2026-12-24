@@ -25,7 +25,7 @@ int main(){try{
     }
     // Pillow BICUBIC RGB reference with the original foreground pasted at 4x.
     if(hash!=0x0715f4364935f689ull)throw std::runtime_error("bicubic reference mismatch");
-    {   // a stage's rain and sconces at 4x: none, nothing changes; else the scenery's pixels alone, and only some
+    {   // a stage's rain at 4x: none, nothing changes; else the scenery's pixels alone, and only some
         constexpr unsigned w=60,h=60;std::vector<uint32_t> image(size_t(w)*h*16);
         for(size_t i=0;i<image.size();++i)image[i]=0x00203040u|((i/7)%3?mk5stage::scenery:0);
         const auto drawn=[&](const mk5stage::Dressing& d){
@@ -35,9 +35,6 @@ int main(){try{
         mk5stage::Dressing d;d.rain={0,9,40,14,.2f,6,{90,100,120}};
         if(drawn(d))throw std::runtime_error("no rain drew something");
         d.rain.count=80;if(const auto n=drawn(d);!n||n>image.size()/4)throw std::runtime_error("rain coverage");
-        d.rain.count=0;mk5stage::Sconce s;s.x=-6;s.y=8;d.sconces={s};
-        if(drawn(d))throw std::runtime_error("a sconce drew off the wall");
-        d.sconces[0].wall.fill(1);if(!drawn(d))throw std::runtime_error("a sconce on the wall is missing");
     }
     std::cout<<"PASS bicubic scenery, edge taps and foreground ownership\n";
     return 0;

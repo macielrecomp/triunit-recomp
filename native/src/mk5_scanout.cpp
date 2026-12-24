@@ -28,7 +28,7 @@ Mk5Scanout::Mk5Scanout(Mk5IrqController& controller,const Mk5MemoryBuffers& buff
 }
 // The frame's stage look (Remastered): the slots' ROM palettes as the RAM holds them now, and the sky's fade against its
 // brightest since the arena came.
-void Mk5Scanout::ReadLook(){
+void Mk5Scanout::ReadLook(unsigned page){
     look_read=true;
     using namespace mk5widescreen;
     const unsigned mode=memory.ram[(kMode-0x01000000u)/16];   // the HUD only in a fight's modes; a chosen screen's text off one
@@ -53,9 +53,10 @@ void Mk5Scanout::ReadLook(){
     if(uint8_t(look.arena)!=look_arena || mk5look::Sum(sky)>mk5look::Sum(look_sky)){look_arena=uint8_t(look.arena);look_sky=sky;}
     look.Sky(sky,look_sky);look.night=expand_rgb(sky);
     const auto stage=stages?mk5art::Stage(look.arena,pointer):mk5look::Arena::none;look.art=stage!=mk5look::Arena::none && (stages>>(unsigned(stage)-1)&1);
-    art=look.art?mk5art::Read(stage,pointer,rom,ram,int(int16_t(memory.ram[(kCameraX-0x01000000u)/16])),uint32_t(frames_),look.sky,int(int16_t(memory.ram[(stage==mk5look::Arena::lair?0x4f820u:0x4f7c0u)/16]))):mk5art::Frame{};
+    const auto view=presentation->page_views[page].known?presentation->page_views[page]:presentation->ReadView();
+    art=look.art?mk5art::Read(stage,pointer,rom,ram,view.camera,uint32_t(frames_),look.sky,view.scroll[stage==mk5look::Arena::lair?4:1],mk5art::BackWall(stage,view.shown),mk5art::Seat(stage,view.shown)):mk5art::Frame{};
     if(art.gpu)emit.scene={};   // the window's scene says itself where it is lit
-    if(art && (art.gpu || mk5art::FromArcade(stage)))look={};   // that art takes the arcade's colours
+    if(!art || stage!=mk5look::Arena::tym)look={};   // Test Your Might's art is drawn over that look; the stages' take the arcade's colours, or are the arcade's
     // The game gives a stage's palettes back one frame before its picture leaves the screen (a round's or a fight's end): that
     // frame keeps the look of the one before, or the stage flashes in the arcade's colours.
     const auto staged=[](const mk5look::Frame& l,const mk5art::Frame& a){return l.arena!=mk5look::Arena::none||bool(a);};
@@ -70,8 +71,6 @@ void Mk5Scanout::ReadLook(){
     const bool painted=stages&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)&0x3f)&&!mk5stage::gpu_slow.load(std::memory_order_relaxed);
     if(frames_==slots_at+1&&gone>1&&gone*5>had&&(mode==5||mode==6)&&painted)rebuild.from=frames_;
     slots_at=frames_;
-    art.rebuilt=rebuild.Age(frames_);
-    if(!(look==last)){look_memo.Begin();booked_memo.Begin();}   // the memos stand while the frame's look does (Frame::Pen is pure in it)
 }
 void Mk5Scanout::ShowSelect(mk5stage::StagePass& stage,const std::vector<uint32_t>& shown,unsigned width)const{
     mk5select::See(select_done,shown.data(),width,height_,select_leaving);
@@ -138,22 +137,19 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00),col=((((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1);
     const bool enabled=(io[8]&0x8000)!=0;
     if(!look_read){
-        ReadLook();
+        ReadLook((row>>17)&1);
         if(presentation && !look_kept){gore=presentation->Pools((row>>17)&1);for(auto& g:gore){g.x=int16_t(g.x-int(col&511));g.y=int16_t(g.y-int(row>>9&255));}   // in the arcade's frame
             monks.See(presentation->Monks((row>>17)&1));}
     }
     const bool hud_line=hud&&hud.Line(row>>9);
-    const auto shown=[&](uint16_t pen){const uint32_t rgb=expand_rgb(memory.palette[pen&0x7fff]);return look?look_memo.Pen(look,pen&0x7fff,rgb,rows_):rgb;};
-    // The looks by place (mk5_look.hpp): this page line's boxes; a pixel at a VRAM index and screen column. A neighbour
-    // under a moon is a pixel of the screen (none off its columns). placed is inlined by force: with Place in it the
-    // compiler left it out of line, a call for every pixel of every screen (+0.6 ms a frame; wide_line's moon_place too).
+    const auto shown=[&](uint16_t pen){return expand_rgb(memory.palette[pen&0x7fff]);};
+    // The moon's light (mk5_look.hpp): its box on this page line; a pixel at a screen column. placed is inlined by force:
+    // with Place in it the compiler left it out of line, a call for every pixel of every screen (+0.6 ms a frame).
     if(look)look.Near(presentation->look_boxes[(row>>17)&1],row>>9,col,look_near);else look_near.clear();
     look.Light(look_lit,look_near,row>>9,rows_);
     const bool moonlit=look.Moonlit();const std::pair<int,int> reach=look.Reach(look_near);
-    const auto pen_at=[&](unsigned at,unsigned on){return moonlit && ((at-col)&511)>=width_?uint16_t(0):uint16_t(memory.vram[(size_t(on&511)<<9)|(at&511)]);};
     const auto placed=[&](uint16_t pen,size_t index,int x)__attribute__((always_inline)){const uint32_t rgb=shown(pen);
-        return x<reach.first||x>=reach.second?rgb:look.Place(pen&0x7fff,rgb,unsigned(index&511),unsigned(index>>9),x,rows_,look_near,look_lit,pen_at,
-            [&]{const bool in=unsigned(x-2)<width_-4 && (index&511)-2<508 && (index>>9)-2<508;return std::pair<const uint16_t*,int>(in?memory.vram.data()+index:nullptr,512);});};
+        return x<reach.first||x>=reach.second?rgb:look.Place(pen&0x7fff,rgb,unsigned(index>>9),x,look_near,look_lit);};
     if((emit||hud)&&!emissive_seen){emissive_work.assign(work.size(),0);emissive_seen=true;}
     if(art)art_work.resize(work.size());else art_work.clear();   // every pixel of every line written below
     const bool marks=emit||hud_line;   // off it every byte stays the 0 the frame starts with
@@ -229,10 +225,6 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
     const size_t base=size_t(row>>9)*mk5wide::kLayerWidth;   // the layer's line (mk5_wide.hpp)
     // The record's stain test, per pixel, only on a line that holds a stain (most hold none).
     const bool stained=draw_sampler.valid && ((presentation && presentation->BloodRow(row)) || (layer.Enabled() && wide_video->WideBloodRow(base)));
-    // The chains only the layer has (Mk5LiveVideo::look_wide_boxes), by layer column. shortcut: Box wraps columns at 512, so
-    // a chain box at layer columns 0..23 also reaches 512..533; two chains are never that far apart in the lair.
-    if(look && presentation && layer.Enabled())look.Near(presentation->look_wide_boxes[(row>>17)&1],row>>9,0,wide_near);else wide_near.clear();
-    const auto layer_pen=[&](unsigned at,unsigned on){return at<kWideWidth && on<512 && layer.Enabled()?uint16_t(layer.pens[size_t(on)*kWideWidth+at]):uint16_t(0);};
     const bool moonlit=look.Moonlit();const std::pair<int,int> reach=look.Reach(look_near);
     for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){
         const auto index=row+((col+dest_x-margin)&511);
@@ -263,25 +255,15 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         wide_blood_work[dest]=source==kRaw && shown && layer.Enabled()?wide_video->WideBloodPixel(at):0;
         if(!wide_emit_work.empty())wide_emit_work[dest]=enabled && shown && !wide_blood_work[dest] && emit.Of(pen)==mk5look23::kEmit;   // the margins' emissives
         // The moon stays on the screen (a fixed draw) while the window moves the world, and its light reaches the margins:
-        // under it a pixel's look by place is measured from the column it shows at, its neighbours the wide frame's (the
-        // layer's); with the window moved that holds for the arcade's columns too (the arcade frame keeps its own).
+        // under it a pixel's look is measured from the column it shows at; with the window moved that holds for the arcade's
+        // columns too (the arcade frame keeps its own).
         const size_t place=row+((col+unsigned(column))&511);
-        const auto pen_at=[&](unsigned at,unsigned on){return uint16_t(memory.vram[(size_t(on)<<9)|at]);};
-        const bool reached=hud>=reach.first && hud<reach.second;   // by the line's looks by place
-        const auto moon_place=[&](uint32_t rgb)__attribute__((always_inline)){return reached?look.Place(pen,rgb,dest_x,row>>9,hud,rows_,look_near,look_lit,layer_pen,
-            [&]{const bool in=layer.Enabled() && dest_x-2<kWideWidth-4 && (row>>9)-2<508;return std::pair<const uint16_t*,int>(in?layer.pens.data()+at:nullptr,int(kWideWidth));}):rgb;};
-        if(look && source==kRaw && shown && !(pen&0x8000)){   // the look of a pen only the layer shows (by place only where the boxes reach: VRAM's)
-            uint32_t rgb=look_memo.Pen(look,pen,wide_work[dest],rows_);
-            const uint32_t pen_look=rgb;
-            if(reached && (arcade || moonlit))rgb=moonlit?moon_place(rgb):look.Place(pen,rgb,unsigned(place&511),unsigned(place>>9),hud,rows_,look_near,look_lit,pen_at,mk5look::AtEdge);
-            if(rgb==pen_look && !wide_near.empty())rgb=look.Place(pen,rgb,dest_x,row>>9,hud,rows_,wide_near,look_lit,layer_pen,mk5look::AtEdge);
+        const auto moon_place=[&](uint32_t rgb)__attribute__((always_inline)){return hud>=reach.first && hud<reach.second?look.Place(pen,rgb,row>>9,hud,look_near,look_lit):rgb;};
+        if(look && source==kRaw && shown && !(pen&0x8000)){   // the look of a pen only the layer shows
+            const uint32_t rgb=moon_place(wide_work[dest]);
             if(rgb!=wide_work[dest])wide_look_work[dest]=0x80000000u|rgb;
-        }else if(look && source==kRaw && shown){   // a pen the layer booked: its class by the palette booked, its fade the layer's dim
-            const uint32_t rgb=booked_memo.Pen(look,pen,layer.booked_pointer[pen>>8&0x7f],wide_dim_work,wide_work[dest],rows_);
-            if(rgb!=wide_work[dest])wide_look_work[dest]=0x80000000u|rgb;
-        }else if(moonlit && shift && source>=0 && !look_near.empty() && (look.Of(pen)==mk5look::kCloud || (!fixed && look.Of(pen)==mk5look::kSky)) &&
-                 !(presentation && presentation->BloodPixel(place)))
-            wide_look_work[dest]=0x80000000u|moon_place(look_memo.Pen(look,pen,wide_work[dest],rows_));
+        }else if(moonlit && shift && source>=0 && !look_near.empty() && !fixed && look.Of(pen)==mk5look::kSky && !(presentation && presentation->BloodPixel(place)))
+            wide_look_work[dest]=0x80000000u|moon_place(wide_work[dest]);
     }
     if(!wide_art_work.empty() && enabled)for(unsigned dest_x=0;dest_x<kWideWidth;++dest_x){   // the margins' kinds: the pixel is its own scenery (apart, as in line())
         const size_t dest=size_t(rows_)*kWideWidth+dest_x,at=base+dest_x;

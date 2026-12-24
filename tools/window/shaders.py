@@ -89,7 +89,7 @@ def joined(text: str, start: str, macros: dict[str, str], folder: Path | None = 
 
 def stage_sources() -> dict[str, str]:
     """The texts mk5stagegpu::Pipeline compiles (its Text()): "stage", the passes every stage shares, and "stage-<n>", n
-    the arena: its place in kStage; "plate-<n>", the same stage painted from its picture (mk5stagegpu::LoadArt)."""
+    the arena: its place in kStage; "plate-<n>", a stage painted from its picture (mk5stagegpu::LoadArt)."""
     table = STAGE.read_text(encoding="utf-8")
     hlsl = STAGE_HLSL.read_text(encoding="utf-8")
 
@@ -99,12 +99,9 @@ def stage_sources() -> dict[str, str]:
     shared = part("kLib") + part("kGround") + joined(table, "inline constexpr char kPrep[]=", {})
     stages = table.split("kStage[kStages+1]=", 1)[1].split("};", 1)[0]
     arenas = re.findall(r"\{(k[A-Z]\w*),|\{\}", stages)[1:]
-    plates = {n: found.group(1) for n, name in enumerate(arenas, 1) if name
-              and (found := re.search(rf"\{{{name},Slots\([^)]*\),\{{[^}}]*\}},(k\w+Plate),", stages))}
-    if len(plates) != stages.count("Plate,"):
-        raise SystemExit(f"{STAGE.name}: {stages.count('Plate,')} plates in kStage, {len(plates)} read")
-    return ({"stage": shared} | {f"stage-{n}": shared + part(name) + part("kPasses") for n, name in enumerate(arenas, 1) if name}
-            | {f"plate-{n}": shared + part("kPlate") + part(name) + part("kPasses") for n, name in plates.items()})
+    return {"stage": shared} | {f"plate-{n}" if name.endswith("Plate") else f"stage-{n}":
+                                shared + (part("kPlate") if name.endswith("Plate") else "") + part(name) + part("kPasses")
+                                for n, name in enumerate(arenas, 1) if name}
 
 
 def sources() -> dict[str, str]:

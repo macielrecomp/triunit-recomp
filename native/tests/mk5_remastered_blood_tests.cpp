@@ -179,13 +179,13 @@ int main(int argc, char** argv) try {
     // A stage gives its palettes back one frame before its picture leaves (Mk5Scanout::ReadLook): that frame keeps the look, the next does not.
     Rig k(program, graphics, kBright);
     constexpr uint32_t kSlot = mk5widescreen::kPaletteTable + 3 * mk5widescreen::kPaletteEntry, kCourtyard = 0xffe854c0;
-    k.set(kSlot, uint16_t(kCourtyard)); k.set(kSlot + 16, uint16_t(kCourtyard >> 16)); k.set(kSlot + 0x20, 1); k.Present();
-    const auto look = k.screen->look;
-    check(look.arena == mk5look::Arena::courtyard, "kept look: the stage's look while its palette is held");
+    k.set(kSlot, uint16_t(kCourtyard)); k.set(kSlot + 16, uint16_t(kCourtyard >> 16)); k.set(kSlot + 0x20, 1); k.screen->stages = 1; mk5stage::gpu_stages = 1; k.Present();
+    const auto stage = [&] { return k.screen->art.arena; };
+    check(stage() == mk5look::Arena::courtyard, "kept look: the stage's look while its palette is held");
     k.set(kSlot, 0); k.set(kSlot + 16, 0); k.set(kSlot + 0x20, 0); k.Present();
-    check(k.screen->look == look, "kept look: the frame after the palettes go back keeps it");
+    check(stage() == mk5look::Arena::courtyard, "kept look: the frame after the palettes go back keeps it");
     k.Present();
-    negative(k.screen->look.arena == mk5look::Arena::none, "a look kept for more than one frame");
+    negative(stage() == mk5look::Arena::none, "a look kept for more than one frame"); mk5stage::gpu_stages = 0;
     std::cout << "PASS MK1 Remastered floor blood fades: " << checks << " checks, " << negatives << " negatives\n";
     return 0;
 } catch (const std::exception& e) {

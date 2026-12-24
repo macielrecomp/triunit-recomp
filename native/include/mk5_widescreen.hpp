@@ -77,6 +77,9 @@ constexpr uint32_t kNullWrite=0xffc99ea0;
 // on one side and comes back on the other one ring length away, both out of sight; the wide screen shows the ring as it
 // is, each part's copies one length away where they reach the layer (Mk5LiveVideo::WideRing).
 constexpr uint32_t kWrapTest=0xffcba660,kWrapLength=0xffcba710,kPartLink=0x20;constexpr unsigned kWrapParts=64;
+// A copy's owner (no object's address), and the columns a part the game leaves out may show inside the arcade's left edge:
+// back from the ring it is drawn only when well inside, and its end would stand cut at the edge meanwhile.
+constexpr uint32_t kRingCopy=1;constexpr int kRingLate=16;
 // The shadow's clip (y<<16|x): screen x -67 .. 467 plus mk5wide::kReach on each side.
 constexpr uint32_t WideTopLeft(){return uint32_t(uint16_t(int16_t(-mk5wide::kWideMargin-mk5wide::kReach)));}
 constexpr uint32_t WideBottomRight(){

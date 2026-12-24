@@ -15,6 +15,7 @@
 // The acceptance's flash advisory (mk5wide::Flash): a block that shows in a margin for one frame of a standing picture is
 // listed; a texture that scrolls and a block that flashes in the arcade's columns too are not.
 #include "../include/mk5_wide.hpp"
+#include <cstring>
 #include <cstdio>
 #include <stdexcept>
 #ifndef _WIN32
@@ -164,8 +165,8 @@ void flash(){
 }
 // The draw record (mk5_draw_record.hpp) is no state: a save keeps a copy of the writers, a load of the same moment (the
 // serials it restores) takes it back, a load of another moment forgets them.
-struct Saving{static constexpr bool reading=false;template<class... T> void operator()(T&...){}};
-struct Loading{static constexpr bool reading=true;template<class... T> void operator()(T&...){}};
+struct Saving{static constexpr bool reading=false;static void copy(void* to,const void* from,size_t size){std::memcpy(to,from,size);}template<class... T> void operator()(T&...){}};
+struct Loading{static constexpr bool reading=true;static void copy(void* to,const void* from,size_t size){std::memcpy(to,from,size);}template<class... T> void operator()(T&...){}};
 void record(){
     _putenv("TRIUNIT_DRAW_RECORD=1");
     Layer<uint16_t> layer;layer.Enable(std::vector<uint16_t>(512*512,0),false);_putenv("TRIUNIT_DRAW_RECORD=");
