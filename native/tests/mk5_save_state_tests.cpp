@@ -160,6 +160,40 @@ Result Exercise(const VerifiedMk5Program& p,const std::filesystem::path& root,co
     }
     return out;
 }
+// Run-ahead (F6) as the product loop does it, once a frame, and the same through a save and a load (F7): the frame ahead
+// takes the buffers of the frame in progress, which then goes on after the load. `phase`: short calls into the frame (its vblank,
+// its rows), so that the frame ahead ends in its own vblank, the buffers taken. Over the frames around the tape's first emissive one, every real frame stays that of a run without either.
+uint64_t RunAhead(const VerifiedMk5Program& p,const std::filesystem::path& root,const std::vector<uint16_t>& cmos,const VerifiedMk5GlyphBank& g,
+                  const Inputs& tape,const std::filesystem::path& tracks,bool wide){
+    struct Shown {std::vector<uint32_t> pixels;std::string layers;std::vector<uint8_t> emissive;};
+    Recording r;std::vector<Shown> real;uint64_t first=0,start=0;
+    const auto widen=[&](Session& s){if(wide){s.runner->EnableWide();s.screen->EnableWidePresentation(s.runner->Video());}};
+    const auto shown=[](const Session& s){return Shown{s.screen->pixels(),Layers(*s.screen),s.screen->emissive()};};
+    {
+        Session a(p,root,cmos,g,tape,r,&tracks);widen(a);start=a.screen->frames();
+        while(!first || a.screen->frames()<first+3){
+            check(a.screen->frames()<start+1200,"no emissive frame on the tape");
+            a.UntilFrame(a.screen->frames()+1);real.push_back(shown(a));
+            if(!first && !real.back().emissive.empty())first=a.screen->frames();
+        }
+        check(real.size()==first+3-start,"a call completed two frames");
+    }
+    for(const bool file:{false,true})for(const unsigned phase:{0u,10u,20u}){
+        Session b(p,root,cmos,g,tape,r,&tracks);widen(b);b.UntilFrame(first-2);b.in.instruction_budget=1000;
+        mk2::state::Snapshot ahead;const auto fields=[&](auto& a){a(*b.runner,*b.screen,b.audio,b.gain);};
+        while(b.screen->frames()<first+3){
+            const auto now=b.screen->frames();b.Calls(phase);check(b.screen->frames()==now,"phase beyond the frame");
+            std::vector<uint8_t> saved;if(file)saved=Mk5SaveLiveState(b.Live());else ahead.Save(fields);
+            mk5audio::SetGameAudioSpeculative(!file);b.UntilFrame(now+1);
+            if(file)Mk5LoadLiveState(saved,b.Live());else ahead.Load(fields);
+            mk5audio::SetGameAudioSpeculative(false);check(b.screen->frames()==now,"the frame ahead was not undone");
+            b.UntilFrame(now+1);const auto& e=real.at(size_t(now-start));const auto s=shown(b);
+            check(s.pixels==e.pixels && s.layers==e.layers,"a frame ahead changed the real frame");
+            check(file || s.emissive==e.emissive,"a frame ahead changed the real frame's emissive mask");
+        }
+    }
+    return first;
+}
 void Report(const char* edition,const Result& x){
     std::cout<<'"'<<edition<<"\":{\"save_frame\":"<<x.frame<<",\"calls\":"<<x.calls<<",\"state_bytes\":"<<x.bytes<<",\"rasters\":"<<x.r.frames.size()
              <<",\"fighter_frames\":"<<x.r.fighter_frames<<",\"host_pcm_blocks\":"<<x.r.pcm.size()<<",\"host_pcm_samples\":"<<x.r.samples<<",\"training_frames\":"<<x.training_frames<<",\"training_strikes\":"<<x.strikes<<",\"passes\":2}";
@@ -171,6 +205,7 @@ int wmain(int argc,wchar_t** argv){try{
     const auto program=LoadMk5Program(root/"roms");const auto graphics=LoadMk5GlyphBank(root/"roms");
     const auto cmos=LoadMk5CmosSnapshot(argv[3]);const auto tape=ReadTape(argv[2]);
     const auto tracks=std::filesystem::absolute(argv[4])/"tracks";WriteTracks(tracks,0);
+    for(const bool wide:{false,true})std::cerr<<"run-ahead "<<(wide?"16:9":"4:3")<<": first emissive frame "<<RunAhead(program,root,cmos,graphics,tape,tracks,wide)<<std::endl;
     constexpr uint64_t save_frame=3150,frames=600;   // in the versus fight, with a floor stain kept since ~frame 3100
     const auto original=Exercise(program,root,cmos,graphics,tape,nullptr,save_frame,frames);
     const auto remastered=Exercise(program,root,cmos,graphics,tape,&tracks,save_frame,frames);

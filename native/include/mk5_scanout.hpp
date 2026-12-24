@@ -28,7 +28,7 @@ class Mk5Scanout {
     // The stage looks (mk5_look.hpp): the frame's, read at its first line (and again after a load); the arena of the last
     // frame read and its sky at its brightest since the arena came (state: the sky's own fade has no other reference).
     // The emissives (mk5look23::kEmitKeys1 and kProjectiles1, HDR ARCADE): the frame's, read with the look (Original too); per pixel, 1 over an
-    // emissive pen; the last whole frame's (empty: none). Presentation only, not saved: a load shows none until a frame ends.
+    // emissive pen; the last whole frame's (empty: none). Presentation only, not in a save state: a load shows none until a frame ends.
     mk5look23::Emits emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
     mk5look23::HudFrame hud;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
     mk5look::Frame look;mk5look::Memo look_memo;mk5look::BookedMemo booked_memo;mk5look::Lit look_lit;bool look_read=false,look_kept=false;std::vector<mk5look::Box> look_near,wide_near;   // the line's boxes (Frame::Near): VRAM's, the wide layer's
@@ -76,6 +76,10 @@ class Mk5Scanout {
           s.backdrop_work,s.backdrop_complete,s.blood_cover,s.fighter_work,s.fighter_complete,s.blood_shade,s.frame_shade,
           s.fighter_blood,s.look_arena,s.look_sky);
         if constexpr(A::reading)s.look_read=false;
+        // The emissive mask of the frame in progress: the frame ahead swaps the buffer away (line()), so run-ahead's snapshot
+        // holds it; a save state does not, and the next line starts it over.
+        if(a.snapshot)a(s.emissive_seen,s.emissive_work);
+        else if constexpr(A::reading)s.emissive_seen=false;
         s.WideFields(a);
     }
     // Widescreen state (W4) with a presence mark, kept when the session captures the wide layer: a session without it drops
