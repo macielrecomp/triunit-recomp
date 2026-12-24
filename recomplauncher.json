@@ -55,6 +55,7 @@
     {"id": "mk3_audio_queue", "label": "Audio queue", "group": "MK3", "in": "mk3", "advanced": true, "help": "Balanced: 60 ms, longer after an audio dropout. Safe: 140 ms.", "defaults": {"MK3/AudioLatency": "1"}, "choices": [{"label": "Balanced", "set": {"MK3/AudioLatency": "1"}}, {"label": "Safe (140 ms)", "set": {"MK3/AudioLatency": "2"}}]}
   ],
   "saves": [
+    "{install}/build/native/manual-temporary-8-20261025/product/profiles/player/cmos.bin",
     "{install}/build/native/manual-temporary-8-20261025/profile/cmos.bin",
     "{install}/build/native/manual-temporary-8-20261025/profile/launcher.ini",
     "{install}/saves",

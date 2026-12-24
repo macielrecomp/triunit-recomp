@@ -138,7 +138,7 @@ def main(argv=None):
     if a.DataRoot:
         data = Path(os.path.abspath(a.DataRoot)); logs, profile = data / 'logs', data / 'profile'
     else:
-        logs, profile = root / 'logs/temporaria-8', root / 'build/native/manual-temporary-8-20261025/profile'
+        logs, profile = root / 'logs/temporaria-8', root / 'build/native/manual-temporary-8-20261025/product/profiles/player'
     native = ['--roms', str(roms), '--stage', 'visual', '--window-frames', str(a.WindowFrames), '--irq-pending', '0x400',
               '--raster-next-line', '1', '--raster-quanta', '6325', '--body-sound-status-byte', '128']
     dsw = a.DswWord & 0xff7f if a.CmosCoinage else a.DswWord

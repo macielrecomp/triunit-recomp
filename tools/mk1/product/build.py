@@ -35,6 +35,16 @@ def inventory():
     for name2 in dirs+files:unlinked(Path(directory)/name2)
     paths.extend(Path(directory)/n for n in files)
  return {p.relative_to(ROOT).as_posix():sha(p) for p in paths if p.is_file()}
+def player_cmos(seed,temp):
+ """The player's CMOS in product/profiles/player, where MK2 and MK3 keep theirs. Packages up to v0.44.0 kept it in profile/: the
+ first install that finds none in the new place copies it from there, and the old file stays as it was."""
+ unlinked(STAGE/'profile');(STAGE/'profile').mkdir(exist_ok=True)   # launcher.ini
+ current=PRODUCT/'profiles/player/cmos.bin';unlinked(current);current.parent.mkdir(parents=True,exist_ok=True)
+ if current.exists():return 'kept'
+ earlier=[p for p in (STAGE/'profile/cmos.bin',OLD.parent/'profile/cmos.bin') if p.is_file() and p.stat().st_size==16384]
+ source=earlier[0] if earlier else Path(seed);unlinked(source);assert source.stat().st_size==16384
+ partial=temp/'player-cmos.bin';shutil.copy2(source,partial);assert sha(partial)==sha(source),'player CMOS copy differs'
+ os.replace(partial,current);return 'copied from '+source.parent.parent.name+'/profile' if earlier else 'factory'
 def main(action,engine=None):
  """action 'package': the engine built by build_runtime.py (build.json); 'setup': `engine`, the executable the local setup
  built (tools/setup/install.py), copied into the product first."""
@@ -77,11 +87,7 @@ def main(action,engine=None):
     run=subprocess.run([str(ps),'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(compile_script)],capture_output=True,text=True,env=env,timeout=60)
     assert run.returncode==0,run.stderr[-3000:]
     shutil.copy2(temp/'LogStore.dll',PRODUCT/'LogStore.dll')
-   profile=STAGE/'profile';unlinked(profile);profile.mkdir(exist_ok=True)
-   if not(profile/'cmos.bin').exists():
-    source=OLD.parent/'profile/cmos.bin'
-    if not source.is_file():source=seed
-    assert source.stat().st_size==16384;shutil.copy2(source,profile/'cmos.bin')
+   rec['player_cmos']=player_cmos(seed,temp)
    manifest={'version':'temporaria-8','renderer':'D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU','video_profiles':1,'engine_sha256':sha(engine),'engine_rebuilt':True,'roms_included':False,'roms_required':old['roms_required'],'game_rules_changed':False,'full_fidelity_certified':False,'crt_presets':['off','bvm-1080','bvm-4k','bvm-soft','energy','pvm','phosphor'],'files':{p.name:sha(p) for p in sorted(PRODUCT.iterdir()) if p.is_file() and p.name!='manifest.json'}}
    write(PRODUCT/'manifest.json',manifest)
    source_paths=[p for directory in (ROOT/'native',HERE) for p in directory.rglob('*') if p.is_file() and '__pycache__' not in str(p)]

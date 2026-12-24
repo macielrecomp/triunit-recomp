@@ -138,12 +138,15 @@ int wmain(int argc,wchar_t** argv){try{
   image[0x190e]=uint8_t(sum);image[0x1910]=uint8_t(sum>>8);varied=image[0x190e]!=nativeRanking[0x190e]&&image[0x1910]!=nativeRanking[0x1910];
  }
  need(varied,"valid nondefault ranking fixture");
- const auto profile=root/L"build/native/manual-temporary-8-20261025/profile";fs::create_directories(profile);
- const auto cmos=profile/L"cmos.bin",ini=profile/L"launcher.ini";
+ // The machine's CMOS in product/profiles/player as MK2 and MK3; "earlier": an MK1 installed up to v0.44.0, whose session still plays from profile/.
+ const auto stage=root/L"build/native/manual-temporary-8-20261025",profile=stage/L"profile",player=mode==L"earlier"?profile:stage/L"product/profiles/player";
+ fs::create_directories(profile);if(mode!=L"unstarted")fs::create_directories(player);
+ const auto cmos=player/L"cmos.bin",ini=profile/L"launcher.ini";
  if(mode==L"unstarted"){const auto product=root/L"build/native/manual-temporary-8-20261025/product";fs::create_directories(product);fs::create_hard_link(seedPath,product/L"factory-default-control-input.bin");}
  else write(cmos,image);
  Backend backend(root);need(backend.load()&&backend.adjustmentsAvailable(),"real verified ROM and CMOS expose operator controls");
  need(backend.saveAll(backend.config,backend.adjustments),"initial preferences save");
+ const auto adjustmentsBefore=backend.adjustments;
  if(mode==L"core"){
   unsigned selections=0;
   for(int difficulty=1;difficulty<=5;++difficulty){
@@ -184,7 +187,7 @@ int wmain(int argc,wchar_t** argv){try{
  }else if(mode==L"session-lock"){
   const auto before=read(cmos),preferences=read(ini);const auto original=backend.adjustments;
   auto config=backend.config;config.gameVolume=37;
-  HeldFile session(profile/L"session.lock",GENERIC_READ|GENERIC_WRITE,0,OPEN_ALWAYS);
+  HeldFile session(player/L"session.lock",GENERIC_READ|GENERIC_WRITE,0,OPEN_ALWAYS);
   auto wanted=original;wanted.difficulty=original.difficulty==5?1:5;
   need(!backend.saveAll(config,wanted),"active MK1 session must reject combined settings save");
   need(read(cmos)==before&&read(ini)==preferences,"session lock preserves full CMOS and preferences");
@@ -204,7 +207,7 @@ int wmain(int argc,wchar_t** argv){try{
   }
   const auto expected=expectedSave(before,verified.bytes,original,wanted);
   need(backend.saveAll(config,wanted)&&read(cmos)==expected,"retry after rollback uses restored snapshot hash");
-  for(const auto& entry:fs::directory_iterator(profile))need(entry.path().filename().native().find(L".tmp-")==std::wstring::npos&&entry.path().filename().native().find(L".cmos-pending-")==std::wstring::npos,"failed transaction temporaries cleaned");
+  for(const auto& folder:{profile,player})for(const auto& entry:fs::directory_iterator(folder))need(entry.path().filename().native().find(L".tmp-")==std::wstring::npos&&entry.path().filename().native().find(L".cmos-pending-")==std::wstring::npos,"failed transaction temporaries cleaned");
   std::cout<<"PASS rollback: locked INI failure restores exact image/config and retry succeeds\n";
  }else if(mode==L"unstarted"){
   need(!fs::exists(cmos),"MK1 settings-only save creates no CMOS profile");
@@ -213,6 +216,14 @@ int wmain(int argc,wchar_t** argv){try{
   need(backend.saveAll(backend.config,wanted)&&read(cmos)==expected,"MK1 first edit creates the profile from the seed, then changes only the edited bytes");
   Backend reopened(root);need(reopened.load()&&reopened.adjustmentsAvailable()&&same(reopened.adjustments,wanted)&&reopened.config.cmosCoinage,"MK1 created profile reloads");
   std::cout<<"PASS MK1 never started: adjustments from the factory seed, profile created on the first CMOS edit\n";
+ }else if(mode==L"earlier"){
+  auto wanted=backend.adjustments;wanted.difficulty=wanted.difficulty==2?3:2;const auto expected=expectedSave(read(cmos),verified.bytes,backend.adjustments,wanted);
+  need(backend.saveAll(backend.config,wanted)&&read(cmos)==expected&&!fs::exists(stage/L"product"),"a package installed earlier keeps its CMOS where its session reads it");
+  const auto now=stage/L"product/profiles/player";fs::create_directories(now);write(now/L"cmos.bin",image);
+  Backend installed(root);need(installed.load()&&installed.adjustmentsAvailable()&&same(installed.adjustments,adjustmentsBefore),"after its next install the CMOS is the player folder's");
+  auto next=installed.adjustments;next.difficulty=next.difficulty==4?5:4;
+  need(installed.saveAll(installed.config,next)&&read(cmos)==expected,"the earlier file is left as it was");
+  std::cout<<"PASS earlier package: its CMOS until the next install, then the player folder's\n";
  }else if(mode==L"stale"){
   Backend resetter(root);need(resetter.load(),"independent stale ranking client");
   const auto preferences=read(ini);auto external=read(cmos);parameter(external,14,backend.adjustments.difficulty==1?2:1);checksum(external);write(cmos,external);

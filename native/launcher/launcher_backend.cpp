@@ -809,7 +809,11 @@ bool Backend::selectGame(int index,bool adjustments){
  gameIndex_=index;return load(adjustments);
 }
 fs::path Backend::operatorPath(bool verifyPayload)const{
- if(gameIndex_==0)return root_/stage/L"profile/cmos.bin";
+ if(gameIndex_==0){
+  // The place of MK2's and MK3's. An MK1 installed up to v0.44.0 plays from profile/ until its next install, which copies the file (tools/mk1/product/build.py).
+  const auto player=root_/stage/L"product/profiles/player",earlier=root_/stage/L"profile/cmos.bin";
+  return !fs::exists(player)&&fs::exists(earlier)?earlier:player/L"cmos.bin";
+ }
  if(gameIndex_==1&&publicNativePresent(root_))return nativeSpec(root_,publicNativeManifest(root_),verifyPayload).profile/L"cmos.bin";
  if(gameIndex_==2)return mk3Spec(root_,verifyPayload).profile/L"cmos.bin";
  return {};

@@ -13,7 +13,7 @@ def parameter(image,index,value=None):
 def main():
  receipt={'passed':False,'scope':'MK1 real boot/main loop with operator settings, presentation and audio; no full-match certification','cases':[]}
  from tools.setup import mk1 as setup_mk1;seed=setup_mk1.seed_path();seedsha=q.sha(seed)
- profile=q.ROOT/'build/native/manual-temporary-8-20261025/profile/cmos.bin';profilesha=q.sha(profile)if profile.exists()else None
+ profile=q.ROOT/'build/native/manual-temporary-8-20261025/product/profiles/player/cmos.bin';profilesha=q.sha(profile)if profile.exists()else None
  from tools.mk1 import roms as mk1_roms;program=mk1_roms.program_image()
  assert hashlib.sha256(program).hexdigest()=='ae1e5b310c6e512168b2ab7ff796a7656656898cf82ea98735bed0cd12288a06'
  try:

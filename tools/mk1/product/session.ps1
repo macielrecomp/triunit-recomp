@@ -63,7 +63,7 @@ if((Hash $engine)-ne'@@ENGINE_SHA256@@'){throw 'Motor diferente da versao tempor
 $roms=Join-Path $ProjectRoot 'roms'
 foreach($rom in $manifest.roms_required){$path=Join-Path $roms $rom.path;if(!(Test-Path -LiteralPath $path -PathType Leaf)-or(Get-Item -LiteralPath $path).Length-ne$rom.size-or(Hash $path)-ne$rom.sha256){throw ('ROM ausente ou diferente: '+$rom.path)}}
 if($DataRoot){Assert-Unlinked $DataRoot;$logs=Join-Path $DataRoot 'logs';$profile=Join-Path $DataRoot 'profile'}
-else{$logs=Join-Path $ProjectRoot 'logs/temporaria-8';$profile=Join-Path $ProjectRoot 'build/native/manual-temporary-8-20261025/profile'}
+else{$logs=Join-Path $ProjectRoot 'logs/temporaria-8';$profile=Join-Path $ProjectRoot 'build/native/manual-temporary-8-20261025/product/profiles/player'}
 Assert-Unlinked $logs;Assert-Unlinked $profile
 $nativeArgs=@('--roms',$roms,'--stage','visual','--window-frames',"$WindowFrames",'--irq-pending','0x400','--raster-next-line','1','--raster-quanta','6325','--body-sound-status-byte','128')
 $effectiveDsw=$DswWord

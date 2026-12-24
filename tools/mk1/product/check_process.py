@@ -24,7 +24,7 @@ def main():
   record=max(ROOT.glob('generated/mk1/*/setup.json'),key=lambda p:p.stat().st_mtime)
   for p in (record,ROOT/json.loads(record.read_text())['compile']['executable']):
    dest=root/p.relative_to(ROOT);dest.parent.mkdir(parents=True,exist_ok=True);os.link(p,dest)
-  profile=product.parent/'profile';profile.mkdir();(profile/'cmos.bin').write_bytes((STAGE/'profile/cmos.bin').read_bytes())
+  profile=product.parent/'profile';profile.mkdir();player=product/'profiles/player';player.mkdir(parents=True);(player/'cmos.bin').write_bytes((PRODUCT/'profiles/player/cmos.bin').read_bytes())
   for mode in (('timeout',) if '--timeout-probe' in sys.argv else ('short','close','race','video-original','video-remastered','failure')):
    video=mode.startswith('video-');remastered=mode=='video-remastered'
    if video:

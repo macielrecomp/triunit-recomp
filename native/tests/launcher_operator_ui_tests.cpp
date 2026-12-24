@@ -15,7 +15,8 @@ void realPricing(const fs::path& source,const fs::path& base){
   mkoperator::WriteParameter(image,14,4);mkoperator::UpdateSettingsChecksum(image);
   if(std::wstring(mode)==L"confirm")for(size_t n=0x1800;n<=0x1910;n+=2)image[n]^=0x5a;   // a ranking that is not the factory one
   const auto profile=root/L"build/native/manual-temporary-8-20261025/profile";fs::create_directories(profile);
-  const auto cmos=profile/L"cmos.bin";writeImage(cmos,image);{std::ofstream ini(profile/L"launcher.ini");ini<<"[MK1]\nCmosCoinage=0\n";need(bool(ini),"fixture physical DIP preference");}
+  const auto player=root/L"build/native/manual-temporary-8-20261025/product/profiles/player";fs::create_directories(player);
+  const auto cmos=player/L"cmos.bin";writeImage(cmos,image);{std::ofstream ini(profile/L"launcher.ini");ini<<"[MK1]\nCmosCoinage=0\n";need(bool(ini),"fixture physical DIP preference");}
   App app(root);app.mk1Available=true;app.selectMachine(0);app.openGame();app.key('4');
   need(app.settings&&app.backend.adjustmentsAvailable()&&!app.draft.cmosCoinage,"real profile opens with physical DIP coinage source");
   const auto shown=app.effectiveAdjustments();

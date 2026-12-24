@@ -293,6 +293,27 @@ class InstallTests(unittest.TestCase):
             self.assertEqual([p.name for p in (root/package.STAGE).iterdir()],['product'])   # temporary root removed
             self.assertEqual(found['executable_sha256'],q.sha(out/'mk3.exe'))
 
+    def test_mk1_install_brings_the_player_cmos_to_the_place_of_the_other_games(self):
+        from tools.mk1.product import build
+        def place(save=None,installed=None):
+            """One install over a package whose profile/ holds `save` and whose product/profiles/player holds `installed`."""
+            with tempfile.TemporaryDirectory() as temp:
+                stage=Path(temp).resolve()/'stage';product=stage/'product';product.mkdir(parents=True);work=stage/'work';work.mkdir()
+                seed=stage/'seed.bin';seed.write_bytes(b'f'*16384);old=stage/'profile/cmos.bin';new=product/'profiles/player/cmos.bin'
+                for path,image in ((old,save),(new,installed)):
+                    if image is not None:path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(image)
+                with mock.patch.multiple(build,STAGE=stage,PRODUCT=product,OLD=stage/'none/product'):
+                    first=build.player_cmos(seed,work);result=new.read_bytes();again=build.player_cmos(seed,work)
+                self.assertEqual((again,new.read_bytes(),list(work.iterdir())),('kept',result,[]))
+                self.assertEqual(old.read_bytes() if old.exists() else None,save)   # never moved, never written
+                self.assertTrue((stage/'profile').is_dir())   # the launcher.ini folder
+                return first,result
+        player,newer=b'p'*16384,b'n'*16384
+        self.assertEqual(place(player),('copied from stage/profile',player))
+        self.assertEqual(place(player,newer),('kept',newer))   # a second install does not bring the old records back
+        self.assertEqual(place(),('factory',b'f'*16384))
+        self.assertEqual(place(b'short'),('factory',b'f'*16384))   # not a CMOS: the file stays for its owner
+
 
 class VersionTests(unittest.TestCase):
     def test_setup_launcher_and_recomplauncher_share_the_setup_version(self):

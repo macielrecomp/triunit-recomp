@@ -54,7 +54,8 @@ def main():
         record=max(ROOT.glob('generated/mk1/*/setup.json'),key=lambda p:p.stat().st_mtime)
         for p in (record,ROOT/json.loads(record.read_text())['compile']['executable']):linked(p,p.relative_to(ROOT))
         profile=root/'build/native/manual-temporary-8-20261025/profile';profile.mkdir()
-        (profile/'cmos.bin').write_bytes((STAGE/'product/factory-default-control-input.bin').read_bytes())
+        player=root/'build/native/manual-temporary-8-20261025/product/profiles/player';player.mkdir(parents=True)
+        (player/'cmos.bin').write_bytes((STAGE/'product/factory-default-control-input.bin').read_bytes())
         (profile/'launcher.ini').write_text('[Launcher]\nUIVolume=0\nReducedMotion=1\n[MK1]\nScanlines=4\nFilter=1\n')
         logroot=root/'logs/temporaria-8'
         def boot():

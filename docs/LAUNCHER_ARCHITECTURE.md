@@ -96,7 +96,12 @@ The setup ends with `install` (`tools/setup/install.py`): the launcher package o
 the game from the executable just built (MK1
 `build/native/manual-temporary-8-20261025/product`, MK2
 `build/native/mk2-native-v1/product`, MK3 `build/native/mk3-native/product`).
-The player's profile in each package is kept. The launcher offers a game only
+The player's profile in each package is kept: the machine's CMOS (records and
+operator settings) in `product/profiles/player/cmos.bin` of the three games, the
+launcher's options in `profile/launcher.ini` beside `product`. MK1 packages up to
+v0.44.0 kept the CMOS in `profile/`; the next install copies it to the new place
+and leaves the old file. Until then the launcher reads and writes the old one, as
+that package's session does. The launcher offers a game only
 when its setup record exists, and for MK2 and MK3 only when the package
 executable has the SHA-256 of that record. A built game without its package is
 shown as *Built* / *INSTALL PENDING*.
@@ -106,8 +111,8 @@ shown as *Built* / *INSTALL PENDING*.
 - `native/tests/setup_queue_tests.cpp`: the queue against a stub `setup.py`
   (requirements, verify report, failure, Cancel of the process tree, saved
   folders and confirmation).
-- `tools/setup/test_setup.py`: `--verify-only`, `--progress`, `--requirements`
-  and the MK3 reinstall.
+- `tools/setup/test_setup.py`: `--verify-only`, `--progress`, `--requirements`,
+  the MK3 reinstall and the place of MK1's CMOS.
 - `native/tests/launcher_art_tests.cpp`, `launcher_selection_tests.cpp`,
   `launcher_operator_ui_tests.cpp`: drawing, legal footer, navigation, cabinet
   selection and settings.
