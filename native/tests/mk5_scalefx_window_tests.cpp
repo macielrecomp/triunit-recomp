@@ -102,6 +102,13 @@ int main(int argc,char** argv){try{
  if(group=="hdr"){
   // CPU reference: ST 2084 anchors, SDR white at paper white, full highlights put SDR white at the peak.
   const auto close=[](float a,float b){return std::fabs(a-b)<2e-4f;};
+  {   // the peak of "auto": Windows' stand-in is believed on a TV, not on a PC monitor that states none
+   const auto edid=[](std::vector<uint8_t> hdr){std::vector<uint8_t> e(256);e[128]=2;e[130]=uint8_t(4+3+hdr.size());e[132]=0x42;e[133]=0x5f;e[134]=0x10;std::copy(hdr.begin(),hdr.end(),e.begin()+135);return e;};
+   const auto peak=[](float windows,const std::vector<uint8_t>& e){return mk5hdr::auto_peak(windows,240,mk5hdr::display(e.data(),e.size()));};
+   const auto monitor=edid({0xe3,6,5,1}),tv=edid({0xe3,6,13,1}),stated=edid({0xe6,6,5,1,0x8a,0x60,0x12});
+   if(peak(1499,monitor)!=240||peak(240,monitor)!=240||peak(603,monitor)!=603||peak(1499,tv)!=1499||peak(1499,stated)!=1499||peak(1499,{})!=1499||peak(1499,edid({}))!=1499||
+      peak(1499,std::vector<uint8_t>(monitor.begin(),monitor.begin()+140))!=1499)throw std::runtime_error("HDR10 auto peak differs");
+  }
   if(!close(mk5hdr::pq(100),.508078f)||!close(mk5hdr::pq(1000),.751827f)||!close(mk5hdr::pq(10000),1)||mk5hdr::pq(0)>1e-6f)
    throw std::runtime_error("PQ curve differs from SMPTE ST 2084");
   const auto gray=[](float nits){const uint32_t c=uint32_t(std::lround(mk5hdr::pq(nits)*1023));return 3u<<30|c<<20|c<<10|c;};

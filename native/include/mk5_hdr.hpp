@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include "mk5_color.hpp"
 // HDR10 output: the SDR frame (sRGB, as Windows shows SDR content) at paper white, optional highlight expansion up to the
@@ -14,6 +15,30 @@
 // such pens: how much of each pixel is light comes in the scene's alpha.
 namespace mk5hdr {
 struct Settings {float paper=203,peak=1000,highlights=0,decode=0;};
+// The display's own HDR data (EDID, CTA-861 HDR static metadata): whether it is there, whether it takes HLG (broadcast: a
+// TV) and whether it states its peak.
+struct Display {bool found=false,hlg=false,peak=false;};
+inline Display display(const uint8_t* edid,size_t size){
+ Display r;
+ for(size_t block=128;block+128<=size;block+=128){
+  if(edid[block]!=2)continue;
+  const size_t end=block+std::min<size_t>(edid[block+2],127);
+  for(size_t at=block+4;at<end;){
+   const size_t length=edid[at]&31;
+   if(edid[at]>>5==7&&length>=2&&at+length<end&&edid[at+1]==6){r.found=true;r.hlg=(edid[at+2]&8)!=0;r.peak=length>=4&&edid[at+4]!=0;return r;}
+   at+=length+1;
+  }
+ }
+ return r;
+}
+// Windows' stand-in for a display that states no peak. It comes and goes on one monitor (a Samsung G7: the SDR white after
+// some starts, this after HDR is switched on again), and there it sends lights and whites far past what the panel shows.
+constexpr float stand_in=1499;
+// The peak of "auto": Windows' number, but paper white where it is only the stand-in on a PC monitor. A TV keeps it: it maps
+// what it cannot show, and the emissives were approved on one.
+inline float auto_peak(float windows,float paper,const Display& d){
+ return std::abs(windows-stand_in)<1&&d.found&&!d.peak&&!d.hlg?paper:windows;
+}
 inline float srgb_linear(float c){return c<=.04045f?c/12.92f:std::pow((c+.055f)/1.055f,2.4f);}
 inline float pq(float nits){
  const float y=std::pow(std::clamp(nits,0.f,10000.f)/10000,.1593017578125f);

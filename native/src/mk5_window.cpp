@@ -864,21 +864,40 @@ struct Mk5Window::Impl {
         if(scalefx_amount)scalefx=std::make_shared<mk5sfx::Pipeline>(device.Get());
         if(smaa_enabled)smaa=std::make_shared<mk5smaa::Pipeline>(device.Get());
     }
-    // Windows "SDR content brightness" of the monitor, in nits (1000 = 80 nits).
-    static float sdr_white(HMONITOR monitor){
+    // The active display path of a monitor.
+    static bool display_path(HMONITOR monitor,DISPLAYCONFIG_PATH_INFO& found){
         MONITORINFOEXW info{};info.cbSize=sizeof(info);UINT32 paths=0,modes=0;
-        if(!GetMonitorInfoW(monitor,&info)||GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes)!=ERROR_SUCCESS)return 203;
+        if(!GetMonitorInfoW(monitor,&info)||GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes)!=ERROR_SUCCESS)return false;
         std::vector<DISPLAYCONFIG_PATH_INFO> path(paths);std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
-        if(QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&paths,path.data(),&modes,mode.data(),nullptr)!=ERROR_SUCCESS)return 203;
+        if(QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&paths,path.data(),&modes,mode.data(),nullptr)!=ERROR_SUCCESS)return false;
         for(UINT32 i=0;i<paths;++i){
             DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
             source.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof(source),path[i].sourceInfo.adapterId,path[i].sourceInfo.id};
-            if(DisplayConfigGetDeviceInfo(&source.header)!=ERROR_SUCCESS||std::wcscmp(source.viewGdiDeviceName,info.szDevice))continue;
-            DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
-            white.header={DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,sizeof(white),path[i].targetInfo.adapterId,path[i].targetInfo.id};
-            if(DisplayConfigGetDeviceInfo(&white.header)==ERROR_SUCCESS&&white.SDRWhiteLevel)return float(white.SDRWhiteLevel)*80/1000;
+            if(DisplayConfigGetDeviceInfo(&source.header)==ERROR_SUCCESS&&!std::wcscmp(source.viewGdiDeviceName,info.szDevice)){found=path[i];return true;}
         }
-        return 203;
+        return false;
+    }
+    // Windows "SDR content brightness" of the monitor, in nits (1000 = 80 nits).
+    static float sdr_white(HMONITOR monitor){
+        DISPLAYCONFIG_PATH_INFO path{};if(!display_path(monitor,path))return 203;
+        DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
+        white.header={DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,sizeof(white),path.targetInfo.adapterId,path.targetInfo.id};
+        return DisplayConfigGetDeviceInfo(&white.header)==ERROR_SUCCESS&&white.SDRWhiteLevel?float(white.SDRWhiteLevel)*80/1000:203;
+    }
+    // What the monitor's EDID says of HDR (mk5hdr::Display), from the copy Windows keeps.
+    static mk5hdr::Display hdr_display(HMONITOR monitor){
+        DISPLAYCONFIG_PATH_INFO path{};if(!display_path(monitor,path))return {};
+        DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
+        name.header={DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,sizeof(name),path.targetInfo.adapterId,path.targetInfo.id};
+        if(DisplayConfigGetDeviceInfo(&name.header)!=ERROR_SUCCESS)return {};
+        // \\?\DISPLAY#<model>#<instance>#{class} -> Enum\DISPLAY\<model>\<instance>
+        std::wstring key=name.monitorDevicePath;const auto last=key.rfind(L'#');
+        if(key.size()<4||last==std::wstring::npos||last<4)return {};
+        key=key.substr(4,last-4);std::replace(key.begin(),key.end(),L'#',L'\\');
+        key=L"SYSTEM\\CurrentControlSet\\Enum\\"+key+L"\\Device Parameters";
+        BYTE edid[1024];DWORD size=sizeof(edid);
+        if(RegGetValueW(HKEY_LOCAL_MACHINE,key.c_str(),L"EDID",RRF_RT_REG_BINARY,nullptr,edid,&size)!=ERROR_SUCCESS)return {};
+        return mk5hdr::display(edid,size);
     }
     void enable_hdr(){
         if(!hdr_mode)return;
@@ -894,7 +913,7 @@ struct Mk5Window::Impl {
         }
         hdr=true;hdr_state=1;
         hdr_settings.paper=paper_setting?float(paper_setting):sdr_white(display?desc.Monitor:MonitorFromWindow(hwnd.load(),MONITOR_DEFAULTTONEAREST));
-        hdr_settings.peak=peak_setting?float(peak_setting):(display&&desc.MaxLuminance>0?desc.MaxLuminance:1000.f);
+        hdr_settings.peak=peak_setting?float(peak_setting):(display&&desc.MaxLuminance>0?mk5hdr::auto_peak(desc.MaxLuminance,hdr_settings.paper,hdr_display(desc.Monitor)):1000.f);
         hdr_settings.highlights=float(highlight_setting)/100;
         hdr_settings.decode=color_mode==1?mk5color::arcade_decode(crt.mode):0;
     }
