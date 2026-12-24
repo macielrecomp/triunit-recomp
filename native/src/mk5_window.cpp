@@ -1135,12 +1135,12 @@ struct Mk5Window::Impl {
             screen_pixels+=mk5presentation::PlaceScreen(f,frame.width,frame.height,shown,screen_pictures,   // F5: the pictures on screens outside a fight
                 [&](uint64_t key,unsigned w,unsigned h){return large_store->FindPiece(key,w,h);},[&](mk5draw::Context&& c){large_store->Offer(std::move(c));},frame.pieces);
             screen_offered=screen_pictures.offered;
-            stain_pixels+=mk5presentation::PlaceStains(f,frame.width,frame.height,[&](uint64_t key,unsigned w,unsigned h){return large_store->FindPiece(key,w,h);},beside,frame.pieces);   // F4: the floor stains
+            if(!painted(frame)||!frame.fighters.dressing.stage.gore)stain_pixels+=mk5presentation::PlaceStains(f,frame.width,frame.height,[&](uint64_t key,unsigned w,unsigned h){return large_store->FindPiece(key,w,h);},beside,frame.pieces);   // F4: the floor stains
             if(!f.stain.empty())for(const uint32_t tag:f.stain)stain_shown+=tag!=0;
             if(frame.actors&&frame.fighters.opaque_order.size()==area)
                 for(size_t at=0;at<area;++at)if(frame.pieces.shadow[at])frame.fighters.opaque_order[at]=UINT64_MAX;
         }else if(!scenery_8x){   // the HUD "A refinado" and a chosen screen's text (mk5_hud_8x.hpp: by the scanout's mask, no record)
-            const bool select=frame.fighters.dressing.stage.arena==mk5select::kArena&&painted(frame);
+            const bool select=mk5select::Is(frame.fighters.dressing.stage.arena)&&painted(frame);
             const auto place=[&](mk5presentation::HudPictures& hud,mk5presentation::HudPictures& text,mk5presentation::PieceFrame& out){
                 const auto& colours=frame.actors?frame.fighters.underlay:frame.pixels;   // with fighters' layers Present keeps no pixels: the colours are the underlay (a stale buffer flickered MK2's HUD)
                 const uint8_t game=mk5look23::hud_game.load(std::memory_order_relaxed);
@@ -1249,7 +1249,7 @@ struct Mk5Window::Impl {
         if(frame.painted){
             auto& stage=frame.fighters.dressing.stage;mk5stagegpu::TakeShadows(stage,frame.fighters.opaque_order,frame.draws);
             if(stage.arena==mk5select::kArena)mk5select::Lift(frame.fighters,frame.width);
-            if(stage.arena==mk5select::kArena)select_maker.Make(stage.select,frame.emissive,frame.width,frame.height,[&](const mk5presentation::FighterLayer& l){return large_store?large_store->Find(l):nullptr;});
+            if(mk5select::Is(stage.arena))select_maker.Make(stage.select,frame.emissive,frame.width,frame.height,[&](const mk5presentation::FighterLayer& l){return large_store?large_store->Find(l):nullptr;});
             frame.scaled.clear();frame.over.resize(1);
             mk5presentation::SceneOver4x(stage,frame.actors?frame.fighters.underlay:frame.pixels,frame.width,frame.height,frame.actors?&frame.fighters:nullptr,chosen,frame.over[0]);
         }

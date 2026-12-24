@@ -9,7 +9,13 @@
 // know of a frame of it, read from the arcade's RAM, its program and its graphics (a cache for the picture; not state, and
 // nothing goes back). The window paints it as one more stage (mk5_stage_gpu.hpp, kArena); without a GPU the arcade's own shows.
 namespace mk5select {
-inline constexpr unsigned kArena = 9, kCells = 8, kWidth = 59, kHeight = 74, kScale = 8, kMedal = 7;
+inline constexpr unsigned kArena = 9, kArena2 = 20 /* MK2's (mk2_select.hpp) */, kMost = 12, kCells = 8, kWidth = 59, kHeight = 74, kScale = 8, kMedal = 7;
+inline constexpr bool Is(unsigned arena) { return arena == kArena || arena == kArena2; }
+// A game's sheet (mk5_select_sheet.hpp): its portraits plain, then confirmed, a row each; three bands of letters under them.
+// stone: the part the stone is carved after (new pixels: carved again); line: their pixels a row; rows: of the frame that a band keeps.
+struct Layout { unsigned arena, cells, width, height, stone, sheet_width, sheet_height, letters, line, rows, band_top[2]; };
+inline constexpr Layout kFirst{kArena, kCells, kWidth, kHeight, kMedal, 3776, 1712, 1184, 3776, 22, {8, 232}}, kSecond{kArena2, 12, 55, 70, 2 * kMost + 1, 5280, 1648, 1120, 3328, 19, {3, 254}};
+inline constexpr const Layout& Of(unsigned arena) { return arena == kArena2 ? kSecond : kFirst; }
 // The seven portraits by the fighter's number, then the medal: graphics bit, palette, the palette once confirmed, place in the 534-column frame.
 struct Fact { uint32_t source, palette, picked; int x, y; };
 inline constexpr Fact kFacts[kCells] = {{0x01fff088, 0xffea08e0, 0xffdb9140, 101, 46}, {0x020056dc, 0xffea0cf0, 0xffdb9550, 168, 46}, {0x020189d8, 0xffea1920, 0xffdba180, 168, 128}, {0x0200bd30, 0xffea1100, 0xffdb9960, 235, 128},
@@ -22,16 +28,17 @@ inline constexpr unsigned kChoosing = 4, kLeaving = 13;                // the ga
 
 enum Cell : uint8_t { kPlain, kPicked, kFlash };
 struct Picture { unsigned width = 0, height = 0; std::vector<uint32_t> pixels; };   // 0xffRRGGBB
-struct Art { std::array<Picture, 2 * kCells> cell; std::array<Picture, 2> digit; };   // cell: as shown, then as confirmed; digit: nonzero where drawn
 // A part of the sheet the shader reads (mk5_select_sheet.hpp); a new object whenever its pixels change.
 struct Patch { unsigned x = 0, y = 0, width = 0, height = 0; std::vector<uint32_t> pixels; };
+struct Art { std::array<Picture, 2 * kMost> cell; std::array<Picture, 2> digit; std::shared_ptr<const Patch> stone; };   // cell: as shown, then as confirmed (Layout::cells later); digit: nonzero where drawn; stone: MK2's medal, a part of its own
 struct Screen {
     std::shared_ptr<const Art> art;                       // null: the frame does not show this screen
+    const Layout* layout = &kFirst;
     std::array<int, 2> who{}, state{};                    // state: 0 out, 1 choosing, 2 confirmed
-    std::array<uint8_t, 7> cell{};
+    std::array<uint8_t, kMost> cell{};
     std::array<uint32_t, 8> rows{};                       // a bit a row: shown (the screen comes in by strips)
     float light = 1;                                      // the fade as it leaves
-    std::array<std::shared_ptr<const Patch>, 2 * kCells + 1> sheet{};
+    std::array<std::shared_ptr<const Patch>, 2 * kMost + 2> sheet{};   // the portraits, the letters (at 2 * Layout::cells), MK2's medal
     explicit operator bool() const { return art != nullptr; }
 };
 template <class Rom, class Gfx> Picture Decode(uint32_t source, unsigned width, unsigned height, uint32_t palette, Rom&& rom, Gfx&& gfx) {
@@ -49,7 +56,6 @@ template <class Rom, class Gfx> std::shared_ptr<const Art> Load(Rom&& rom, Gfx&&
     const Picture medal = Decode(kFacts[kMedal].source, unsigned(kMedalSize[0]), unsigned(kMedalSize[1]), kFacts[kMedal].palette, rom, gfx);
     auto& cell = art->cell[kMedal]; cell = {kWidth, kHeight, std::vector<uint32_t>(size_t(kWidth) * kHeight, medal.pixels[0])};
     for (int y = 0; y < kMedalSize[1]; ++y) for (int x = 0; x < int(kWidth); ++x) cell.pixels[size_t(y + kMedalSize[3]) * kWidth + size_t(x)] = medal.pixels[size_t(y) * medal.width + size_t(x - kMedalSize[2])];
-    art->cell[kMedal + kCells] = cell;
     for (unsigned d = 0; d < 2; ++d) { const uint32_t at = kDigits[d]; art->digit[d] = Decode(uint32_t(rom(at + 64) | rom(at + 80) << 16) - 0x02000000u, std::min<unsigned>(rom(at), 32), std::min<unsigned>(rom(at + 16), 32), 0, rom, gfx); }
     return art;
 }

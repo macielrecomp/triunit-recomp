@@ -27,6 +27,7 @@ from .faithful import STEP, down, hold, near
 MARGIN = 8   # original pixels of empty border kept around the sprite, in which its outline may move
 KEEP = 2     # of them, the ones the game reads (mk5presentation::fighter_margin): coverage is 0 beyond 2 pixels
 MAGIC = int.from_bytes(b'L8X1', 'little')
+PORTRAITS, SOFT = {(70, 55)}, .45   # rows, columns of MK2's select portraits (whole pictures: no fighter's layer is without an empty pixel)
 STRENGTH = .55   # the command line's default: the mix the user chose by eye on 29/11/2026, over .75 and 1
 # A scenery block (plan 2026-11-30, F2; mk5draw::Context): PIECE, width, height, then ARGB pixels of the block's art box with
 # BORDER pixels of its list around it: alpha 255 the block's own, 128 the list's other blocks, 0 empty. Drawn whole with
@@ -112,6 +113,13 @@ def matte(rgb, alpha, large, light, strength=1.0):
     return part, cover[:, :, 0]
 
 
+def portrait(rgb, large, light):
+    """A select screen's portrait at 8x, as the networks paint it: nothing holds it to its pixels (matte's rules keep a
+    fighter's cut-out; here they keep the stairs of a picture seen large). Softened first, so its dithering goes."""
+    b = ndimage.gaussian_filter(np.pad(rgb, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0)), 'edge'), (SOFT, SOFT, 0))
+    return down(light(large(b)), 2)
+
+
 def piece(argb, large=None, light=None, strength=PIECE_STRENGTH):
     """A block's 8x picture from its context (PIECE): the list around it drawn with it, cut to the block's own pixels at 8x
     (an empty pixel goes to the nearest block), KEEP pixels of border. Returns RGBA uint8, colour times coverage."""
@@ -149,7 +157,9 @@ def convert(folder, large=None, light=None, strength=1.0, reserve=RESERVE, worke
             rgba = piece(argb, large, light)
         else:
             rgb = np.stack([(argb >> shift) & 255 for shift in (16, 8, 0)], 2).astype(np.float32) / 255
-            part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
+            if large and argb.shape in PORTRAITS and (argb >> 24 == 255).all():
+                part = portrait(rgb, large, light); cover = np.ones(part.shape[:2], np.float32)
+            else: part, cover = matte(rgb, argb >> 24 != 0, large, light, strength) if large else plain(rgb, argb >> 24 != 0)
             cut = (MARGIN - KEEP) * 8
             rgba = np.rint(np.dstack([part, cover])[cut:-cut, cut:-cut] * 255).astype(np.uint8)
         target = Path(folder) / (path.stem + '.png'); partial = Path(folder) / (path.stem + '.tmp')   # whole or absent for the game

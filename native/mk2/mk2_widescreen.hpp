@@ -38,6 +38,9 @@ inline bool StreamerCode(uint32_t pc){for(const auto& r:kStreamerCode)if(pc>=r.f
 constexpr uint32_t kPaletteTable=0x0105bb30,kPaletteEntry=0x40;constexpr unsigned kPaletteSlots=0x3c;
 // The object pool's free list: its head long; each free object's first long links the next (0 ends it; FF8090D0).
 constexpr uint32_t kFreeList=0x01060130;constexpr size_t kPoolObjects=4096;
+// The two who look out from behind a trunk of the Forest, by their palettes (their pictures at FFC07570 and FFC07600, the task
+// at FFA070E0): they step 24 columns out, stand, step back and stop there. No flight across the picture (BootVideo::WideMove).
+constexpr uint32_t kSpies[2]={0xffafcd00,0xffafd110};
 // An object's x velocity and x position longs (16.16), their offsets from the object (bits): each frame's move adds the
 // velocity to the position. The y velocity is the long after the x velocity (the walk's move reads the x and y
 // velocities and positions from 40h on at FF804030 and adds each velocity to its position at FF804070/FF804080).

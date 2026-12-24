@@ -54,10 +54,9 @@ void first_fighter_dma(bool first_line_enabled) {
 void blood_in_front_of_retained_fighter() {
     mk2::Program splash;
     constexpr auto descriptor=(0xffbecd10u-0xff800000u)/8;
-    splash.bytes.resize(descriptor+14);
-    splash.bytes[descriptor]=35;
-    splash.bytes[descriptor+2]=11;
-    splash.bytes[descriptor+13]=0x90;
+    constexpr auto other=(0xffbed330u-0xff800000u)/8;   // the smaller splash's, the last of the table: the painted stages keep both
+    splash.bytes.resize(other+14);
+    for(const auto at:{descriptor,other}){splash.bytes[at]=35;splash.bytes[at+2]=11;splash.bytes[at+13]=0x90;}
     splash.graphics.assign(50,0xff);
 
     mk2::BootVideo video;

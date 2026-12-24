@@ -84,6 +84,12 @@ public:
                word(object+0x100)==0x8208 && word(object+0x110)==0x0410)
                 out.video.KeepBlood(int16_t(word(object+0x90)),int16_t(word(object+0xb0)),
                                     (word(object+0xf0)&0x10)!=0,word(object+0x140));
+        } else if(s.next_pc==0xff9b0e60 && s.a[9]==0xff9b0320 && (s.board.dip_switches&0x4000) &&
+                  (mode==2 || mode==5 || mode==6 || mode==7)) {   // the smaller splash
+            const auto object=s.a[8];
+            if(object>=0x01000000 && object<=0x013ffeb0 && !(object&15) &&
+               word(object+0x100)==0xac94 && word(object+0x110)==0x0410)
+                out.video.KeepSpill(int16_t(word(object+0x90)),int16_t(word(object+0xb0)),(word(object+0xf0)&0x10)!=0);
         }
     }
     uint64_t FighterOwner()const{

@@ -5,8 +5,9 @@
 // medal, then the letters (title, credits, the players' numbers), all at 8x. A portrait takes its Hi-Res Art picture when
 // the store has one (asked for as a fighter's layer, so the same tool draws it), else its own pixels made larger.
 namespace mk5select {
-inline constexpr unsigned kCellW = kWidth * kScale, kCellH = kHeight * kScale, kBandRows = 22, kBandH = kBandRows * kScale, kSheetW = kCells * kCellW, kSheetH = 2 * kCellH + 3 * kBandH;
-inline constexpr unsigned kBandTop[2] = {8, 232}, kBandLeft = 67, kDigitStep = 32;   // the frame's rows and column the title's and the credits' bands start at
+inline constexpr unsigned kBandRows = 22, kBandH = kBandRows * kScale;
+static_assert(kFirst.sheet_width == kCells * kWidth * kScale && kFirst.sheet_height == kFirst.letters + 3 * kBandH && kSecond.sheet_width == 12 * 55 * kScale && kSecond.sheet_height == kSecond.letters + 3 * kBandH);
+inline constexpr unsigned kBandLeft = 67, kDigitStep = 32;   // the frame's column the title's and the credits' bands start at
 // Catmull-Rom at 8x, an axis at a time.
 inline std::vector<uint32_t> Larger(const Picture& p) {
     const auto pass = [](const std::vector<float>& a, unsigned w, unsigned h) {   // each row 8 times as long, the axes turned
@@ -26,15 +27,16 @@ inline std::vector<uint32_t> Larger(const Picture& p) {
     return o;
 }
 struct Maker {
-    std::array<std::shared_ptr<const Patch>, 2 * kCells + 1> sheet; std::array<bool, 2 * kCells> large{}; std::vector<uint8_t> letters;
+    decltype(Screen::sheet) sheet; std::array<bool, 2 * kMost> large{}; std::vector<uint8_t> letters;
     // find(layer): its 8x picture or null (LargeStore::Find). mask: the frame's letters (mk5look23::ScreenLetter).
     template <class Find> void Make(Screen& s, const std::vector<uint8_t>& mask, unsigned width, unsigned height, Find&& find) {
-        for (unsigned i = 0; i < 2 * kCells - 1; ++i) {   // not the medal's second
-            if (large[i]) continue;
-            const Picture& p = s.art->cell[i]; mk5presentation::FighterLayer layer; layer.width = p.width; layer.height = p.height; layer.smooth = true; layer.pixels = p.pixels;
+        const Layout& of = *s.layout; const unsigned kLetters = 2 * of.cells;
+        for (unsigned i = 0; i < 2 * of.cells; ++i) {
+            const Picture& p = s.art->cell[i]; if (large[i] || !p.width) continue;   // MK1's medal has no second
+            const unsigned kCellW = of.width * kScale, kCellH = of.height * kScale; mk5presentation::FighterLayer layer; layer.width = p.width; layer.height = p.height; layer.smooth = true; layer.pixels = p.pixels;
             const std::shared_ptr<const mk5presentation::LargeFighter> art = find(layer);
             if (!art && sheet[i]) continue;
-            auto to = std::make_shared<Patch>(Patch{i % kCells * kCellW, i / kCells * kCellH, kCellW, kCellH, {}});
+            auto to = std::make_shared<Patch>(Patch{i % of.cells * kCellW, i / of.cells * kCellH, kCellW, kCellH, {}});
             constexpr unsigned m = unsigned(mk5presentation::fighter_margin) * kScale;
             if (art && art->width == kCellW + 2 * m && art->height == kCellH + 2 * m) {
                 to->pixels.resize(size_t(kCellW) * kCellH); large[i] = true;
@@ -50,20 +52,22 @@ struct Maker {
         if (mask.size() == size_t(width) * height) {
             const int off = (534 - int(width)) / 2; std::vector<uint8_t> now(size_t(2) * kBandRows * 400 + 8, 0);
             for (unsigned b = 0; b < 2; ++b) for (unsigned y = 0; y < kBandRows; ++y) {
-                const unsigned row = kBandTop[b] + y; if (row >= height || !(s.rows[row / 32] >> (row % 32) & 1)) continue;
+                const unsigned row = of.band_top[b] + y; if (row >= height || y >= of.rows || !(s.rows[row / 32] >> (row % 32) & 1)) continue;
                 for (unsigned x = 0; x < 400; ++x) now[(size_t(b) * kBandRows + y) * 400 + x] = mk5look23::ScreenLetter(mask[size_t(row) * width + size_t(int(x + kBandLeft) - off)]);
             }
-            if (s.light >= 1 && now != letters) { letters = std::move(now); Write(*s.art); }   // the fade's letters stay as they were
+            if (s.light >= 1 && now != letters) { letters = std::move(now); Write(*s.art, of); }   // the fade's letters stay as they were
         }
-        if (!sheet[2 * kCells]) { letters.assign(size_t(2) * kBandRows * 400 + 8, 0); Write(*s.art); }
+        if (!sheet[kLetters]) { letters.assign(size_t(2) * kBandRows * 400 + 8, 0); Write(*s.art, of); }
+        if (s.art->stone) sheet[of.stone] = s.art->stone;
         s.sheet = sheet;
     }
 private:
-    void Write(const Art& art) {
-        auto to = std::make_shared<Patch>(Patch{0, 2 * kCellH, kSheetW, 3 * kBandH, {}}); to->pixels.assign(size_t(kSheetW) * 3 * kBandH, 0xff000000u);
+    void Write(const Art& art, const Layout& of) {
+        const unsigned kLineW = of.line;
+        auto to = std::make_shared<Patch>(Patch{0, of.letters, kLineW, 3 * kBandH, {}}); to->pixels.assign(size_t(kLineW) * 3 * kBandH, 0xff000000u);
         const auto put = [&](std::vector<uint32_t> a, unsigned w, unsigned h, unsigned x0, unsigned y0) {
             for (unsigned k = 1; k < kScale; k *= 2) a = mk5presentation::Scale2x(a, w * k, h * k);
-            for (unsigned y = 0; y < h * kScale; ++y) for (unsigned x = 0; x < w * kScale; ++x) if (a[size_t(y) * w * kScale + x]) to->pixels[size_t(y0 + y) * kSheetW + x0 + x] = 0xffffffffu;
+            for (unsigned y = 0; y < h * kScale; ++y) for (unsigned x = 0; x < w * kScale; ++x) if (a[size_t(y) * w * kScale + x]) to->pixels[size_t(y0 + y) * kLineW + x0 + x] = 0xffffffffu;
         };
         for (unsigned b = 0; b < 2; ++b) { std::vector<uint32_t> a(size_t(kBandRows) * 400); for (size_t i = 0; i < a.size(); ++i) a[i] = letters[size_t(b) * a.size() + i]; put(std::move(a), 400, kBandRows, 0, b * kBandH); }
         for (unsigned d = 0; d < 2; ++d) {   // in the middle of its square
@@ -72,7 +76,7 @@ private:
             for (unsigned y = 0; y < p.height; ++y) for (unsigned x = 0; x < p.width; ++x) a[size_t(y0 + y) * kDigitStep + x0 + x] = p.pixels[size_t(y) * p.width + x] != 0;
             put(std::move(a), kDigitStep, kBandRows, d * kDigitStep * kScale, 2 * kBandH);
         }
-        sheet[2 * kCells] = std::move(to);
+        sheet[2 * of.cells] = std::move(to);
     }
 };
 // The fighters stand on the painted floor, kLift rows above the arcade's, whose feet touch the frame's last row.
@@ -84,7 +88,7 @@ inline void Lift(mk5presentation::FighterFrame& f, unsigned width) {
 }
 // The shader's constants (its cbuffer U) but the first two, its target's size.
 inline void Constants(float* c, const Screen& s, uint32_t tick, unsigned width) {
-    const uint32_t cells = [&] { uint32_t v = 0; for (unsigned i = 0; i < 7; ++i) v |= uint32_t(s.cell[i]) << (2 * i); return v; }();
+    const uint32_t cells = [&] { uint32_t v = 0; for (unsigned i = 0; i < kMost; ++i) v |= uint32_t(s.cell[i]) << (2 * i); return v; }();
     c[2] = float(tick) / 54.7f; c[3] = float(width) / 534 * (8.f / 9); const int cur[4] = {s.who[0], s.who[1], s.state[0], s.state[1]};
     std::memcpy(c + 4, cur, sizeof cur); c[8] = s.light; std::memcpy(c + 9, &cells, 4); c[10] = c[11] = 0; std::memcpy(c + 12, s.rows.data(), 32);
 }

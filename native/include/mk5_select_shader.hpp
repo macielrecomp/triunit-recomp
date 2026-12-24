@@ -3,9 +3,9 @@
 // the top, both in the picture's heights. Scene: the stone, its colour and height, once a size; Bake: the light on it,
 // once too (nine tenths of the screen's GPU time while it was every frame's); Floor: the torches, the cursors, every frame; Text: the letters, when they change; Post: the finished picture, under the fighters.
 namespace mk5select {
-inline constexpr char kShader[] = R"HLSL(cbuffer U:register(b0){float2 res;float tim;float hw;int4 cur;float light;uint cells;uint2 spare;uint4 rows[2];}   // hw: half the picture's width in its heights; cur: P1's and P2's portrait, P1's and P2's state (0 out, 1 choosing, 2 confirmed); cells: two bits a portrait (mk5select::Cell)
+// Both games' (kHead, then the game's own: this one or mk5_select2_shader.hpp's).
+inline constexpr char kHead[] = R"HLSL(cbuffer U:register(b0){float2 res;float tim;float hw;int4 cur;float light;uint cells;uint2 spare;uint4 rows[2];}   // hw: half the picture's width in its heights; cur: P1's and P2's portrait, P1's and P2's state (0 out, 1 choosing, 2 confirmed); cells: two bits a portrait (mk5select::Cell)
 Texture2D tP:register(t0);Texture2D tF:register(t1);Texture2D tT:register(t2);Texture2D tA:register(t3);Texture2D tB:register(t4);Texture2D tG:register(t5);Texture2D tH:register(t6);Texture2D tI:register(t7);SamplerState S:register(s0);Texture2D<float> tN:register(t8);SamplerState SWr:register(s1);
-#define SHEET float2(3776,1712)   // the sheet: eight cells of 472 x 592 a row, two rows, then three bands of letters 176 high
 static const float PI=3.14159265;
 float4 VS(uint i:SV_VertexID):SV_Position{return float4(i==1?3.:-1.,i==2?-3.:1.,0,1);}
 #define sat saturate
@@ -22,6 +22,8 @@ float box(float2 p,float2 b){float2 d=abs(p)-b;return length(max(d,0))+min(max(d
 float2 P(float2 sp){return float2((sp.x/res.x-.5)*2*hw,sp.y/res.y);}
 float2 Q(float2 p){return float2(p.x/(2*hw)+.5,p.y);}
 float3 aces(float3 x){return sat((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));}
+)HLSL";
+inline constexpr char kShader[] = R"HLSL(#define SHEET float2(3776,1712)   // the sheet: eight cells of 472 x 592 a row, two rows, then three bands of letters 176 high
 // ---- the grid: seven portraits and the medal, where the arcade has them
 static const float TOP=.3268;   // the upper row's middle
 static const float2 CELL[8]={float2(-2,0),float2(-1,0),float2(-1,1),float2(0,1),float2(1,1),float2(1,0),float2(2,0),float2(0,0)};

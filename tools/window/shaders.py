@@ -41,6 +41,7 @@ WINDOW = ROOT / "native/src/mk5_window.cpp"
 STAGE = ROOT / "native/include/mk5_stage_gpu.hpp"
 STAGE_HLSL = ROOT / "native/include/mk5_stage_gpu_shader.hpp"
 SELECT = ROOT / "native/include/mk5_select_shader.hpp"
+SELECT2 = ROOT / "native/include/mk5_select2_shader.hpp"
 OUT = ROOT / "generated/tools/game-shaders"
 STAGES = {"vertex": ("vs_6_0", "vert"), "fragment": ("ps_6_0", "frag")}
 
@@ -103,12 +104,15 @@ def stage_sources() -> dict[str, str]:
 def sources() -> dict[str, str]:
     oklab = _one(r'#define MK5_OKLAB_HLSL R"HLSL\((.*?)\)HLSL"', COLOR.read_text(encoding="utf-8"), "MK5_OKLAB_HLSL")
     window = WINDOW.read_text(encoding="utf-8")
+    select = SELECT.read_text(encoding="utf-8")
+    head = joined(select, "inline constexpr char kHead[] = ", {})
     return {"crt": joined(CRT.read_text(encoding="utf-8"), "constexpr char shader[]=", {"MK5_OKLAB_HLSL": oklab}),
             "bezel": joined(window, "constexpr char bezel_shader[]=", {}),
             "overlay": joined(window, "constexpr char overlay_shader[]=", {}),
             "scalefx": joined(SCALEFX.read_text(encoding="utf-8"), "constexpr char shader[]=", {}),
             "smaa": joined(SMAA.read_text(encoding="utf-8"), "inline constexpr char shader[] =", {}, ROOT / "native/include"),
-            "select": joined(SELECT.read_text(encoding="utf-8"), "inline constexpr char kShader[] = ", {}),
+            "select": head + joined(select, "inline constexpr char kShader[] = ", {}),
+            "select2": head + joined(SELECT2.read_text(encoding="utf-8"), "inline constexpr char kShader2[] = ", {}),
             "edr": edr(joined(HDR.read_text(encoding="utf-8"), "constexpr char shader[]=", {"MK5_OKLAB_HLSL": oklab}))} | stage_sources()
 
 
@@ -175,8 +179,8 @@ def variants() -> list[Variant]:
     out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Masks", "Actors")]
     out += [Variant(f"{arena}-{entry.lower()}.fragment", arena, "fragment", entry, 10)
             for arena in stage_sources() if arena != "stage" for entry in ("Scene", "Floor", "Post")]
-    # MK1 Remastered's select screen, painted as one more of them.
-    out += [Variant(f"select-{entry.lower()}.fragment", "select", "fragment", entry, 10) for entry in ("Scene", "Bake", "Floor", "Text", "Post")]
+    # MK1 and MK2 Remastered's select screens, painted as one more of them each.
+    out += [Variant(f"{name}-{entry.lower()}.fragment", name, "fragment", entry, 10) for name in ("select", "select2") for entry in ("Scene", "Bake", "Floor", "Text", "Post")]
     return out
 
 

@@ -38,7 +38,7 @@ class Sources(unittest.TestCase):
 
     def test_the_painted_stages_are_the_windows_texts(self):
         found = shaders.stage_sources()
-        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in range(1, 7))])
+        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in (*range(1, 7), *range(10, 20)))])   # MK1's, then MK2's
         for name, scene in ((1, "the full moon and incense"), (3, "// THE PIT:"), (6, "// WARRIOR SHRINE")):   # kStage's order
             self.assertIn(scene, found[f"stage-{name}"])
         for name, text in found.items():
@@ -46,11 +46,12 @@ class Sources(unittest.TestCase):
             self.assertEqual(text.count("float4 Post("), name != "stage")
             self.assertIn("register(t9,space2)", shaders.stage_text(text, "fragment"))
         entries = {v.name: (v.entry, v.textures) for v in shaders.variants()}
-        select = shaders.sources()["select"]
-        self.assertIn("register(t0,space2)", shaders.stage_text(select, "fragment"))
-        for entry in ("Scene", "Bake", "Floor", "Text", "Post"):      # the select screen's, both raw literals joined
-            self.assertEqual(select.count(f"{'Baked' if entry == 'Bake' else 'float4'} {entry}("), 1)
-            self.assertEqual(entries[f"select-{entry.lower()}.fragment"], (entry, 10))
+        for name in ("select", "select2"):                            # the select screens': kHead, then all their raw literals
+            select = shaders.sources()[name]
+            self.assertIn("register(t0,space2)", shaders.stage_text(select, "fragment"))
+            for entry in ("Scene", "Bake", "Floor", "Text", "Post"):
+                self.assertEqual(select.count(f"{'Baked' if entry == 'Bake' else 'float4'} {entry}("), 1)
+                self.assertEqual(entries[f"{name}-{entry.lower()}.fragment"], (entry, 10))
         self.assertEqual((entries["stage-masks.fragment"], entries["stage-6-post.fragment"]), (("Masks", 10), ("Post", 10)))
 
     def test_edr_is_the_hdr_pass_with_the_macos_output(self):

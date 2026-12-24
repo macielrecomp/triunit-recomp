@@ -519,6 +519,29 @@ void art_under_a_fighter() {
         check(shown[1] != shown[0] && under == shown && (!marked || behind[1] == (mk5stage::scenery | shown[1])), "art: the scenery under a fighter takes the look");
     }
 }
+// What lies under a fighter or his shadow is the last scenery drawn there, whatever is drawn beside it or over it since: a shadow
+// next to a trunk is no trunk (24/12, the Forest).
+void beneath_a_shadow() {
+    Board b; b.video.EnableFighters(); auto& dma = b.video.dma_registers; const auto at = [](unsigned x) { return size_t(2) * 512 + x; };
+    const auto draw = [&](unsigned x, unsigned slot, uint16_t pen) { dma[4] = dma[17] = uint16_t(x); dma[5] = dma[12] = dma[13] = 2; dma[6] = dma[7] = 1; dma[9] = pen; b.video.dma_palette = uint16_t(slot << 8); b.video.StartDma(0x800c, b.board, {}); };
+    b.video.scenery_known = true; b.video.scenery_slots.fill(false); b.video.scenery_slots[0x21] = b.video.scenery_slots[0x22] = true;
+    draw(100, 0x21, 3); draw(101, 0x22, 5); draw(100, 0x05, 1);   // the floor, a trunk beside it, the shadow on the floor
+    check((b.video.vram[at(100)] & 0x7fff) == 0x0501 && (b.video.Beneath(at(100)) & 0x7fff) == 0x2103 && (b.video.Beneath(at(101)) & 0x7fff) == 0x2205, "art: under a shadow lies the floor it was drawn over");
+    draw(100, 0x22, 6); check((b.video.Beneath(at(100)) & 0x7fff) == 0x2206, "art: scenery drawn over it later is the scenery there");
+}
+// The floor's blood of the stages the window paints: a splash is a mound of liquid in the colours' high byte, deeper where two lie.
+void floor_blood() {
+    std::vector<uint8_t> dot(20 * 6, 1); const mk5gore::Stamp stamp(dot.data(), 20, 6); constexpr unsigned w = 80, h = 40;
+    std::vector<uint32_t> none(w * h, 0xff123456u), one = none, two = none, part = none, edge = none; const mk5gore::Stain s{30, 20, false, 0, 256};
+    mk5gore::Pour(none, w, h, {}, &stamp); mk5gore::Pour(one, w, h, {s}, &stamp); mk5gore::Pour(two, w, h, {s, s}, &stamp);
+    auto half = s; half.part = 128; mk5gore::Pour(part, w, h, {half}, &stamp); auto out = s; out.x = -15; out.y = 36; mk5gore::Pour(edge, w, h, {out}, &stamp);
+    const auto depth = [&](const std::vector<uint32_t>& p, unsigned x, unsigned y) { return p[y * w + x] >> 24; };
+    check(std::all_of(none.begin(), none.end(), [](uint32_t c) { return c == 0x123456u; }), "blood: a dry floor holds none");
+    check(std::all_of(one.begin(), one.end(), [](uint32_t c) { return (c & 0xffffff) == 0x123456u; }), "blood: the scenery's colours stay");
+    check(depth(one, 40, 23) > 90 && depth(one, 30, 23) < depth(one, 40, 23) && depth(one, 60, 23) < 14 && depth(one, 5, 5) == 0, "blood: a mound that thins out");
+    check(depth(two, 40, 23) == std::min(255u, 2 * depth(one, 40, 23)) && depth(part, 40, 23) == depth(one, 40, 23) / 2, "blood: two lie deeper, one half fallen shallower");
+    check(depth(edge, 0, 39) > 0, "blood: a splash across the picture's corner");
+}
 // In the scanout: off, not a pixel differs; on, the arena's scenery takes it over the presentation alone.
 void art_in_the_scanout() {
     for (const bool wide : {false, true}) {
@@ -539,7 +562,7 @@ void art_in_the_scanout() {
 }
 
 int main() {
-    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); kahns_end_colour(); old_light_under_the_art(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); }
+    try { pit2_moon(); pit2_glow(); sky_follows_the_key(); fight_modes_only(); wide_margin_takes_the_look(); fighter_over_the_moon(); round3_pens(); art_scenes(); art_floor_row(); art_held_page(); art_named(); continue_doors(); between_rounds(); kahns_end_colour(); old_light_under_the_art(); art_shapes(); art_lights(); art_in_the_scanout(); art_under_a_fighter(); art_at_the_pits_bottom(); beneath_a_shadow(); floor_blood(); }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }
     if (failures) return 1;
     std::cout << "mk2 stage looks: ok\n";

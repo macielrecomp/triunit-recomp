@@ -7,6 +7,7 @@
 #include "../include/mk5_look23.hpp"
 #include "../include/mk5_fighter_video.hpp"
 #include "../include/mk5_blood_shade.hpp"
+#include "../include/mk5_gore.hpp"
 #include <algorithm>
 #include <optional>
 #include <cstdlib>
@@ -34,7 +35,13 @@ struct BootVideo {
     uint16_t dma_palette = 0;
     std::array<uint16_t, 18> dma_registers{};
     static constexpr uint16_t backdrop_owner=0x8000;
-    void EnableBackdrop(){backdrop.resize(vram.size());}
+    void EnableBackdrop(){backdrop.resize(vram.size());beneath.resize(vram.size());}
+    // The pen a pixel had before a fighter or his shadow was drawn on it, the floor's too (the backdrop holds the scenery
+    // list's alone). Each page is drawn anew every frame: not state. scenery_slots: the stage's palettes, told by the scanout: a
+    // piece the game does not name as a fighter's is known by its own (none told: every draw that is not a fighter's).
+    mutable std::array<bool,128> scenery_slots{};mutable bool scenery_known=false;
+    std::vector<uint16_t> layer_beneath;   // the wide layer's: its planes may stand elsewhere than the arcade's
+    uint16_t Beneath(size_t index)const{return beneath[index];}
     void EnableFighters(){fighters_enabled=true;}
     bool FightersEnabled()const{return fighters_enabled;}
     const mk5presentation::FighterSurface& FighterVideo()const{return fighters;}
@@ -64,6 +71,7 @@ struct BootVideo {
             return uint16_t((vram[index+x]&0x7fff)|(scenery?backdrop_owner:0));
         });
         if(!BackdropEnabled())return;
+        std::copy_n(vram.begin()+index,count,beneath.begin()+index);
         std::transform(vram.begin()+index,vram.begin()+index+count,backdrop.begin()+index,
             [scenery](uint16_t pen){return uint16_t((pen&0x7fff)|(scenery?backdrop_owner:0));});
     }
@@ -88,13 +96,23 @@ struct BootVideo {
             blood_pixels[y*width+x]=uint8_t(pixel);
         }
         stain_memo.clear();
+        // The painted stages' floor blood (mk5_gore.hpp): both splashes' last pictures as depths, and every picture from the landing on.
+        for(size_t k=0;k<kLandings.size();++k){
+            const uint32_t at=kLandings[k];auto& l=landings[k];l={word(at+64),word(at+80),int16_t(word(at)),int16_t(word(at+32)),int16_t(word(at+48))};
+            if(k!=kFlat[0]&&k!=kFlat[1])continue;
+            const unsigned w=word(at),h=word(at+16);BootVideo one;BoardBootControls controls;auto& q=one.dma_registers;
+            q[2]=l.low;q[3]=l.high;q[6]=uint16_t(w);q[7]=uint16_t(h);q[13]=uint16_t(h-1);q[17]=uint16_t(w-1);one.StartDma(word(at+96)|0x8002,controls,program.graphics);
+            std::vector<uint8_t> shape(size_t(w)*h);for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)shape[y*w+x]=one.vram[y*512+x]!=0;
+            stamps[k==kFlat[1]]=mk5gore::Stamp(shape.data(),int(w),int(h),k==kFlat[1]?64:mk5gore::kDepth);
+        }
+        star.assign(vram.size(),0);spills.clear();for(auto& p:pools)p.clear();
         blood_layer.resize(vram.size());
         blood_pen.resize(vram.size());
         blood_floor.resize(vram.size());
     }
     bool BloodEnabled()const { return !blood_layer.empty(); }
     void ClearBlood() {
-        blood_stains.clear();
+        blood_stains.clear();spills.clear();for(auto& p:pools)p.clear();
         std::fill(blood_layer.begin(),blood_layer.end(),0);
         std::fill(blood_pen.begin(),blood_pen.end(),0);
         std::fill(blood_floor.begin(),blood_floor.end(),0);
@@ -107,12 +125,37 @@ struct BootVideo {
         auto& colors=blood_stains[{x,y,flip}].colors;
         std::copy_n(palette_ram.begin()+(palette&0x7f00),colors.size(),colors.begin());
     }
+    // The other splash (a blade's, a punch's), which the arcade wipes: it stays on the painted stages' floor only.
+    void KeepSpill(int16_t x,int16_t y,bool flip){
+        if(!BloodEnabled())return;
+        if(spills.size()>=kSpills)spills.erase(spills.begin());
+        spills.push_back({x,y,flip,1});
+    }
+    // A splash being drawn: which of its pictures (kLandings), -1 none.
+    int Landing(const std::array<uint16_t,18>& r)const{
+        if(!BloodEnabled()||(r[2]|r[3])==0)return -1;
+        for(size_t k=0;k<landings.size();++k)if(r[2]==landings[k].low&&r[3]==landings[k].high)return int(k);
+        return -1;
+    }
+    // Its pool while it falls, where its last picture will lie: x, y the picture's corner in VRAM's page.
+    void Pool(int k,int x,int y,bool flip,unsigned page){
+        const bool other=k>int(kFlat[0]);const auto& l=landings[size_t(k)];const auto& last=landings[kFlat[other]];
+        const auto hot=[&](const Splash& s){return flip?s.width-1-s.x:s.x;};
+        pools[page].push_back({int16_t(x+hot(l)-hot(last)),int16_t(y+l.y-last.y),flip,uint8_t(other),kGrown[size_t(k)]});
+    }
+    const std::vector<mk5gore::Stain>& Pools(unsigned page)const{return pools[page];}
+    const mk5gore::Stamp* Stamps()const{return stamps.data();}
+    // The splash's flat last picture shown there: the pool is in its place.
+    bool Star(size_t index)const{return index<star.size()&&star[index]==(vram[index]|0x8000u);}
+    bool WideStar(size_t at)const{return at<wide_star.size()&&wide_star[at]&&wide_star[at]==wide.pens[at];}
     // The palette fades of the program dim the stains in the scanout (mk5_blood_shade.hpp): each stain pixel keeps the
     // pen of the word it first covers here and that pen's brightness through the palette of this draw.
     void DrawBlood(uint32_t page,uint32_t camera,uint32_t clip_start,uint32_t clip_end,bool visible=true) {
-        if(blood_stains.empty())return;
         const unsigned page_x=uint16_t(page), page_y=page>>16;
         if(page_y!=0 && page_y!=256)return;
+        auto& pool=pools[page_y?1:0];pool.clear();
+        if(visible)for(const auto& s:spills)pool.push_back({int16_t(int(page_x)+s.x-int16_t(camera)),int16_t(s.y-int16_t(camera>>16)),s.flip,s.kind});
+        if(blood_stains.empty())return;
         std::fill_n(blood_layer.begin()+page_y*512,256*512,0);
         if(wide.book.On()){   // F4: the stains' pictures and where each pixel stands in its own (not state)
             blood_tag.resize(vram.size());std::fill_n(blood_tag.begin()+page_y*512,256*512,0u);
@@ -130,6 +173,7 @@ struct BootVideo {
         for(auto& [pose,stain]:blood_stains) {
             const auto [origin_x,origin_y,flip]=pose;
             const uint32_t tag=StainTag(stain.colors,flip);
+            pool.push_back({int16_t(page_x+origin_x-camera_x),int16_t(origin_y-camera_y),flip});
             for(int dy=0;dy<11;++dy) {
                 const int y=origin_y-camera_y+dy;
                 if(y<top || y>=bottom || y>=256)continue;
@@ -192,7 +236,7 @@ struct BootVideo {
     }
     void QueueBloodDraw(uint32_t cursor,uint32_t page,uint32_t camera,
                         uint32_t clip_start,uint32_t clip_end,bool visible) {
-        if(!blood_stains.empty())blood_draw={cursor,page,camera,clip_start,clip_end,visible};
+        if(BloodEnabled())blood_draw={cursor,page,camera,clip_start,clip_end,visible};
     }
     void DrawQueuedBlood(uint32_t cursor) {
         if(!blood_draw.cursor || blood_draw.cursor!=cursor)return;
@@ -422,12 +466,15 @@ struct BootVideo {
                 wide.Author(e.booked||e.dx!=mk5wide::kExtra?wide.book.Add(e):vram_author);
             }
         }
+        uint16_t* const under=BackdropEnabled()&&!fighter&&!actor&&(!scenery_known||scenery_slots[(dma_palette>>8)&0x7f])?beneath.data():nullptr;
+        const int landing=Landing(dma_registers);const bool flat=landing==int(kFlat[0])||landing==int(kFlat[1]);   // a splash on the floor
+        if(landing>=0&&!wide.Enabled())Pool(landing,dma_registers[4]&0x3ff,dma_registers[5]&0xff,(command&0x10)!=0,dma_registers[5]>>8&1);
         const auto pixels=Render(command,dma_registers,dma_palette,graphics,[&](size_t index,uint16_t pen,bool write){
             auto& dest=vram.at(index);
-            if(write){dest=pen;present_pixel(index);wide.VramAuthor(index,vram_author);
+            if(write){dest=pen;if(under)under[index]=pen;if(flat)star[index]=uint16_t(pen|0x8000);present_pixel(index);wide.VramAuthor(index,vram_author);
                 if(wide_mirror){const int column=int(index&511)+mirror_extra;
                     if(column>=0&&column<mk5wide::kLayerWidth){const size_t at=(index>>9)*mk5wide::kLayerWidth+size_t(column);
-                        wide.Write(at,pen,!wide_mirror_world);if(actor)wide.fixed[at]|=mk5wide::Layer<uint16_t>::kActor;}}}
+                        wide.Write(at,pen,!wide_mirror_world);if(under&&at<layer_beneath.size())layer_beneath[at]=wide.pens[at];if(actor)wide.fixed[at]|=mk5wide::Layer<uint16_t>::kActor;}}}
         },[&]{prepare_fighter_surface();});
         board.dma_command=command; board.io[18]&=uint16_t(~2);
         return pixels;
@@ -587,6 +634,7 @@ struct BootVideo {
     // the shadow's camera, both from the game's RAM): its own, and its earlier flights still crossing the picture.
     std::vector<std::array<uint16_t,12>> WideMove(uint32_t object,int32_t velocity,int32_t x,int screen,const std::array<uint16_t,12>& entry){
         if(wide_slot<0)return {entry};
+        if(const unsigned slot=(entry[8]>>8)&0x7f;slot<wide_palettes.size()&&(wide_palettes[slot]==mk2::wide::kSpies[0]||wide_palettes[slot]==mk2::wide::kSpies[1]))return {entry};
         auto it=std::find_if(wide_moving.begin(),wide_moving.end(),[&](const WideMover& m){return m.object==object;});
         if(!velocity&&it==wide_moving.end())return {entry};
         if(it==wide_moving.end()){wide_moving.push_back({});it=wide_moving.end()-1;it->object=object;}
@@ -676,6 +724,8 @@ struct BootVideo {
     void MirrorWide(size_t start,size_t count){
         if(wide.book.On())std::fill_n(wide.book.vram.begin()+std::ptrdiff_t(start),count,!(start&511)&&count&&!(count&511)?mk5draw::kClear:mk5draw::kCpu);
         wide.Mirror(vram,start,count);
+        if(BackdropEnabled()&&wide.Enabled()&&!(start&511)&&count&&!(count&511)){layer_beneath.resize(wide.pens.size());   // a page clear
+            const size_t from=(start>>9)*mk5wide::kLayerWidth,many=(count>>9)*mk5wide::kLayerWidth;std::copy_n(wide.pens.begin()+from,many,layer_beneath.begin()+from);}
     }
     uint32_t WideBloodPixel(size_t index)const{const auto pixel=wide.blood.empty()?0:wide.blood[index];return pixel?ExpandRgb555(pixel):0;}
     // One entry staged by the shadow walk (r0..r11 as the queue holds them) with the board's current clip; false when the
@@ -794,10 +844,13 @@ struct BootVideo {
         uint16_t* const pens=wide.pens.data();uint8_t* const marks=wide.fixed.data();uint16_t* const stains=wide.blood.empty()?nullptr:wide.blood.data();
         const size_t size=wide.pens.size();const uint16_t booked=wide.booked[(r[8]>>8)&0x7f]?wide.kBooked:0;   // Layer::Book
         const uint8_t actor=mk5wide::Layer<uint16_t>::ActorDraw(r[1])?mk5wide::Layer<uint16_t>::kActor:0;   // a floor shadow
+        uint16_t* const under=scenery_known&&!actor&&!fixed&&layer_beneath.size()==size&&(booked?draw&&draw->layer>=0:scenery_slots[(r[8]>>8)&0x7f])?layer_beneath.data():nullptr;
+        const int landing=Landing(r);const bool flat=landing==int(kFlat[0])||landing==int(kFlat[1]);
+        if(landing>=0){const unsigned page=r[5]>>8&1;if(wide_star.size()!=size)wide_star.assign(size,0);Pool(landing,int(r[4])-mk5wide::kExtra+wide.page_shift[page],r[5]&0xff,(r[1]&0x10)!=0,page);}
         try{
             Render(r[1],r,r[8],graphics,[&](size_t i,uint16_t pen,bool write){
                 if(!write||i>=size)return;
-                pens[i]=uint16_t(pen|booked);marks[i]=uint8_t(fixed|actor);if(stains)stains[i]=0;wide.Stamp(i);
+                pens[i]=uint16_t(pen|booked);if(flat)wide_star[i]=pens[i];if(under)under[i]=pens[i];marks[i]=uint8_t(fixed|actor);if(stains)stains[i]=0;wide.Stamp(i);
             },[]{},mk5wide::kLayerWidth,Passes::write);
         }catch(const std::runtime_error&){return false;}
         return true;
@@ -835,7 +888,7 @@ struct BootVideo {
             : uint16_t((vram[offset] >> 8) | (vram[offset + 1] & 0xff00));
     }
 private:
-    std::vector<uint16_t> backdrop;
+    std::vector<uint16_t> backdrop,beneath;
     bool fighters_enabled=false;
     mk5presentation::FighterSurface fighters;
     mk5presentation::FighterSlots fighter_objects;
@@ -853,6 +906,12 @@ private:
     struct BloodStain { BloodPalette colors{}; std::array<uint16_t,35*11> pen{}; std::array<uint8_t,35*11> floor{};
         template<class A> friend void Fields(A& a,BloodStain& s){a(s.colors,s.pen,s.floor);} };
     std::array<uint8_t,35*11> blood_pixels{};
+    // The splashes' pictures from the landing on (the lists at ff9b00c0 and ff9b02a0), the last of each a flat star; how much of the pool has fallen by each.
+    static constexpr std::array<uint32_t,7> kLandings{0xffbecc30,0xffbecca0,0xffbecd10,0xffbed1e0,0xffbed250,0xffbed2c0,0xffbed330};
+    static constexpr std::array<size_t,2> kFlat{2,6};static constexpr std::array<uint16_t,7> kGrown{110,200,256,70,140,210,256};static constexpr size_t kSpills=256;
+    struct Splash{uint16_t low=0,high=0;int16_t width=0,x=0,y=0;};std::array<Splash,7> landings{};
+    std::vector<mk5gore::Stain> spills;std::vector<uint16_t> star,wide_star;   // spills: in the world, not state (a loaded fight starts without them)
+    std::array<std::vector<mk5gore::Stain>,2> pools;std::array<mk5gore::Stamp,2> stamps;   // each page's stains (VRAM columns, page lines), none of them covered: the painted stages' (mk5_gore.hpp); made again by each DrawBlood
     std::map<std::tuple<int16_t,int16_t,bool>,BloodStain> blood_stains;
     std::vector<uint16_t> blood_layer;
     std::vector<uint16_t> blood_pen;    // per video RAM word under a stain: the floor of its splash pixel
@@ -869,6 +928,7 @@ private:
           v.backdrop,v.fighters,v.fighter_objects,v.draw_queue,v.blood_draw,v.blood_stains,v.blood_layer,v.blood_pen,v.blood_floor,
           v.vents,v.wide_vents,v.vent_pen,v.moons,v.wide_moons);
         v.WideFields(a);
+        if constexpr(A::reading){v.spills.clear();for(auto& p:v.pools)p.clear();}   // another fight's
     }
     // Widescreen state (W4), kept when the session has the wide layer: a session without it drops a file's, and one with
     // it starts over from VRAM when the file has none (a state saved without widescreen). The shadow pass never spans a

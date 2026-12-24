@@ -6,6 +6,7 @@
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_stage_gpu_shader.hpp"
 #include "mk5_select_shader.hpp"
+#include "mk5_select2_shader.hpp"
 #include "mk5_select_sheet.hpp"
 #include <atomic>
 #include <cmath>
@@ -54,15 +55,15 @@ Prep Down4(float4 sp:SV_Position){float2 u=sp.xy/res;Prep o;o.a=tAlb.SampleLevel
 float4 Down(float4 sp:SV_Position):SV_Target{return tAlb.SampleLevel(S,sp.xy/res,0);}
 )HLSL";
 // The passes' constants (cbuffer U) but the first two, a pass's own: its target's size.
-inline constexpr unsigned kConstants=22;
+inline constexpr unsigned kConstants=24;
 // The arenas painted here: the stages above and the select screen (mk5_select.hpp), whose passes are its own.
-inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||arena==mk5select::kArena;}
+inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||mk5select::Is(arena);}
 inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
-    if(s.arena==mk5select::kArena){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
+    if(mk5select::Is(s.arena)){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.fade;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
     c[11]=kStage[s.arena].floor[0];c[12]=s.strike;c[13]=float(s.bolt);c[14]=float(s.shape);c[15]=float(s.fall);
-    const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);}   // the scroll of row y: [16] + [17] y
+    const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);c[22]=s.gore?1.f:0.f;c[23]=fl[1];}   // the scroll of row y: [16] + [17] y
 // A shadow is the scene's own (MK1: the record names its pixels, a fixed one is a sign's letters; MK2's pens named them): its fighter's layer leaves it out.
 inline void TakeShadows(mk5stage::StagePass& stage,std::vector<uint64_t>& opaque_order,const mk5draw::Frame& f){
     if(stage.arena<=mk5stage::kStages2&&f.serial&&f.writer.size()==stage.kinds.size())for(size_t i=0;i<f.writer.size();++i)
@@ -167,25 +168,25 @@ public:
         makers_.emplace_back([this,ready]{try{
             const auto text=Text(nullptr);lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});
             const auto arrived=[&](unsigned arena){ready_.fetch_or(1u<<(arena-1),std::memory_order_release);ready(1u<<(arena-1));};
-            if(mk5stage::Wanted(mk5select::kArena)){MakeSelect();arrived(mk5select::kArena);}   // first: a game shows it before any stage
+            for(const unsigned k:{mk5select::kArena,mk5select::kArena2})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);}   // first: a game shows it before any stage
             for(unsigned k=1;k<=kStages&&!stop_;++k)if(kStage[k].source&&mk5stage::Wanted(k)){const auto t=Text(kStage[k].source);auto& s=stage_[k];std::exception_ptr failed;
                 const auto apart=[&](auto&& f){return std::thread([&failed,f]{try{f();}catch(...){failed=std::current_exception();}});};   // three compiles side by side
                 auto x=apart([&]{s.scene=Make(t,"Scene",{half});}),y=apart([&]{s.floor=Make(t,"Floor",{half});});try{s.post=Make(t,"Post",{rgba});}catch(...){failed=std::current_exception();}
                 x.join();y.join();if(failed)std::rethrow_exception(failed);arrived(k);}
         }catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());}});
     }
-    void MakeSelect(){
-        constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;const std::string t=mk5select::kShader;
+    void MakeSelect(unsigned arena){
+        constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;const std::string t=std::string(mk5select::kHead)+(arena==mk5select::kArena2?mk5select::kShader2:mk5select::kShader);
         select_.scene=Make(t,"Scene",{half});bake_=Make(t,"Bake",{half,half,half});select_.floor=Make(t,"Floor",{half});letters_=Make(t,"Text",{rgba});select_.post=Make(t,"Post",{rgba});
     }
     // Its sheet's parts that changed, into the upload buffer. The sheet is made the first time.
     void UploadSheet(const mk5select::Screen& s){
         using namespace mk5select;constexpr auto bgra=DXGI_FORMAT_B8G8R8A8_UNORM;
-        if(!sheet_.at){Target(sheet_,kSheetW,kSheetH,5,bgra);const auto d=Desc(kSheetW,kSheetH,1,bgra,D3D12_RESOURCE_FLAG_NONE);UINT64 bytes=0;device_->GetCopyableFootprints(&d,0,1,0,&sheet_at_,nullptr,nullptr,&bytes);sheet_upload_=buffer(device_.Get(),bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);}
+        if(!sheet_.at){const auto& of=*s.layout;Target(sheet_,of.sheet_width,of.sheet_height,5,bgra);const auto d=Desc(of.sheet_width,of.sheet_height,1,bgra,D3D12_RESOURCE_FLAG_NONE);UINT64 bytes=0;device_->GetCopyableFootprints(&d,0,1,0,&sheet_at_,nullptr,nullptr,&bytes);sheet_upload_=buffer(device_.Get(),bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);}
         unsigned char* to=nullptr;D3D12_RANGE none{};check(sheet_upload_->Map(0,&none,reinterpret_cast<void**>(&to)));
         for(unsigned k=0;k<s.sheet.size();++k){const auto& p=s.sheet[k];if(!p||p==held_[k])continue;
             for(unsigned y=0;y<p->height;++y)std::memcpy(to+sheet_at_.Offset+size_t(p->y+y)*sheet_at_.Footprint.RowPitch+size_t(p->x)*4,p->pixels.data()+size_t(y)*p->width,size_t(p->width)*4);
-            held_[k]=p;if(std::find(parts_.begin(),parts_.end(),k)==parts_.end())parts_.push_back(k);if(k==kMedal)stone_=false;if(k+1==s.sheet.size())lettered_=false;}
+            held_[k]=p;if(std::find(parts_.begin(),parts_.end(),k)==parts_.end())parts_.push_back(k);if(k==s.layout->stone)stone_=false;if(k==2*s.layout->cells)lettered_=false;}
         sheet_upload_->Unmap(0,nullptr);}
     void DrawSelect(ID3D12GraphicsCommandList* c,const mk5stage::StagePass& s,ID3D12Resource* actors,ID3D12Resource* large){
         constexpr auto bgra=DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -213,7 +214,7 @@ public:
     ID3D12Resource* Output()const{return out_.at.Get();}
     // The frame's scenery into the upload buffer (no submission in flight).
     void Upload(const mk5stage::StagePass& s){
-        if(s.arena==mk5select::kArena){UploadSheet(s.select);return;}
+        if(mk5select::Is(s.arena)){UploadSheet(s.select);return;}
         unsigned char* to=nullptr;D3D12_RANGE none{};check(upload_->Map(0,&none,reinterpret_cast<void**>(&to)));
         for(unsigned y=0;y<kHeight;++y){std::memcpy(to+colour_at_.Offset+size_t(y)*colour_at_.Footprint.RowPitch,s.colours.data()+size_t(y)*width_,width_*4);std::memcpy(to+kind_at_.Offset+size_t(y)*kind_at_.Footprint.RowPitch,s.kinds.data()+size_t(y)*width_,width_);}
         upload_->Unmap(0,nullptr);pending_=true;}
@@ -230,7 +231,7 @@ public:
         c->EndQuery(clock_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);table_=0;Constants(constants_,s,width_,actors!=nullptr,large!=nullptr,rung_);
         ID3D12DescriptorHeap* heap=srv_.Get();c->SetDescriptorHeaps(1,&heap);c->SetGraphicsRootSignature(root_.Get());c->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         if(fresh_){Pass(c,lattice_.Get(),{&lat_},0,{});fresh_=false;}
-        if(s.arena==mk5select::kArena){DrawSelect(c,s,actors,large);return;}
+        if(mk5select::Is(s.arena)){DrawSelect(c,s,actors,large);return;}
         const auto& st=stage_[s.arena];
         if(pending_){pending_=false;const auto copy=[&](ID3D12Resource* to,const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& from){barrier(c,to,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
                 D3D12_TEXTURE_COPY_LOCATION d{},q{};d.pResource=to;d.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;q.pResource=upload_.Get();q.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;q.PlacedFootprint=from;c->CopyTextureRegion(&d,0,0,0,&q,nullptr);barrier(c,to,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);};
@@ -239,7 +240,7 @@ public:
         Pass(c,masks_.Get(),{&prep_[0],&prep_[1],&prep_[2],&prep_[3]},0,{{colours_.Get(),bgra},{},{},{},{},{},{},{},{},{kinds_.Get(),DXGI_FORMAT_R8_UINT}});
         for(unsigned m=1;m<prep_[0].mips;++m)Pass(c,down4_.Get(),{&prep_[0],&prep_[1],&prep_[2],&prep_[3]},m,{In(prep_[0],m-1),In(prep_[1],m-1),In(prep_[2],m-1),In(prep_[3],m-1)});
         Pass(c,actors_.Get(),{&fig_},0,{{actors,bgra},{large,bgra}});Mips(c,down_.Get(),fig_);
-        const auto draw=[&](ID3D12PipelineState* p,const Image& to,const Image* a,const Image* b){Pass(c,p,{&to},0,{In(prep_[0]),{},In(prep_[1]),In(prep_[2]),In(prep_[3]),In(fig_),a?In(*a):Input{},b?In(*b):Input{},In(lat_)});};
+        const auto draw=[&](ID3D12PipelineState* p,const Image& to,const Image* a,const Image* b){Pass(c,p,{&to},0,{In(prep_[0]),{colours_.Get(),bgra},In(prep_[1]),In(prep_[2]),In(prep_[3]),In(fig_),a?In(*a):Input{},b?In(*b):Input{},In(lat_)});};
         draw(st.scene.Get(),a_,nullptr,nullptr);Mips(c,down_hdr_.Get(),a_);draw(st.floor.Get(),b_,&a_,nullptr);Mips(c,down_hdr_.Get(),b_);draw(st.post.Get(),out_,&a_,&b_);}
     void Finish(ID3D12GraphicsCommandList* c){   // the end of a list with a Draw in it
         c->EndQuery(clock_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);c->ResolveQueryData(clock_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,clocked_.Get(),0);timed_=true;}

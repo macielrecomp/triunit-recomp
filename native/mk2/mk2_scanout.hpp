@@ -2,6 +2,7 @@
 #include "mk2_video.hpp"
 #include "mk2_art.hpp"
 #include "mk2_doors.hpp"
+#include "mk2_select.hpp"
 #include "../include/mk5_stage_bicubic.hpp"
 #include "../include/mk5_projectiles.hpp"
 #include "../include/mk5_hud_pens.hpp"
@@ -104,6 +105,7 @@ class Scanout {
     mk5look23::HudFrame screen_;   // a chosen screen's text pens (Remastered; mk5look23::kScreens2): bits 4..7 of the mask
     // The looks of 20/12 by place (mk2_art.hpp): the frame's facts, each pixel's kind and its scenery's arcade colour (the
     // arcade frame's, and the layer's own in the margins). Presentation only, not state: a load shows one frame without them.
+    std::vector<size_t> stars_;std::vector<mk5gore::Stain> gore_;   // the floor's stains of the frame being collected, then of the last one
     mk2art::Frame art_,art_done_;bool art_on_=false;std::vector<uint8_t> art_work_,art_complete_,wide_art_work_,wide_art_,wide_mask_;
     std::vector<uint32_t> raw_work_,raw_complete_,wide_raw_work_,wide_raw_,wide_under_;mk2art::Work art_cache_;
     mk2art::Shapes shapes_;mk2art::ShapePages art_boxes_,wide_art_boxes_;   // the nearer planes' pixels (made when their arena first shows) and the draws on the pages shown
@@ -128,6 +130,12 @@ class Scanout {
         art_boxes_=video.shapes;wide_art_boxes_=video.wide_shapes;if(art_.gpu){art_boxes_={};wide_art_boxes_={};}art_on_=true;   // Carve reads parts, not layers
         // These two start from the arcade's colours alone and every pen of their old look is scenery: that look would be drawn over.
         if(stage==S::forest||(stage==S::tower&&art_.from!=INT_MIN)){look_={};moon_look_=false;}
+    }
+    mk2select::Follow select_;   // the select screen, painted by the window (mk2_select.hpp)
+    void ShowSelect(mk5presentation::FighterFrame& f,const std::vector<uint32_t>& shown,unsigned width){
+        if(!select_.See(shown.data(),width,height_))return;
+        if(select_.now.light==0)f.layers.clear();
+        auto& stage=f.dressing.stage;stage={};stage.arena=mk5select::kArena2;stage.tick=uint32_t(frames_);stage.select=select_.now;stage.colours=shown;stage.kinds.assign(shown.size(),0);
     }
     // Any other screen that shows a stage the window paints: the palettes alone name it, two of them with their own colours still (a stage's others may cycle).
     unsigned lone_=0;   // frames in a row with one of a stage's palettes alone
@@ -155,6 +163,9 @@ class Scanout {
         const unsigned mode=at<ram.size()?ram[at]:0;mode_=mode;
         if(mode==mk2doors::kMode)for(unsigned s=0;s<mk2::wide::kPaletteSlots;++s)if(slot(s)==mk2doors::kTrim)door_slot_=int(s);
         const auto word=[&](uint32_t bit){const auto& rom=*video.wide_rom;const size_t at=(bit-0xff800000u)/8;return bit>=0xff800000u&&at+1<rom.size()?uint16_t(rom[at]|rom[at+1]<<8):uint16_t(0);};
+        if(remastered_&&stages&&video.wide_rom&&!mk5stage::gpu_slow.load(std::memory_order_relaxed)&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)>>(mk5select::kArena2-1)&1))
+            select_.Read(mode,[&](uint32_t bit){return unsigned(uint16_t(ram[(bit-0x01000000)/16]));},word,video.look_graphics);
+        else select_.now={};
         if(remastered_&&video.wide_rom)if(const auto* k=mk5look23::Screen(mk5look23::kScreens2,mode,slot)){
             screen_=mk5look23::ReadHud(k->rules,k->count,256,2,slot,word,[&](unsigned pen){return video.palette_ram[pen];},mk5look23::kScreenFade2);screen_.low=k->low;}
         if(!mk2::wide::Shifting(mode)&&!(mode<16&&(mk2::wide::kAfterModes>>mode&1))&&mode!=mk2::wide::kStageFinishMode){if(remastered_&&stages&&video.wide_rom)ReadScene(video,slot,word);return;}
@@ -194,6 +205,8 @@ class Scanout {
                 tower_pan_=((TowerCentre(box)-int(column)+56)&511)-56-mk5look23::kTowerCentre;break;}}
         moon_sky_=ExpandRgb555(video.palette_ram[mk5look23::kPit2Sky])&0xffffff;
         if(stages)ReadArt(video,slot,word,page,column);
+        video.scenery_known=art_on_&&art_.gpu;
+        if(video.scenery_known)for(unsigned s=0;s<128;++s){const uint8_t k=art_.parts[s*256+1];video.scenery_slots[s]=s==0||(k&&k!=mk2art::kShadeL);}   // slot 0: the page clear's pen
         if(art_on_&&art_.gpu)emit_.scene={};   // the window's scene says itself where it is lit (mk5_scanout.cpp): not the old sky, moon and lava under it
         art_.wait=mode==unsigned(mk2doors::kMode)&&door_slot_<0;
         if(stages&&!art_on_&&look_.look==mk5look23::Look::none)ReadScene(video,slot,word);
@@ -266,7 +279,7 @@ class Scanout {
         }
         return c|0xff000000u;
     }
-    void ComposeWide(){
+    void ComposeWide(const mk5gore::Stamp* stamps=nullptr){
         const size_t n=size_t(kWideWidth)*height_;const int move=int(kWideWidth-width_)/2-wide_shift_;
         const bool backdrop=!backdrop_.empty(),fighters=fighters_.serial!=0,fighter_backdrop=fighters&&!fighters_.backdrop.empty();
         // Every pixel of each layer is written below: sized, not cleared.
@@ -319,10 +332,20 @@ class Scanout {
                 const size_t a=arcade?line+size_t(source>=0?source:kUnder-source):i;
                 std::copy_n((arcade?art_complete_:wide_art_).data()+a,run,wide_mask_.data()+i);std::copy_n((arcade?raw_complete_:wide_raw_).data()+a,run,wide_under_.data()+i);x+=run;
             }
+            // Under a fighter or his shadow the layer's own scenery: its planes may stand off the arcade's.
+            if(art_done_.gpu)for(size_t i=0;i<n;++i)if(sources[i]>=0)if(const uint8_t shown=wide_mask_[i]&15;(!shown||shown==mk2art::kShadeL)&&wide_art_[i]>>4){
+                wide_mask_[i]=uint8_t(shown|(wide_art_[i]&0xf0));wide_under_[i]=wide_raw_[i];}
             mk2art::Apply(art_done_,{wide_presentation_.data(),backdrop?wide_backdrop_.data():nullptr,fighters?f.underlay.data():nullptr,fighter_backdrop?f.backdrop.data():nullptr,
                 wide_mask_.data(),kWideWidth,height_,art_done_.cam+wide_shift_,fighters?f.covered.data():nullptr},wide_under_.data(),art_cache_);
-            if(art_done_.gpu)f.dressing.stage=art_cache_.stage;
+            if(art_done_.gpu){if(stamps)Bleed(stamps,int(kWideWidth-width_)/2-wide_shift_);f.dressing.stage=art_cache_.stage;}
         }
+    }
+    // The stage's floor blood (mk5_gore.hpp). The fight over, the game drops its stains before the page: the last ones stay.
+    void Bleed(const mk5gore::Stamp* stamps,int move){
+        auto& s=art_cache_.stage;if(!s.arena||(art_done_.held&&gore_.empty()))return;
+        s.gore=!gore_.empty();if(!s.gore)return;
+        auto stains=gore_;for(auto& g:stains)g.x=int16_t(g.x+move);
+        mk5gore::Pour(s.colours,unsigned(s.colours.size()/height_),height_,stains,stamps);
     }
     // The continue's doors over the wide frame (mk2_doors.hpp): each frame after a fight is kept until they come in.
     mk2doors::Doors doors_work_;mk2doors::Picture before_doors_;int door_slot_=-1;unsigned mode_=0;
@@ -503,8 +526,9 @@ public:
                         if(!fighters_.backdrop.empty()&&(fighters_.backdrop[pixel]&0xffffff)==hole)
                             fighters_.backdrop[pixel]=(fighters_.backdrop[pixel]&~0xffffffu)|light;
                     }
+                    if(fighters_.serial)for(const size_t pixel:stars_)fighters_.opaque_order[pixel]=0;   // a splash's star is no pixel there: the feet it covered show
                     // Persistent blood can cover actor texels retained on the page.
-                    if(fighters_.serial)for(const auto pixel:blood_cover_){
+                    if(fighters_.serial&&!(art_on_&&art_.gpu))for(const auto pixel:blood_cover_){
                         fighters_.opaque_order[pixel]=UINT64_MAX;
                         fighters_.covered[pixel]=0;
                         fighters_.underlay[pixel]=blood_work_[pixel]&0xffffff;
@@ -514,11 +538,12 @@ public:
                 fighters_.dressing.stage.arena=0;
                 if(art_on_&&art_work_.size()==complete_.size()){art_done_=art_;art_complete_.swap(art_work_);raw_complete_.swap(raw_work_);}
                 else art_done_.stage=mk2art::Stage::none;
-                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;wide_art_.swap(wide_art_work_);wide_raw_.swap(wide_raw_work_);ComposeWide();CloseDoors();}
+                if(wide_present_){wide_source_=wide_source_work_;wide_blood_=wide_blood_work_;wide_emit_=wide_emit_work_;wide_art_.swap(wide_art_work_);wide_raw_.swap(wide_raw_work_);ComposeWide(video.Stamps());CloseDoors();if(select_.now)ShowSelect(wide_fighters_,wide_presentation_,kWideWidth);}
                 else if(art_done_){const bool fighters=fighters_.serial!=0;   // 4:3: over the arcade frame itself
                     mk2art::Apply(art_done_,{presentation_.data(),backdrop_.empty()?nullptr:backdrop_.data(),fighters?fighters_.underlay.data():nullptr,fighters&&!fighters_.backdrop.empty()?fighters_.backdrop.data():nullptr,
                         art_complete_.data(),width_,height_,art_done_.cam,fighters?fighters_.covered.data():nullptr},raw_complete_.data(),art_cache_);
-                    if(art_done_.gpu)fighters_.dressing.stage=art_cache_.stage;}
+                    if(art_done_.gpu){Bleed(video.Stamps(),0);fighters_.dressing.stage=art_cache_.stage;}}
+                if(!wide_present_&&select_.now)ShowSelect(fighters_,presentation_,width_);
                 HoldRound(video);
                 KahnsEnd();
             }
@@ -529,7 +554,7 @@ public:
             if(remastered_ && video.BackdropEnabled())backdrop_work_.resize(work_.size());
             else backdrop_work_.clear();
             fighter_capture_started_=false;
-            blood_cover_.clear();fighter_blood_.clear();shade_={};vent_under_.clear();look_read_=false;emissive_seen_=false;
+            blood_cover_.clear();stars_.clear();fighter_blood_.clear();shade_={};vent_under_.clear();look_read_=false;emissive_seen_=false;
         }
         if (!collecting_ || board.vcount<io[5] || board.vcount>=io[6]) return;
         if (rows_!=unsigned(board.vcount-io[5])) { collecting_=false;return; }
@@ -538,7 +563,8 @@ public:
         const unsigned row=((unsigned(dpy>>4)<<9)&0x3fe00);
         const unsigned column=(((dpy&0x7c)<<4)|(io[27]&0x3fff))<<1;
         const bool enabled=(io[8]&0x8000)!=0;
-        if(!look_read_)ReadLook(video,(row>>17)&1,column&511);
+        if(!look_read_){ReadLook(video,(row>>17)&1,column&511);
+            gore_=video.Pools((row>>17)&1);for(auto& g:gore_){g.x=int16_t(g.x-int(column&511));g.y=int16_t(g.y-int(row>>9&255));}}   // in the arcade's frame
         const unsigned page_line=row>>9;
         if(look_.look==mk5look23::Look::tower)PlaceTower(moons_,wide_moons_,page_line);else if(look_.look==mk5look23::Look::coliseum)PlaceKahn(page_line);
         {   // The line as plain pointers (a stain's push_back in the loop would make every vector be read again).
@@ -575,12 +601,18 @@ public:
             scenery_visible_|=scenery_seen;
             if(art_on_){   // the kinds and the arcade's colours, in a loop of their own (mk5_scanout.cpp)
                 art_work_.resize(work_.size());raw_work_.resize(work_.size());
-                uint8_t* art=art_work_.data()+first;uint32_t* raw=raw_work_.data()+first;const uint8_t* parts=art_.parts.data();const bool bled=blood_cover_.size()!=covers;
+                uint8_t* art=art_work_.data()+first;uint32_t* raw=raw_work_.data()+first;const uint8_t* parts=art_.parts.data();const bool bled=blood_cover_.size()!=covers,exact=art_.gpu&&video.BackdropEnabled();
                 std::copy_n(out,width_,raw);   // the high byte is never read
                 if(!enabled)std::fill_n(art,width_,uint8_t(0));
                 else for(unsigned x=0;x<width_;++x){const unsigned at=(column+x)&511;
-                    if(bled&&video.BloodPixel(row+at)){art[x]=0;continue;}
-                    const unsigned pen=pens[at]&0x7fff,back=behind?video.BackdropPixel(row+at):pen,own=back&0x7fff;const uint8_t kind=parts[pen];art[x]=uint8_t(kind*17);   // the scenery's pen is most often the pixel's own
+                    if(bled&&!art_.gpu&&video.BloodPixel(row+at)){art[x]=0;continue;}   // the window's stages paint it on their floor (Bleed)
+                    const unsigned pen=pens[at]&0x7fff,back=behind?video.BackdropPixel(row+at):pen,own=back&0x7fff;
+                    const uint8_t kind=parts[pen];art[x]=uint8_t(kind*17);   // the scenery's pen is most often the pixel's own
+                    // The window's stages: what a fighter or his shadow stands over. Guessed from the pixel beside, a shadow next to a trunk was
+                    // a trunk, and threw a tree's shadow of its own on the path (24/12, the Forest).
+                    if(exact&&(!kind||kind==mk2art::kShadeL)){unsigned under=video.Beneath(row+at)&0x7fff;uint8_t k=parts[under];
+                        if(!k){under=own;k=parts[own];if(k==mk2art::kSkyL&&rows_>=140)k=0;}   // a piece the game does not name as a fighter's: the scenery list's last, which knows no floor
+                        if(k&&k!=mk2art::kShadeL){const bool star=!kind&&video.Star(row+at);if(star)stars_.push_back(first+x);art[x]=uint8_t((star?k:kind)|k<<4);raw[x]=ExpandRgb555(palette[under]);continue;}}
                     if(own!=pen&&(back&BootVideo::backdrop_owner)){art[x]=uint8_t(kind|parts[own]<<4);raw[x]=ExpandRgb555(palette[own]);}}
             }
             // The vents: a pixel inside a grate's box whose pen is its page clear's (a hole of the grate, the wall behind it
@@ -697,10 +729,17 @@ public:
             }
             if(art_on_&&sources){   // the margins' kinds: the pixel is its own scenery (an arcade column's come from the arcade frame's)
                 wide_art_work_.resize(size_t(kWideWidth)*height_);wide_raw_work_.resize(wide_art_work_.size());
-                for(unsigned x=0;x<kWideWidth;++x){if(sources[x]>=0)continue;
+                const uint16_t* beneath=art_.gpu&&layer&&video.layer_beneath.size()==video.wide.pens.size()?video.layer_beneath.data()+base:nullptr;
+                const auto named=[&](uint16_t pen){return pen&0x8000?art_.Booked(video.wide.booked_pointer[pen>>8&0x7f],pen&0xff):art_.Of(pen);};
+                for(unsigned x=0;x<kWideWidth;++x){const bool arcade=sources[x]>=0;if(arcade&&!beneath)continue;
+                    if(beneath)if(const uint8_t kind=named(pens[x]);!kind||kind==mk2art::kShadeL){   // the window's stages: what the layer has under a fighter or his shadow
+                        const uint8_t k=enabled?named(beneath[x]):uint8_t(0);const bool known=k&&k!=mk2art::kShadeL;wide_art_work_[line+x]=uint8_t(known&&!kind&&video.WideStar(base+x)?k*17:kind|(known?k<<4:0));
+                        wide_raw_work_[line+x]=known?ExpandRgb555(beneath[x]&0x8000?video.wide.Colour(base+x,beneath[x],palette):palette[beneath[x]&0x7fff])&0xffffff:out[x]&0xffffff;
+                        if(arcade||known)continue;}
+                    if(arcade){wide_art_work_[line+x]=0;continue;}
                     const uint16_t pen=layer?pens[x]:vram[(column+x-margin)&511];
-                    const bool open=enabled&&(!layer||mk5wide::ArcadeColumn(int(x))||(written[x]&&!(marks[x]&mk5wide::Layer<uint16_t>::kMask)))&&!(stains&&stains[x]);   // as shown, above
-                    const uint8_t kind=!open?uint8_t(0):pen&0x8000?art_.Booked(video.wide.booked_pointer[pen>>8&0x7f],pen&0xff):art_.Of(pen);
+                    const bool open=enabled&&(!layer||mk5wide::ArcadeColumn(int(x))||(written[x]&&!(marks[x]&mk5wide::Layer<uint16_t>::kMask)))&&!(!art_.gpu&&stains&&stains[x]);   // as shown, above
+                    const uint8_t kind=!open?uint8_t(0):named(pen);
                     wide_art_work_[line+x]=uint8_t(kind|kind<<4);wide_raw_work_[line+x]=out[x]&0xffffff;}
                 mk2art::Carve(wide_art_boxes_[(row>>17)&1],shapes_,page_line,wide_art_work_.data()+line,int(kWideWidth),0,int(kWideWidth),false);
             }
