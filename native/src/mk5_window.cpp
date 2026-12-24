@@ -2166,11 +2166,11 @@ BootDiInputs Mk5Window::Inputs(BootDiInputs base)const{
 // Present's and PresentSwap's body: fill puts the frame in `pending` under the frame lock (record: the draw record too).
 template<class Impl,class Fill> static void present_frame(Impl* impl,const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
                                                           const std::vector<uint32_t>& backdrop,const std::vector<mk5training::Box>& boxes,
-                                                          const mk5draw::Frame& draws,Fill&& fill){
+                                                          const mk5draw::Frame& draws,Fill&& fill,bool keep=false){
     impl->check_failure();if(!impl->running)return;
     {LARGE_INTEGER now{};QueryPerformanceCounter(&now);impl->mark(Mk5Window::kCompose,now.QuadPart);}
     if(impl->scenery_8x)for(const auto& context:draws.contexts){impl->screen_blocks+=context.world==-4;auto copy=context;impl->large_store->Offer(std::move(copy));}   // read, or left for the tool (F5: world -4, a screen's block)
-    if(!width || !height || pixels.size()!=size_t(width)*height)throw std::runtime_error("MK5 window requires complete RGB frame");
+    if(!keep&&(!width || !height || pixels.size()!=size_t(width)*height))throw std::runtime_error("MK5 window requires complete RGB frame");
     if(!backdrop.empty()&&backdrop.size()!=pixels.size())throw std::runtime_error("MK5 window requires complete backdrop frame");
     // The game's thread runs a step above normal: the picture's workers and the rest of the desktop do not hold a frame.
     if(!impl->producer_raised){impl->producer_raised=true;SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);}
@@ -2218,7 +2218,7 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
     impl->next_due=LONGLONG(mk5timing::ProducerDeadline(uint64_t(impl->next_due),uint64_t(now.QuadPart),
                                                         mk5timing::ProducerInterval(uint64_t(impl->interval),output_clock,reserve),output_clock,reserve>=100));
     }
-    {std::lock_guard<std::mutex> lock(impl->frame_mutex);
+    if(!keep){std::lock_guard<std::mutex> lock(impl->frame_mutex);
         auto& pending=impl->pending;
         if(pending.ready)++impl->coalesced;
         fill(pending,impl->scenery_8x||draws.serial||pending.draws.serial);
@@ -2230,7 +2230,7 @@ template<class Impl,class Fill> static void present_frame(Impl* impl,const std::
     }
     LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);{std::lock_guard<std::mutex> lock(impl->stats_mutex);if(impl->frames>=60)impl->producer_timing.observe(stamp.QuadPart,impl->frequency);}
     impl->work_from=impl->mark_at=stamp.QuadPart;QueryThreadCycleTime(GetCurrentThread(),&impl->cycles_from);
-    ++impl->frames;SetEvent(impl->compose_wake?impl->compose_wake:impl->wake);
+    ++impl->frames;if(!keep)SetEvent(impl->compose_wake?impl->compose_wake:impl->wake);
 }
 void Mk5Window::Present(const std::vector<uint32_t>& pixels,unsigned width,unsigned height,
                         const std::vector<uint32_t>& backdrop,
@@ -2261,6 +2261,7 @@ void Mk5Window::PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigne
         if(record){std::swap(pending.draws,draws);draws.contexts.swap(pending.draws.contexts);pending.draws.contexts.clear();}   // the caller keeps its contexts, as Present leaves them
     });
 }
+void Mk5Window::Keep(const mk5draw::Frame& draws){present_frame(impl.get(),{},0,0,{},{},draws,[](auto&,bool){},true);}
 void Mk5Window::Frontier(uint32_t pc){if(impl->hwnd)PostMessageW(impl->hwnd.load(),kFrontier,pc,0);}
 uint64_t Mk5Window::frames()const{return impl->frames;}
 bool Mk5Window::RunAhead()const{return impl->controls.runAhead && !impl->ahead_stopped;}

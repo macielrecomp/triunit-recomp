@@ -78,8 +78,26 @@ template <class Pointer> mk5look::Arena Stage(mk5look::Arena look, Pointer&& poi
 }
 // The sheets drawn from the arcade's own colours: there the look before them (mk5look) does not run.
 inline bool FromArcade(mk5look::Arena a) { return a != mk5look::Arena::palace && a != mk5look::Arena::tym; }
+// The scenery built anew (a round's or a fight's start): for two to four frames the arcade shows it half drawn, out of place
+// or without its palettes. A painted stage has nothing whole to be made of then: the window keeps the last frame it showed
+// (Mk5Window::Keep) for kLeast frames, and on until one is like the frame before it and is not mostly bare sky.
+struct Rebuild {
+    static constexpr uint64_t kLeast = 3, kMost = 12;
+    uint64_t from = ~uint64_t(0), at = 0; bool keeping = false, whole = false; std::array<int, 16> kinds{};   // from: the frame at which the game let go of the fight's palettes
+    uint32_t Age(uint64_t frame) const { return frame >= from ? uint32_t(std::min<uint64_t>(frame - from, kMost)) : uint32_t(kMost); }
+    // A finished frame, its kinds (as Planes::mask; null: no painted stage's).
+    void Frame(uint64_t frame, mk5look::Arena arena, const uint8_t* mask, size_t size) {
+        const uint64_t age = Age(frame); if (age >= kMost) { keeping = false; return; }
+        std::array<int, 16> now{}; int all = 0, moved = 0;
+        if (mask) for (size_t i = 0; i < size; i += 3, ++all) ++now[mask[i] >> 4 ? mask[i] >> 4 : mask[i] & 15];
+        for (size_t k = 0; k < 16; ++k) moved += std::abs(now[k] - kinds[k]);
+        if (frame != at || !age) whole = moved * 100 < all * 7 && (arena == mk5look::Arena::pit || now[kAir] * 20 < all * 11);   // the same frame again (run-ahead's): as it was. kAir: half of a whole frame at most, but over the Pit
+        kinds = now; at = frame; keeping = age < kLeast || (mask && keeping && !whole);
+    }
+};
 // One frame's facts (a cache of the RAM, read with the look; not state).
 struct Frame {
+    uint32_t rebuilt = uint32_t(Rebuild::kMost);   // frames since the scenery was last built anew (Rebuild::Age)
     bool gpu = false;   // painted by the window (mk5stage::gpu_stages), not by the passes below
     mk5look::Arena arena = mk5look::Arena::none;
     std::array<uint8_t, 128> kind{};
@@ -205,9 +223,10 @@ inline void MakeTone(Tone& t, float light, float gain, std::initializer_list<Sto
     for (int i = 0; i < 256; ++i) t[size_t(i)] = Mul(Ramp(light > 0 ? float(i) / light : 255.f, stops), light * gain);
 }
 inline Rgbf At(const Tone& t, float luma) { return t[size_t(std::min(luma + .5f, 255.f))]; }
-// A kind's highest row (the floor moves with the camera's height; the same from every camera column), or rest.
-inline int FirstRow(const Planes& p, int kind, int rest) {
-    for (unsigned y = 0; y < p.height; ++y) for (unsigned x = 0; x < p.width; x += 4) if (Under(p, size_t(y) * p.width + x) == kind) return int(y);
+// A kind's highest row (the floor moves with the camera's height; the same from every camera column), or rest. least: the row's share of the
+// width, in 1/16 (0: any pixel): a palette's slot that changes hands in mid-frame gives a small piece the other's kind for that frame.
+inline int FirstRow(const Planes& p, int kind, int rest, unsigned least = 0) {
+    for (unsigned y = 0; y < p.height; ++y) for (unsigned x = 0, n = 0; x < p.width; x += 4) if (Under(p, size_t(y) * p.width + x) == kind && ++n * 64 > p.width * least) return int(y);
     return rest;
 }
 // The light over the art from its own shading (the sheets' relief(b, lx, ly); norm = |(lx, ly)|), -1..1, its luma (w.luma)
@@ -850,9 +869,12 @@ inline int CourtyardParapet(const Planes& p, int fall) {
 inline void Hand(const Frame& f, const Planes& p, Work& w) {
     mk5stage::StagePass& s = w.dressing.stage; const size_t n = size_t(p.width) * p.height; s.arena = unsigned(f.arena); const int off = (534 - int(p.width)) / 2; s.world = p.world - off;   // counted on the wide frame, 4:3 or not
     s.tick = f.tick; s.fade = f.fade; s.light = f.light;
-    if (w.held != f.arena) { w.held = f.arena; w.wall.held = false; }
+    if (w.held != f.arena || f.rebuilt < Rebuild::kMost) { w.held = f.arena; w.wall.held = false; }
+    const auto front = [&](size_t i, uint8_t shown, uint8_t back) {   // what stands before the scenery at a pixel
+        const bool covered = p.covered && p.covered[i], shadow = shown == kAir && ((back && back != kAir) || (covered && p.width != 534));
+        return uint8_t(shadow ? mk5stage::kStageShadow : !shown && !covered ? mk5stage::kStageFront : 0); };
     const bool throne = f.arena == mk5look::Arena::throne; const int rest = throne ? 209 : f.arena == mk5look::Arena::lair ? 157 : f.arena == mk5look::Arena::pit ? 204 : f.arena == mk5look::Arena::shrine ? 190 : f.arena == mk5look::Arena::courtyard ? 205 : 184;
-    s.fall = FirstRow(p, throne ? kRug : kGround, rest) - rest;
+    s.fall = FirstRow(p, throne ? kRug : kGround, rest, f.arena == mk5look::Arena::courtyard ? 4 : 0) - rest;
     s.wall = throne ? Follow(p, w.wall, s.fall, f.wall - 507 + p.world - f.cam) : f.arena == mk5look::Arena::lair ? LairWall(p, s.fall) : f.arena == mk5look::Arena::courtyard ? CourtyardParapet(p, s.fall) : f.wall + p.world - f.cam;
     s.wall -= off;
     // The Pit's strikes: Storm's times and places.
@@ -862,10 +884,9 @@ inline void Hand(const Frame& f, const Planes& p, Work& w) {
     const uint32_t* under = p.behind ? p.behind : p.backdrop;
     for (size_t i = 0; i < n; ++i) {
         const uint8_t shown = p.mask[i] & 15, back = p.mask[i] >> 4, kind = back ? back : shown;
-        const bool covered = p.covered && p.covered[i], shadow = shown == kAir && back && back != kAir;
         uint8_t k = kind; uint32_t c = back && under ? under[i] & 0xffffff : p.shown[i] & 0xffffff;
         if (!kind && i) { const size_t from = i % p.width || i < p.width ? i - 1 : i - p.width; k = s.kinds[from] & 15; c = s.colours[from]; }
-        s.kinds[i] = uint8_t(k | (shadow ? mk5stage::kStageShadow : !shown && !covered ? mk5stage::kStageFront : 0)); s.colours[i] = c;
+        s.kinds[i] = uint8_t(k | front(i, shown, back)); s.colours[i] = c;
     }
 }
 inline void Apply(const Frame& f, const Planes& p, Work& w) {

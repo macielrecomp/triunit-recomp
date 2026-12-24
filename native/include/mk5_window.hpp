@@ -42,6 +42,8 @@ public:
     void PresentSwap(std::vector<uint32_t>& pixels,unsigned width,unsigned height,std::vector<uint32_t>& backdrop,
                      mk5presentation::FighterFrame& fighters,const std::vector<mk5training::Box>& boxes,mk5draw::Frame& draws,
                      std::vector<uint8_t>* emissive=nullptr);
+    // A frame of the game's time with nothing to show: the last one stays (Mk5Scanout::Keeping). draws: its pictures to be made are taken.
+    void Keep(const mk5draw::Frame& draws={});
     void Frontier(uint32_t pc);
     uint64_t frames()const;uint64_t input_events()const;
     bool GraphicsValidationEnabled()const;

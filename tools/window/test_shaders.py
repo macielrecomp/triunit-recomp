@@ -38,7 +38,7 @@ class Sources(unittest.TestCase):
 
     def test_the_painted_stages_are_the_windows_texts(self):
         found = shaders.stage_sources()
-        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in (*range(1, 7), *range(10, 20)))])   # MK1's, then MK2's
+        self.assertEqual(list(found), ["stage", *(f"stage-{n}" for n in (*range(1, 7), *range(10, 20))), "plate-1", "plate-2", "plate-4"])   # MK1's, MK2's, MK1's from a picture
         for name, scene in ((1, "the full moon and incense"), (3, "// THE PIT:"), (6, "// WARRIOR SHRINE")):   # kStage's order
             self.assertIn(scene, found[f"stage-{name}"])
         for name, text in found.items():
@@ -52,6 +52,10 @@ class Sources(unittest.TestCase):
             for entry in ("Scene", "Bake", "Floor", "Text", "Post"):
                 self.assertEqual(select.count(f"{'Baked' if entry == 'Bake' else 'float4'} {entry}("), 1)
                 self.assertEqual(entries[f"{name}-{entry.lower()}.fragment"], (entry, 10))
+        for name in ("plate-1", "plate-2", "plate-4"):                # the picture is the eleventh texture, theirs alone
+            self.assertIn("register(t10,space2)", shaders.stage_text(found[name], "fragment"))
+            self.assertNotIn("register(t10", found[name.replace("plate", "stage")])
+            self.assertEqual([entries[f"{name}-{entry}.fragment"][1] for entry in ("scene", "floor", "post")], [11] * 3)
         self.assertEqual((entries["stage-masks.fragment"], entries["stage-6-post.fragment"]), (("Masks", 10), ("Post", 10)))
 
     def test_edr_is_the_hdr_pass_with_the_macos_output(self):

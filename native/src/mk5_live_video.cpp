@@ -363,6 +363,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
         }
     }
     if(!backdrop.empty())LookBox(r,d,look_boxes);
+    if(scenery&&!d.fill&&d.source>=kMonks&&d.source<kMonks+6*kMonkStep&&(d.source-kMonks)%kMonkStep==0&&WidePalette((r[8]>>8)&0x7f)==kMonkPalette)monks[r[5]>>8&1]=int8_t((d.source-kMonks)/kMonkStep);
     // The buffers read once (the byte stores below would have them read again per pixel); vram.at keeps its range check.
     uint16_t* const vram=m.vram.data();const size_t vram_size=m.vram.size();
     uint8_t* const blood_out=blood_layer.empty()?nullptr:blood_layer.data();uint16_t* const scene=backdrop.empty()?nullptr:backdrop.data();
@@ -370,11 +371,14 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     const int landing=d.fill||owner?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
     if(landing>=0){const int x=r[4]&0x3ff;Pool(landing,x>=768?x-1024:x,r[5],(r[1]&16)!=0);}
     if(flat)Starred(r[5]);
+    if(!wide.Enabled()&&scene&&shaded.empty())shaded.resize(vram_size);
+    uint16_t* const shade=wide.Enabled()||shaded.empty()?nullptr:shaded.data();const uint16_t cast=actor&&(caller==0xffc7a670||caller==0xffc7a5a0)?0x8000:0;   // the walk's two shadow calls (the second: the Pit's); a sign's letters, drawn so too, come from elsewhere
     Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
         if(dest>=vram_size)(void)m.vram.at(dest);
         vram[dest]=pen;if(flat)star[dest]=uint16_t(pen|0x8000);if(record)wide.book.Write(true,dest,vram_author);
         fighters.Write(draw,dest,uint16_t(pen|(scenery?backdrop_owner:0)),owner?BloodPixel(dest):0);
         if(blood_out)blood_out[dest]=0;
+        if(shade)shade[dest]=cast?uint16_t(pen|cast):uint16_t(0);
         if(scene){
             if(scenery)scene[dest]=pen|backdrop_owner;
             else scene[dest]&=~backdrop_owner;

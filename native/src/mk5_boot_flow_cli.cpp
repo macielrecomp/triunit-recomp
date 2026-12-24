@@ -297,6 +297,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
                     mk5hitbox::enabled=prepared_window&&prepared_window->Training();
                     const auto boxes=[&]{mk5hitbox::Capture(mk5hitbox::kMk1,m.ram);return mk5hitbox::Take();};
                     const auto present=[&]{
+                        if(screen->Keeping()){window->Keep(screen->draw_record());return;}
                         if(screen->wide_presentation_enabled()){
                             auto world=boxes();   // the world's boxes move with the window
                             const int move=int(Mk5Scanout::kWideWidth-screen->width())/2;

@@ -342,6 +342,27 @@ int main(int argc, char** argv) try {
             return mk5art::LairWall({nullptr, nullptr, nullptr, nullptr, m.data(), w, h, world + off}, 0) - off; };
         check(lair(534, 244, 139) == -139 && lair(400, 127, 162) == -229, "art: the Lair's back wall by its mouths");
     }
+    {   // the scenery built anew: nothing shown from the frame the palettes go until one is whole and like the one before it
+        constexpr size_t n = 400 * 254; const auto mask = [&](int air) { std::vector<uint8_t> m(n, uint8_t(mk5art::kGround * 17)); std::fill_n(m.begin(), n * size_t(air) / 100, uint8_t(mk5art::kAir * 17)); return m; };
+        const auto run = [&](std::initializer_list<int> airs, mk5look::Arena arena = mk5look::Arena::lair) { mk5art::Rebuild r; r.from = 100; int kept = 0; uint64_t f = 99; for (int a : airs) { const auto m = mask(std::max(a, 0)); r.Frame(f++, arena, a < 0 ? nullptr : m.data(), n); if (r.keeping) ++kept; else if (f > 101) break; } return kept; };
+        check(run({15, 15, 70, 15, 15, 15}) == 3, "art: a scene built in two frames is kept for three");
+        check(run({15, 15, 15, 70, 70, 70, 15, 15, 15}) == 6, "art: a scene still bare is waited for");
+        check(run({60, 60, 60, 60, 60, 60}, mk5look::Arena::pit) == 3, "art: the Pit's sky is no bare scene");
+        check(run({15, -1, -1, -1, -1, -1}) == 3, "art: no painted stage, no more waiting");
+        mk5art::Rebuild r; const auto m = mask(15); r.Frame(5, mk5look::Arena::lair, m.data(), n); check(!r.keeping, "art: a fight's own frames are all shown");
+        // 4:3: the video's own mark of a fighter's shadow (kAir over the scenery, under the fighter's layer)
+        std::vector<uint32_t> shown(n, 0u); std::vector<uint8_t> kinds(n, uint8_t(mk5art::kGround * 17)), covered(n, 0); kinds[n - 9] = uint8_t(mk5art::kGround << 4 | mk5art::kAir); covered[n - 9] = 1;
+        mk5art::Frame f; f.arena = mk5look::Arena::lair; mk5art::Work work; mk5art::Hand(f, {shown.data(), shown.data(), nullptr, nullptr, kinds.data(), 400, 254, 372, covered.data()}, work);
+        check(work.dressing.stage.kinds[n - 9] == (mk5art::kGround | mk5stage::kStageShadow) && work.dressing.stage.kinds[n - 8] == mk5art::kGround, "art: a fighter's shadow in 4:3 is the floor's");
+    }
+    {   // the Courtyard's floor by a row that crosses the frame: a small piece above it was the floor's for a frame (its palette's slot changed hands), and the scene jumped
+        constexpr unsigned w = 534, h = 254; std::vector<uint32_t> shown(w * h, 0x00606060u); std::vector<uint8_t> mask(w * h, uint8_t(mk5art::kSolid * 17));
+        for (unsigned y = 210; y < h; ++y) for (unsigned x = 0; x < w; ++x) mask[y * w + x] = uint8_t(mk5art::kGround * 17);
+        const auto fall = [&](mk5look::Arena arena) { mk5art::Frame f; f.arena = arena; mk5art::Work work; mk5art::Hand(f, {shown.data(), nullptr, nullptr, nullptr, mask.data(), w, h, 366}, work); return work.dressing.stage.fall; };
+        check(fall(mk5look::Arena::courtyard) == 5 && fall(mk5look::Arena::shrine) == 20, "art: the floor's row gives the frame's height");
+        for (unsigned y = 160; y < 165; ++y) for (unsigned x = 4; x < 21; ++x) mask[y * w + x] = uint8_t(mk5art::kGround * 17);
+        check(fall(mk5look::Arena::courtyard) == 5, "art: a small piece of the floor's kind does not move the Courtyard");
+    }
     {   // every arena's, on a frame of every kind, wide and 4:3: a fighter and a shadow stay, the scenery changes; the game's black (its fades) stays
         // black, so no colour of the pass's own escapes them; and what a pass keeps from another arena or size changes nothing.
         mk5art::Work kept;

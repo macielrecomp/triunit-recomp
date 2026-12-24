@@ -45,7 +45,12 @@ class Mk5LiveVideo {
     std::array<Splash,3> splashes;mk5gore::Stamp stamp;std::array<std::vector<mk5gore::Stain>,2> pools;
     std::vector<uint16_t> star,wide_star,wide_under;std::array<bool,2> starred{};
     int Landing(uint32_t source)const;
+    // The Courtyard's monks: which of their six pictures (kMonks, one each kMonkStep) each page's back row has, -1 none (not state).
+    static constexpr uint32_t kMonks=0x24fe9ba,kMonkStep=0x69d2,kMonkPalette=0xffe82db0;std::array<int8_t,2> monks{-1,-1};
     void Starred(unsigned y);
+    // 4:3 (the wide frame's draw record names them there): where a fighter's floor shadow was drawn, the pen | 0x8000, until
+    // anything else is drawn there (not state).
+    std::vector<uint16_t> shaded;
     void Pool(int picture,int x,unsigned y,bool flip);
     // The layer's word at `at` takes the splash's flat picture, over the pen it held before it.
     void WideStar(size_t at,uint16_t before){if(!wide_star[at]||wide_star[at]!=before)wide_under[at]=before;wide_star[at]=wide.pens[at];}
@@ -170,7 +175,9 @@ public:
     uint16_t BloodPen(size_t index)const{return blood_pen.empty()?0:blood_pen[index];}
     uint8_t BloodFloor(size_t index)const{return blood_floor.empty()?0:blood_floor[index];}
     const std::vector<mk5gore::Stain>& Pools(unsigned page)const{return pools[page];}
+    int Monks(unsigned page)const{return monks[page];}
     const mk5gore::Stamp* Stamps()const{return &stamp;}
+    bool Shaded(size_t index)const{return index<shaded.size()&&shaded[index]==(m.vram[index]|0x8000u);}
     bool Star(size_t index)const{return index<star.size()&&star[index]==(m.vram[index]|0x8000u);}
     // A stain's word that something stands on before the floor (the continue's letters): neither scenery nor a fighter's
     // shadow (its pens: the first palette's 1 to 15).

@@ -115,7 +115,7 @@ def main(argv=None):
     if a.VisualMode == 'original': a.Filter, a.CrtPreset = 'nearest', 'off'
     os.environ.update(MK1_SYNC=a.SyncMode, MK1_COLOR=a.ColorMode, MK1_BRIGHTNESS=str(a.Brightness), MK1_BEZEL=str(a.Bezel),
                       MK1_HIGH_REFRESH=str(a.HighRefresh), MK1_FULLSCREEN=str(a.GameFullscreen), MK1_MUSIC_MODE=a.GameMode,
-                      MK1_MUSIC_DIRECTORY=str(root / 'custom_audio/mk1'), MK1_AUDIO_LATENCY=a.AudioLatency,
+                      MK1_MUSIC_DIRECTORY=str(root / 'custom_audio/mk1'), MK1_STAGE_ART=str(root / 'custom_stages/mk1'), MK1_AUDIO_LATENCY=a.AudioLatency,
                       MK1_GAME_VOLUME=str(a.GameVolume), MK1_CRT_PRESET=a.CrtPreset, MK1_FILTER=a.Filter,
                       MK1_SCALEFX=str(a.ScaleFX), MK1_SCALE_MODE=str(a.ScaleMode), MK1_CAS=str(a.Cas),
                       MK1_BILATERAL=str(a.Bilateral), MK1_SMAA=str(a.Smaa))

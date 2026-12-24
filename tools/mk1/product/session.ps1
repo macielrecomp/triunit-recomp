@@ -46,6 +46,7 @@ $env:MK1_HIGH_REFRESH="$HighRefresh"
 $env:MK1_FULLSCREEN="$GameFullscreen"
 $env:MK1_MUSIC_MODE=$GameMode
 $env:MK1_MUSIC_DIRECTORY=Join-Path $ProjectRoot 'custom_audio/mk1'
+$env:MK1_STAGE_ART=Join-Path $ProjectRoot 'custom_stages/mk1'
 $env:MK1_AUDIO_LATENCY=$AudioLatency
 $env:MK1_GAME_VOLUME="$GameVolume"
 $env:MK1_CRT_PRESET=$CrtPreset

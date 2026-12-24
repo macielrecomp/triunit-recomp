@@ -61,6 +61,16 @@ void Mk5Scanout::ReadLook(){
     const auto staged=[](const mk5look::Frame& l,const mk5art::Frame& a){return l.arena!=mk5look::Arena::none||bool(a);};
     look_kept=!look_kept&&staged(last,last_art)&&!staged(look,art);
     if(look_kept){look=last;hud=last_hud;emit=last_emit;art=last_art;}
+    // A round's or a fight's start (the game's modes 5 and 6): it lets go of the fight's palettes at once (2 of 9 on the Pit, 5 to 12 of 15 to 18 elsewhere) and builds the scenery
+    // anew over the next frames. A frame that does not follow the last one (a loaded state) tells nothing, and what was marked before it
+    // no longer holds (its number may come round again); run-ahead goes back a frame or two.
+    if(frames_>slots_at+1||frames_+2<slots_at)rebuild={};
+    unsigned gone=0,had=0;
+    for(unsigned s=0;s<kPaletteSlots;++s){const uint32_t p=pointer(s);had+=slots[s]!=0;gone+=slots[s]&&slots[s]!=p;slots[s]=p;}
+    const bool painted=stages&&(mk5stage::gpu_stages.load(std::memory_order_relaxed)&0x3f)&&!mk5stage::gpu_slow.load(std::memory_order_relaxed);
+    if(frames_==slots_at+1&&gone>1&&gone*5>had&&(mode==5||mode==6)&&painted)rebuild.from=frames_;
+    slots_at=frames_;
+    art.rebuilt=rebuild.Age(frames_);
     if(!(look==last)){look_memo.Begin();booked_memo.Begin();}   // the memos stand while the frame's look does (Frame::Pen is pure in it)
 }
 void Mk5Scanout::ShowSelect(mk5stage::StagePass& stage,const std::vector<uint32_t>& shown,unsigned width)const{
@@ -92,7 +102,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             }
             if(scenery_visible){backdrop_complete.swap(backdrop_work);backdrop_work.resize(complete.size());}   // non-empty: the backdrop is on
             else backdrop_complete.clear();
-            gore_done=gore;
+            gore_done=gore;monks_done=monks.At();
+            rebuild.Frame(frames_-1,art.arena,art.gpu?art_work.data():nullptr,art_work.size());
             if(art && art_work.size()==complete.size()){art_complete.swap(art_work);art_done=art;
                 if(!wide_present){   // 4:3: the looks by place over the arcade frame itself (in widescreen, ComposeWide's)
                     const bool covered=fighter_complete.serial!=0;
@@ -128,7 +139,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     const bool enabled=(io[8]&0x8000)!=0;
     if(!look_read){
         ReadLook();
-        if(presentation && !look_kept){gore=presentation->Pools((row>>17)&1);for(auto& g:gore){g.x=int16_t(g.x-int(col&511));g.y=int16_t(g.y-int(row>>9&255));}}   // in the arcade's frame
+        if(presentation && !look_kept){gore=presentation->Pools((row>>17)&1);for(auto& g:gore){g.x=int16_t(g.x-int(col&511));g.y=int16_t(g.y-int(row>>9&255));}   // in the arcade's frame
+            monks.See(presentation->Monks((row>>17)&1));}
     }
     const bool hud_line=hud&&hud.Line(row>>9);
     const auto shown=[&](uint16_t pen){const uint32_t rgb=expand_rgb(memory.palette[pen&0x7fff]);return look?look_memo.Pen(look,pen&0x7fff,rgb,rows_):rgb;};
@@ -177,7 +189,9 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
         uint8_t shown_kind=enabled && !blood?art.Of(star?uint16_t(presentation->BackdropPixel(index)&0x7fff):uint16_t(memory.vram[index])):0;
         if(art.gpu && enabled && !shown_kind && presentation && presentation->BloodPixel(index) && !presentation->BeforeStain(index))shown_kind=art.Of(presentation->BackdropPixel(index)&0x7fff);   // a stain over a shadow lies on the floor too
         uint8_t under_kind=shown_kind;
-        if(!backdrop_work.empty()){const uint16_t b=enabled?presentation->BackdropPixel(index):0;under_kind=(star||(b&Mk5LiveVideo::backdrop_owner)) && !blood?art.Of(b&0x7fff):0;}
+        if(!backdrop_work.empty()){const uint16_t b=enabled?presentation->BackdropPixel(index):0;under_kind=(star||(b&Mk5LiveVideo::backdrop_owner)) && !blood?art.Of(b&0x7fff):0;
+            if(art.gpu && !wide_present && enabled && presentation && presentation->Shaded(index)){   // no draw record in 4:3 (mk5stagegpu::TakeShadows)
+                under_kind=art.Of(b&0x7fff);shown_kind=mk5art::kAir;}}
         art_work[rows_*width_+x]=uint8_t(shown_kind|under_kind<<4);
     }
     if(presentation && presentation->FighterVideo().enabled()){
@@ -279,9 +293,16 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
     }
     if(layer.Enabled())layer.AuditRow(wide_audit_work,row>>9);
 }
+// The Courtyard's monks between two of the arcade's poses: the move into a new one takes most of the eight frames it stays.
+void Mk5Scanout::Monks::See(int p){if(p!=pose){from=pose;pose=p;age=0;}else ++age;}
+float Mk5Scanout::Monks::At()const{
+    if(pose<0)return 0;
+    if(from<0||(from+1)%6!=pose)return float(pose);
+    return float(from)+std::min(1.f,float(age+1)/7);
+}
 // The floor's blood into the painted stage (mk5_gore.hpp); move: the arcade's column 0 in the frame.
 void Mk5Scanout::Bleed(int move)const{
-    auto& s=art_cache.dressing.stage;s.gore=art_done.gpu && s.arena && !gore_done.empty();if(!s.gore)return;
+    auto& s=art_cache.dressing.stage;s.crowd=monks_done;s.gore=art_done.gpu && s.arena && !gore_done.empty();if(!s.gore)return;
     auto stains=gore_done;for(auto& g:stains)g.x=int16_t(g.x+move);
     mk5gore::Pour(s.colours,unsigned(s.colours.size()/height_),height_,stains,wide_video?wide_video->Stamps():presentation->Stamps());
 }
