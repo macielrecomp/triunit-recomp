@@ -2,6 +2,7 @@
 #include "mk5_look.hpp"
 #include "mk5_stage_bicubic.hpp"
 #include <atomic>
+#include <climits>
 #include <cstring>
 #include <system_error>
 #include <thread>
