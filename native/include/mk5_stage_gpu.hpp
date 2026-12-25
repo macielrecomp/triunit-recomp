@@ -30,7 +30,7 @@ inline constexpr unsigned kWide=534,kHeight=254,kStages=19;   // 1..7 MK1's, mk5
 struct Stage{const char* source;uint64_t kinds;float floor[3];unsigned art[2]={};};
 constexpr uint64_t Slots(std::initializer_list<std::pair<unsigned,unsigned>> list){uint64_t v=0xaaaaaaaaaaaaaaaaull;for(const auto& [k,s]:list)v=(v&~(uint64_t(15)<<(4*k)))|uint64_t(s)<<(4*k);return v;}
 constexpr uint64_t kLayers=Slots({{1,0},{2,1},{3,2},{4,3},{5,4},{6,5},{7,6},{8,7},{9,8},{10,9}});   // MK2's kinds are the slots, plus one (mk2art::Layer)
-inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{1600,1888}},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,1},{1600,1656}},
+inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{1600,2832}},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,1},{1600,1656}},
     {kPit,Slots({{1,0},{2,1},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThrone,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f},{1600,2172}},
     {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f},{448,80}},
     {kMight,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1}},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}}};
@@ -69,7 +69,7 @@ inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool 
     if(mk5select::Is(s.arena)){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.fade;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
-    c[11]=kStage[s.arena].floor[0];c[12]=s.arena==1||s.arena==4?s.crowd:s.strike;c[13]=float(s.arena==1||s.arena==4?s.seat:s.bolt);c[14]=float(s.shape);c[15]=float(s.fall);
+    c[11]=kStage[s.arena].floor[0];c[12]=s.arena==1||s.arena==4?s.crowd:s.strike;c[13]=float(s.arena==1||s.arena==4?s.seat:s.bolt);c[14]=s.arena==1?float(s.head):float(s.shape);c[15]=float(s.fall);
     const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);c[22]=s.gore?1.f:0.f;c[23]=fl[1];}   // the scroll of row y: [16] + [17] y
 // A shadow is the scene's own (MK1: the record names its pixels, a fixed one is a sign's letters; MK2's pens named them): its fighter's layer leaves it out.
 inline void TakeShadows(mk5stage::StagePass& stage,std::vector<uint64_t>& opaque_order,const mk5draw::Frame& f){

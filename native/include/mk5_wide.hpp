@@ -322,6 +322,7 @@ struct Layer {
     static constexpr uint8_t kFixed=1,kActor=2,kFighter=4,kMask=8,kClear=16;   // fixed: bits
     // A constant-colour draw (DMA control's low nibble 8: a fighter's floor shadow) is an actor's, not the scene's.
     static bool ActorDraw(uint16_t control){return (control&15)==8;}
+    bool Shadow(size_t at)const{return (fixed[at]&(kActor|kFighter|kFixed))==kActor;}   // a floor shadow shows there
     // Each draw that writes the layer takes the next serial (Draw); every pixel keeps its last writer's serial (written; 0:
     // none since the page was taken plain from VRAM: never shown in a margin). With debug on (TRIUNIT_WIDE_DEBUG set when
     // the layer is enabled) each pixel also keeps that draw's Origin, the scanouts show kSentinel for a margin pixel no draw

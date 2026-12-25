@@ -161,6 +161,15 @@ int main(int argc, char** argv) try {
         see(8); check(see(3) == 3, "crowd: the last clap is no neighbour of the fourth sway"); see(12); check(see(13) == 13 && see(6) == 6, "crowd: the host's pictures change at once");
         for (const unsigned arena : {1u, 3u, 4u}) { mk5stage::StagePass pass; pass.arena = arena; pass.crowd = 13; pass.strike = .5f; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, 1); check(c[12] == (arena == 3 ? .5f : 13.f), "stage gpu: the crowd's picture, the Pit's lightning"); }
     }
+    {   // the crowd's round of six sways never reads as a clap (6 to 8), on the turn from the last to the first either
+        Mk5Scanout::Monks m; bool clap = false; for (int i = 0; i < 6 * 8 * 3; ++i) { m.See(i / 8 % 6); clap |= m.At() >= 6; } check(!clap, "crowd: no clap in the sway's turn");
+    }
+    {   // the host's head: to the fighters wherever they are, a turn at a time, still for a small step back and forth
+        Mk5Scanout::Gaze g; const auto see = [&](float off, int n) { int moved = 0; for (int i = 0; i < n; ++i) { const int was = g.turn; g.See(off); moved += g.turn != was; check(std::abs(g.turn - was) < 2, "gaze: a turn at a time"); } return moved; };
+        see(0, 40); check(g.Head() == 0, "gaze: before him"); see(-400, 40); check(g.Head() == 3, "gaze: far to the left"); see(400, 40); check(g.Head() == 6, "gaze: far to the right"); see(50, 40); check(g.Head() == 4, "gaze: a step aside");
+        int moved = 0; for (int i = 0; i < 200; ++i) moved += see(72.f + (i & 1 ? 8.f : -8.f), 1); check(moved == 0, "gaze: still at a turn's edge");
+        mk5stage::StagePass pass; pass.arena = 1; pass.head = 5; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, 1); check(c[14] == 5.f, "stage gpu: the Courtyard's head");
+    }
     {   // the figures cut from the ROM: each of the size its shader counts on, and none of its pieces empty
         check(!mk5stagegpu::LoadArt(1), "stage art: none before the game gives its ROM");
         mk5stage::gpu_program = &program.bytes; mk5stage::gpu_graphics = &graphics.graphics;
@@ -168,6 +177,7 @@ int main(int argc, char** argv) try {
         for (unsigned k = 1; k <= 7; ++k) {
             const auto a = mk5stagegpu::LoadArt(k); const auto& of = mk5stagegpu::kStage[k].art; check(a.width == of[0] && a.height == of[1] && a.rgba.size() == size_t(a.width) * a.height * 4, "stage art: the size its shader counts on");
             if (k == 1) for (unsigned i = 0; i < 9; ++i) check(inked(a, 4 + 388 * (i % 4), 1324 + 188 * (i / 4), 380, 180) > 40, "stage art: the monks");
+            if (k == 1) for (unsigned i = 0; i < 6; ++i) check(inked(a, 4 + 312 * (i % 5), 1888 + 472 * (i / 5), 304, 468) > 40, "stage art: the turns of the Courtyard's host");
             if (k == 2) check(inked(a, 4, 4, 760, 1016) > 40 && inked(a, 196, 1028, 328, 416) > 10, "stage art: the gate, the robed guard");
             if (k == 4) check(inked(a, 944, 4, 304, 468) > 40 && inked(a, 628, 1312, 304, 468) > 40 && inked(a, 404, 1788, 592, 368) > 20, "stage art: the host, the dragon");
             if (k == 6) for (unsigned i = 0; i < 7; ++i) check(i == 5 ? !inked(a, 64 * i, 0, 64, 80) : inked(a, 64 * i, 0, 64, 80) > 25, "stage art: the statues' heads");

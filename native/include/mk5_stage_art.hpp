@@ -221,13 +221,14 @@ inline Art Build(unsigned stage, const Rom& rom) {
     Art art; const auto size = [&](unsigned w, unsigned h) { art = {w, h, std::vector<uint8_t>(size_t(w) * h * 4)}; };
     const auto put = [&](int x, int y, const Image& p) { for (int j = 0; j < p.h; ++j) for (int i = 0; i < p.w; ++i) for (size_t k = 0; k < 4; ++k) art.rgba[(size_t(y + j) * art.width + size_t(x + i)) * 4 + k] = uint8_t(p(i, j)[k] * 255 + .5f); };
     if (stage == 1) {   // the Courtyard
-        size(1600, 1888); constexpr uint32_t f = kFrieze, d = 0xffe83860, r = 0xffe858d0;
+        size(1600, 2832); constexpr uint32_t f = kFrieze, d = 0xffe83860, r = 0xffe858d0;
         for (int i = 0; i < 9; ++i) {   // a period of the monks' back row, 87 columns: six pictures that sway, three that clap
             const Image m = rom({0x24fe9ba + 0x69d2u * uint32_t(i), 105, 43, 0xffe82db0}); Image row(87, 45);
             for (const int at : {87, 0, -87}) for (int y = 0; y < m.h; ++y) for (int x = 0; x < m.w; ++x) if (const int u = x + at - 9; u >= 0 && u < row.w && m(x, y)[3] > 0) row(u, y + 2) = m(x, y);
             put(4 + 388 * (i % 4), 1324 + 188 * (i / 4), Soft(row, true));
         }
         for (int i = 0; i < 4; ++i) put(4 + 312 * i, 4, Soft(Host(rom, 0, i)));
+        for (int i = 0; i < 6; ++i) put(4 + 312 * (i % 5), 1888 + 472 * (i / 5), Soft(Host(rom, i + 1)));
         put(1252, 4, Spearman(rom)); put(4, 480, Soft(rom({0x26f3c6c, 28, 83, 0xffe831b0})));
         put(124, 480, Hard(rom.Compose(264, 72, {{0x270ab5c, 48, 17, f, false, 0, 1}, {0x2711cfc, 168, 14, f, false, 46, 1}, {0x270ab5c, 48, 17, f, true, 212, 1}, {0x270f50c, 24, 71, f, false, 46, 12}, {0x270f50c, 24, 71, f, false, 190, 12}})));
         put(4, 820, Soft(rom.Compose(384, 62, {{0x26f79a4, 96, 62, r, true, 0, 0}, {0x271577c, 48, 62, f, false, 96, 0}, {0x271577c, 48, 62, f, false, 144, 0}, {0x271577c, 48, 62, f, false, 192, 0}, {0x271577c, 48, 62, f, false, 240, 0}, {0x26f79a4, 96, 62, r, false, 288, 0}})));

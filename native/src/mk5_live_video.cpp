@@ -155,6 +155,13 @@ bool Mk5LiveVideo::IsBackdropDma(uint32_t caller)const{
     // Selection and Battle Plan use the world-object list for their portraits.
     return caller==0xffc7a720 && (mode==4 || mode==7 || mode==13);
 }
+int Mk5LiveVideo::FighterColumn(uint32_t pointer)const{
+    const auto object=ram_pointer(m,pointer);if(!actor_slot(object))return kNoFighter;
+    const auto word=[&](uint32_t bit){return m.ram[(bit-0x01000000)/16];};
+    // The object's column is its picture's left edge, which leaps as the pictures change; the picture's header holds its width and the column it stands on.
+    const auto picture=ram_pointer(m,object+0x180);const int stands=int16_t(RomWord(picture+0x20));
+    return int(int16_t(word(object+0x90)))+(word(object+0xe0)&0x10?int(RomWord(picture))-stands:stands);
+}
 uint64_t Mk5LiveVideo::FighterOwner(uint32_t caller)const{
     const auto object=cpu.a[0];
     if(caller!=0xffc7a720 || !actor_slot(object))return 0;

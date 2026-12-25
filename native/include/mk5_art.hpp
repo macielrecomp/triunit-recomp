@@ -19,7 +19,7 @@ struct Fact { mk5look::Arena arena; uint32_t palette; Kind kind; };
 inline constexpr Fact kFacts[] = {   // Palace Gates A (st_palace.py): the sheets' masks
     {mk5look::Arena::palace, 0xffea8d10, kAir}, {mk5look::Arena::palace, 0xffe848a0, kMountain}, {mk5look::Arena::palace, 0xffe87740, kTrees},
     {mk5look::Arena::palace, 0xffe897c0, kTemple}, {mk5look::Arena::palace, 0xffe81770, kFlag}, {mk5look::Arena::palace, 0xffe80f50, kFlag},
-    {mk5look::Arena::palace, 0xffe825d0, kGround}, {mk5look::Arena::palace, 0xffe81db0, kGround},
+    {mk5look::Arena::palace, 0xffe825d0, kGround}, {mk5look::Arena::palace, 0xffe81db0, kGround}, {mk5look::Arena::palace, 0xffe88fa0, kGround},
     {mk5look::Arena::palace, 0xffe86b10, kTorch}, {mk5look::Arena::palace, 0xffe87330, kTorch}, {mk5look::Arena::palace, 0xffe87b50, kTorch},
     {mk5look::Arena::palace, 0xffe80540, kSolid}, {mk5look::Arena::palace, 0xffe80950, kSolid}, {mk5look::Arena::palace, 0xffe8a800, kSolid}, {mk5look::Arena::palace, 0xffe860f0, kSolid},
     {mk5look::Arena::palace, 0xffe87f60, kSolid}, {mk5look::Arena::palace, 0xffe88b90, kSolid}, {mk5look::Arena::palace, 0xffe8b020, kSolid},

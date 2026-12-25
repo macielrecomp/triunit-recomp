@@ -97,7 +97,7 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
             }
             if(scenery_visible){backdrop_complete.swap(backdrop_work);backdrop_work.resize(complete.size());}   // non-empty: the backdrop is on
             else backdrop_complete.clear();
-            gore_done=gore;monks_done=monks.At();
+            gore_done=gore;monks_done=monks.At();head_done=gaze.Head();
             rebuild.Frame(frames_-1,art.arena,art.gpu?art_work.data():nullptr,art_work.size());
             if(art && art_work.size()==complete.size()){art_complete.swap(art_work);art_done=art;
                 if(!wide_present){   // 4:3: the looks by place over the arcade frame itself (in widescreen, ComposeWide's)
@@ -134,8 +134,8 @@ void Mk5Scanout::line(const Mk5ScanlineEvent& edge,const std::array<uint16_t,32>
     const bool enabled=(io[8]&0x8000)!=0;
     if(!look_read){
         ReadLook((row>>17)&1);
-        if(presentation && !look_kept){gore=presentation->Pools((row>>17)&1);for(auto& g:gore){g.x=int16_t(g.x-int(col&511));g.y=int16_t(g.y-int(row>>9&255));}   // in the arcade's frame
-            monks.See(look_arena==uint8_t(mk5look::Arena::throne)?presentation->Host((row>>17)&1):presentation->Monks((row>>17)&1));}
+        if(presentation && !look_kept && look_seen!=frames_){look_seen=frames_;gore=presentation->Pools((row>>17)&1);for(auto& g:gore){g.x=int16_t(g.x-int(col&511));g.y=int16_t(g.y-int(row>>9&255));}   // in the arcade's frame
+            Look((row>>17)&1);}
     }
     const bool hud_line=hud&&hud.Line(row>>9);
     const auto shown=[&](uint16_t pen){return expand_rgb(memory.palette[pen&0x7fff]);};
@@ -242,6 +242,11 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
         const auto kind=[&](uint16_t p){return p&0x8000?art.Booked(layer.booked_pointer[p>>8&0x7f],p&0xff):art.Of(p);};
         const auto colour=[&](uint16_t p){return expand_rgb(p&0x8000?layer.Colour(at,p,memory.palette.data(),wide_dim_work):memory.palette[p]);};
         const int under=art.gpu?wide_video->WideUnder(at):-1;   // a splash's flat picture: the floor is shown there
+        // A fighter's shadow (or a splash over one: what it covered is no scenery): the scenery it lies on, darkened by the
+        // stage. Told by the layer itself, as the game keeps no draw record (mk5stagegpu::TakeShadows).
+        if(const int scene=art.gpu?wide_video->WideScene(at):-1;scene>=0 && (under>=0?under!=scene:layer.Shadow(at))){
+            if(const uint8_t b=kind(uint16_t(scene))){wide_art_work[dest]=uint8_t(b<<4|mk5art::kAir);wide_look_work[dest]=kBehind|colour(uint16_t(scene));}
+            continue;}
         const uint16_t pen=under>=0?uint16_t(under):layer.Enabled()?layer.pens[at]:memory.vram[row+((col+dest_x-margin)&511)];
         const uint8_t k=kind(pen);
         // A fighter or the HUD: the layer's own scenery behind it (its planes do not stand where the arcade's do, even with
@@ -259,12 +264,26 @@ void Mk5Scanout::wide_line(unsigned row,unsigned col,bool enabled){
 void Mk5Scanout::Monks::See(int p){if(p!=pose){from=pose;pose=p;age=0;}else ++age;}
 float Mk5Scanout::Monks::At()const{
     if(pose<0)return 0;
-    if(from<0||from>5||(from+1)%6!=pose)return float(pose);   // the claps go from one picture to the next at once
-    return float(from)+std::min(1.f,float(age+1)/7);
+    if(age>5||from<0||from>5||(from+1)%6!=pose)return float(pose);   // the claps go from one picture to the next at once; a sway done is its own pose (the last one ran on to 6, the first clap)
+    return float(from)+float(age+1)/7;
+}
+void Mk5Scanout::Gaze::See(float off){
+    ++age;if(age<kHold||std::abs(off-kTurn*float(turn))<=kTurn/2+kPlay)return;
+    const int want=std::clamp(int(std::lround(off/kTurn)),-3,3);if(want!=turn){turn+=want>turn?1:-1;age=0;}
+}
+// What the page shows of the Courtyard's and the Throne Room's people: the claps are the game's, the host's head is turned here.
+void Mk5Scanout::Look(unsigned page){
+    const bool throne=look_arena==uint8_t(mk5look::Arena::throne);const auto& view=presentation->page_views[page];const auto [a,b]=view.fighters;
+    if(art&&view.known&&a!=Mk5LiveVideo::kNoFighter&&b!=Mk5LiveVideo::kNoFighter){
+        const auto* layer=wide_video&&wide_video->WideLayer().Enabled()?&wide_video->WideLayer():nullptr;
+        const float world=float(art.cam+(layer?layer->page_shift[page]:0)),margin=float(kWideWidth-width_)/2;
+        gaze.See(float(a+b)/2+margin-world-((throne?262.5f:268.f)-float(art.seat)));   // the chair's column at rest: the shaders' host()
+    }
+    const int host=presentation->Host(page);monks.See(!throne?presentation->Monks(page):host>12?host:6+gaze.Head());
 }
 // The floor's blood into the painted stage (mk5_gore.hpp); move: the arcade's column 0 in the frame.
 void Mk5Scanout::Bleed(int move)const{
-    auto& s=art_cache.dressing.stage;s.crowd=monks_done;s.gore=art_done.gpu && s.arena && !gore_done.empty();if(!s.gore)return;
+    auto& s=art_cache.dressing.stage;s.crowd=monks_done;s.head=head_done;s.gore=art_done.gpu && s.arena && !gore_done.empty();if(!s.gore)return;
     auto stains=gore_done;for(auto& g:stains)g.x=int16_t(g.x+move);
     mk5gore::Pour(s.colours,unsigned(s.colours.size()/height_),height_,stains,wide_video?wide_video->Stamps():presentation->Stamps());
 }

@@ -79,7 +79,7 @@ class Mk5LiveVideo {
     struct WideEntry{std::array<uint16_t,18> regs;uint32_t object;bool fixed;int layer;uint64_t piece=0;bool scenery=false;   // piece: the draw record's key; scenery: IsBackdropDma's (not state)
         template<class A> friend void Fields(A& a,WideEntry& e){a(e.regs,e.object,e.fixed,e.layer);}};
     std::vector<WideEntry> wide_staged;size_t wide_cursor=0;
-    std::vector<uint16_t> kept_scene;std::vector<WideEntry> kept_staged;   // as kept_views: a frame undone (F6) gives them back
+    std::vector<uint16_t> kept_scene;std::vector<WideEntry> kept_staged;decltype(pools) kept_pools;decltype(monks) kept_monks;decltype(hosts) kept_hosts;   // as kept_views: a frame undone (F6) gives them back
     // The shadow's draw being staged: a screen-fixed object (the drawer's test); the list's scenery draws wait for its end
     // (wide_plane) so the layer's art is measured whole (mk5wide::MeasureBand).
     bool wide_hud=false;int wide_layer=0;int16_t wide_camera=0;int wide_slot=-1;   // the waiting list's camera x and far plane slot (-1: none)
@@ -129,9 +129,9 @@ private:
           v.commands,v.completions,v.pixels_written,v.shift_loads,v.shift_stores,v.look_boxes,v.look_wide_boxes);
         v.WideFields(a);
         const std::array<uint64_t,2> moment{v.pixels_written,v.shift_loads};
-        if constexpr(A::reading){for(auto& p:v.pools)p.clear();const bool kept=v.kept_views_at==moment;v.page_views=kept?v.kept_views:PageViews{};   // another fight's
+        if constexpr(A::reading){const bool kept=v.kept_views_at==moment;if(kept){v.pools=v.kept_pools;v.monks=v.kept_monks;v.hosts=v.kept_hosts;}else for(auto& p:v.pools)p.clear();v.page_views=kept?v.kept_views:PageViews{};   // another fight's
             if(!v.wide_scene.empty()){if(kept){v.wide_scene=v.kept_scene;v.wide_staged=v.kept_staged;}else v.wide_scene=v.wide.pens;}}
-        else{v.kept_views=v.page_views;v.kept_views_at=moment;v.kept_scene=v.wide_scene;v.kept_staged=v.wide_staged;}
+        else{v.kept_views=v.page_views;v.kept_views_at=moment;v.kept_scene=v.wide_scene;v.kept_staged=v.wide_staged;v.kept_pools=v.pools;v.kept_monks=v.monks;v.kept_hosts=v.hosts;}
     }
     // Widescreen state (W4), with a presence mark: a session without the layer drops a file's, one with it starts over from
     // VRAM when the file has none. The shadow pass never spans a ContinueMain call: its own per-pass values are not state.
@@ -157,11 +157,12 @@ public:
     mk5look::Boxes look_boxes,look_wide_boxes;   // nothing writes them any more; they hold their place in the save state
     // The camera and the planes' scrolls each page was built with (the wide layer's own in widescreen): the RAM's are already the next page's when a page is shown.
     // Not in the file: a load of the moment last saved (run-ahead's undo) takes the copy back, any other one the RAM's.
-    struct PageView{int camera=0;std::array<int,mk5widescreen::kScrollSlots> scroll{},shown{};bool known=false;};   // shown: the wide layer's in widescreen
+    struct PageView{int camera=0;std::array<int,mk5widescreen::kScrollSlots> scroll{},shown{};std::array<int,2> fighters{kNoFighter,kNoFighter};bool known=false;};   // shown: the wide layer's in widescreen; fighters: the two players' world columns (where each stands)
+    static constexpr int kNoFighter=INT32_MIN;int FighterColumn(uint32_t pointer)const;
     using PageViews=std::array<PageView,2>;
     PageView ReadView()const{
         const auto at=[&](uint32_t bit){return int(int16_t(m.ram[(bit-0x01000000u)/16]));};
-        PageView v;v.camera=at(mk5widescreen::kCameraX);v.known=true;
+        PageView v;v.camera=at(mk5widescreen::kCameraX);v.known=true;v.fighters={FighterColumn(0x01051230),FighterColumn(0x01051510)};
         for(unsigned s=0;s<mk5widescreen::kScrollSlots;++s)v.scroll[s]=v.shown[s]=at(mk5widescreen::kScrollFirst+s*0x20+16);
         return v;}
     PageViews page_views{},kept_views{};std::array<uint64_t,2> kept_views_at{};

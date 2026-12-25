@@ -245,7 +245,7 @@ inline void DrawRain4x(std::vector<uint32_t>& image,unsigned width,unsigned heig
 // and its kind (mk5art::Kind), under a fighter too; kStageFront: something that is neither scenery nor a fighter's layer
 // shows there (the HUD, blood); kStageShadow: a fighter's shadow lies on it.
 inline constexpr uint8_t kStageFront=0x10,kStageShadow=0x20;
-struct StagePass { unsigned arena=0;int world=0,wall=0,seat=0;uint32_t tick=0;float fade=1,light=1;int fall=0,bolt=0;uint32_t shape=0;float strike=0,crowd=0;bool gore=false;std::vector<uint32_t> colours;std::vector<uint8_t> kinds;mk5select::Screen select;
+struct StagePass { unsigned arena=0;int world=0,wall=0,seat=0;uint32_t tick=0;float fade=1,light=1;int fall=0,bolt=0;uint32_t shape=0;float strike=0,crowd=0;int head=0;bool gore=false;std::vector<uint32_t> colours;std::vector<uint8_t> kinds;mk5select::Screen select;
                    explicit operator bool()const{return arena!=0;} };   // world: the world column of the wide frame's column 0 (in 4:3 too); wall: the back wall's scroll there; fall: how far
                    // the view is moved down; gore: the colours' high byte holds the floor's blood (mk5_gore.hpp); strike: the Pit's lightning now, its column and shape; crowd: the Courtyard's monks, 0..6 round their six poses, then 6..8 as they clap; the Throne Room's host, 6..12 his head's turns, 13..15 his claps
 // gpu_width: the columns of the frames the game's window may paint so (MK1 Remastered's: 534, or 400 in 4:3; set before the window opens; 0: none). gpu_stages: those it

@@ -31,7 +31,8 @@ class Mk5Scanout {
     // emissive pen; the last whole frame's (empty: none). Presentation only, not in a save state: a load shows none until a frame ends.
     mk5look23::Emits emit;std::vector<uint8_t> emissive_work,emissive_complete;bool emissive_seen=false;
     mk5look23::HudFrame hud;   // the fight's HUD pens (Remastered; mk5look23::ReadHud): bits 1..7 of the mask
-    bool look_read=false,look_kept=false;
+    bool look_read=false,look_kept=false;uint64_t look_seen=UINT64_MAX;   // look_seen: the frame whose blood and people were read, at its first line: an undone one (F6) reads its look again halfway down
+   
     uint8_t look_arena=0;uint16_t look_sky=0;
     std::array<uint32_t,64> slots{};uint64_t slots_at=0;mk5art::Rebuild rebuild;   // the palette slots as the last frame had them (not state)
     uint32_t stages=0;   // the painted stages shown, one bit an arena (Arena - 1; MK1_DARK_STAGES, the launcher's darkstages; absent: none, the arcade's stages)
@@ -40,7 +41,11 @@ class Mk5Scanout {
     mk5art::Frame art,art_done;std::vector<uint8_t> art_work,art_complete,wide_art_work,wide_art;mutable std::vector<uint8_t> wide_art_mask_;mutable mk5art::Work art_cache;
     mk5select::Follow select;mutable mk5select::Screen select_done;bool select_leaving=false;   // the select screen painted by the window (mk5_select.hpp)
     void ShowSelect(mk5stage::StagePass&,const std::vector<uint32_t>&,unsigned width)const;
-    std::vector<mk5gore::Stain> gore,gore_done;void Bleed(int move)const;struct Monks{int pose=-1,from=-1;unsigned age=0;void See(int p);float At()const;} monks;float monks_done=0;   // the painted stages' floor blood: of the frame being collected, of the last whole one (not state)
+    std::vector<mk5gore::Stain> gore,gore_done;void Bleed(int move)const;struct Monks{int pose=-1,from=-1;unsigned age=0;void See(int p);float At()const;} monks;float monks_done=0;
+    // The host's head, turned to the fighters: off, how many columns to his right their middle stands on the screen. The
+    // arcade's seven pictures and its step (48 columns a turn), but by where they are, not by where the 4:3 screen is; a
+    // turn at a time, and none for a step back and forth at a turn's edge.
+    struct Gaze{static constexpr float kTurn=48,kPlay=10;static constexpr unsigned kHold=5;int turn=0;unsigned age=kHold;void See(float off);int Head()const{return turn<0?-turn:turn?3+turn:0;}} gaze;int head_done=0;void Look(unsigned page);   // the painted stages' floor blood: of the frame being collected, of the last whole one (not state)
     void ReadLook(unsigned page);
     mk5presentation::FighterCapture fighter_work;
     mk5presentation::FighterFrame fighter_complete;
@@ -80,7 +85,7 @@ class Mk5Scanout {
         if constexpr(A::reading)s.look_read=false;
         // The masks (emissive, kinds) of the frame in progress: the frame ahead swaps the buffer away (line()), so run-ahead's snapshot
         // holds them; a save state does not, and the next line starts them over. The monks' age: a frame seen twice counts once.
-        if(a.snapshot)a(s.emissive_seen,s.emissive_work,s.wide_emit_work,s.art_work,s.wide_art_work,s.monks.pose,s.monks.from,s.monks.age);
+        if(a.snapshot)a(s.emissive_seen,s.emissive_work,s.wide_emit_work,s.art_work,s.wide_art_work,s.monks.pose,s.monks.from,s.monks.age,s.gaze.turn,s.gaze.age,s.monks_done,s.head_done,s.gore,s.gore_done,s.look_seen);
         else if constexpr(A::reading)s.emissive_seen=false;
         s.WideFields(a);
     }
