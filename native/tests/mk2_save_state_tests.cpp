@@ -189,21 +189,24 @@ void Report(const char* edition,const Result& x,unsigned m){
 }
 }
 int main(int argc,char** argv){try{
-    check(argc==4,"expected authenticated ROM directory, factory seed and a scratch music folder");
+    check(argc==5,"expected authenticated ROM directory, factory seed, a scratch music folder and a pass: original, remastered or remastered_blood");
+    const std::string pass=argv[4];
     const auto program=mk2::LoadProgram(argv[1]);const auto rom=mk2::LoadDcsDataRoms(argv[1]);
     std::ifstream seed_file(argv[2],std::ios::binary);const std::vector<uint8_t> seed{std::istreambuf_iterator<char>(seed_file),{}};
     check(seed.size()==16384 && Sha256(seed)=="f401005e9be6b161ba3becb3cc20b8fd72359e3234652af3b5c2fbbce0d06e1f","seed identity differs");
     const std::filesystem::path tracks=std::filesystem::absolute(argv[3])/"tracks";WriteTracks(tracks,0);
     // Original: 10 chunks (20M cycles) across the selection press and release at 43.75M..46.25M.
-    const auto original=Exercise(program,rom,seed,nullptr,40000000,10);
+    if(pass=="original"){std::cout<<'{';Report("original",Exercise(program,rom,seed,nullptr,40000000,10),10);std::cout<<"}\n";return 0;}
     // Remastered: 14 chunks from 155.3M, in the first fight: the DCS transform copy is live at that boundary, a user
     // track is repeating; it ends with a release tail near 158M, blood stays from 163M and the next cue starts near 181M.
-    const auto remastered=Exercise(program,rom,seed,&tracks,155000000,14);
-    check(remastered.starts && remastered.r.fighter_frames && remastered.r.backdrop_frames,"Remastered pass lost music, fighters or scenery");
+    if(pass=="remastered"){
+        const auto remastered=Exercise(program,rom,seed,&tracks,155000000,14);
+        check(remastered.starts && remastered.r.fighter_frames && remastered.r.backdrop_frames,"Remastered pass lost music, fighters or scenery");
+        std::cout<<'{';Report("remastered",remastered,14);std::cout<<"}\n";return 0;}
     // Remastered: 6 chunks from 191.3M, with three floor stains kept and drawn, a cue entering its repeat window
     // and the transform copy live at the boundary.
+    check(pass=="remastered_blood","unknown pass");
     const auto blood=Exercise(program,rom,seed,&tracks,191000000,6);
     check(blood.r.fighter_frames && blood.r.backdrop_frames,"Remastered blood pass lost fighters or scenery");
-    std::cout<<"{\"passed\":true,";Report("original",original,10);std::cout<<',';Report("remastered",remastered,14);
-    std::cout<<',';Report("remastered_blood",blood,6);std::cout<<"}\n";
+    std::cout<<'{';Report("remastered_blood",blood,6);std::cout<<"}\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

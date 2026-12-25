@@ -62,6 +62,17 @@ class RunnerTests(unittest.TestCase):
             rows = [json.loads(line) for line in (scratch / "timeline.jsonl").read_text().splitlines()]
         self.assertEqual([(r["owner"], r["kind"], r["name"], r["passed"]) for r in rows], [("a-test", "script", "probe.py", False)])
 
+    def test_a_slow_battery_is_said_and_never_hides_a_failure(self):
+        import contextlib, io
+        rows = [{"name": "short", "passed": True, "run": {"wall_seconds": 1}},
+                {"name": "long", "passed": True, "build": {"wall_seconds": 2}, "run": {"wall_seconds": 90}}]
+        for seconds, slow in ((quality.FAST_LIMIT, False), (quality.FAST_LIMIT + 1, True)):
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                row = quality.time_row(rows, seconds, 100, 0)
+            self.assertEqual((row["slow"], "SLOW" in said.getvalue(), "long 92" in said.getvalue()), (slow, slow, slow))
+            self.assertTrue(quality.all_passed(rows + [row]))
+            self.assertFalse(quality.all_passed(rows + [{"name": "broken", "passed": False}, row]))
+
     def test_nonzero_is_not_masked(self):
         with quality.scratch_tree() as (scratch, _):
             result = quality.command([sys.executable, "-c", "raise SystemExit(19)"], scratch)

@@ -7,7 +7,7 @@ import json
 import re
 from tools.mk2 import generate_video_irq as emitter
 from tools.mk2 import generate_static_cfg as cfg
-from tools.mk2.offline_decode import decode
+from tools.mk2.offline_decode import decode, scan_aligned
 
 
 # Observed exchanges supplement the graph without closing the register domains.
@@ -185,7 +185,9 @@ def generate(rom):
     # ROM pointer candidates only add static code entries; they never import guest state.
     pointers={int.from_bytes(rom[n:n+4],'little') for n in range(0,len(rom)-3,2)}
     pointers={pc for pc in pointers if 0xff800000<=pc<=0xfffffff0 and not pc&15}
-    pending=roots|pointers;rows={};cache={};edges={};decode_calls=0;seen=({},{},[])
+    # One run of the decoder over every word boundary answers decode() from here on; only the image's last, cut fetches do not.
+    aligned,scan=scan_aligned(rom);cache={pc:row for pc,row in aligned.items() if row[0]}
+    pending=roots|pointers;rows={};edges={};decode_calls=scan['calls'];seen=({},{},[])
     vector=int.from_bytes(rom[0xffff8:0xffffc],'little')
     class RomAddresses:
         def __contains__(self,pc):return 0xff800000<=pc<=0xfffffff0 and not pc&15

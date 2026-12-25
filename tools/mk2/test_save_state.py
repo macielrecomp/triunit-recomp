@@ -1,6 +1,7 @@
 """MK2 save states, Original and Remastered with music: save at a live chunk, replay m chunks after a load with identical
 rasters, presentation layers, ticks, DAC bits, host PCM and state."""
 import json,math,os,struct,sys,unittest,wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from tools.mk2 import profile,run
@@ -18,9 +19,13 @@ class SaveStateTests(unittest.TestCase):
                 *[q.ROOT/p for p in sources],'-lbcrypt','-o',exe],scratch,env=env,timeout=240)
             self.assertTrue(build['passed'],build['stdout'])
             # Synthetic tones stand in for the user's music; they are written under scratch and removed with it.
-            result=q.command([exe,q.ROOT/'roms/mk2',profile.FACTORY_SEED,scratch/'music'],scratch,env=env,timeout=600)
-            self.assertTrue(result['passed'],result['stdout'])
-            print(result['stdout'],end='')
+            passes=('original','remastered','remastered_blood')   # each from its own reset: side by side
+            with ThreadPoolExecutor(len(passes))as pool:
+                results=list(pool.map(lambda name:q.command([exe,q.ROOT/'roms/mk2',profile.FACTORY_SEED,scratch/name,name],scratch,env=env,timeout=600),passes))
+            for name,result in zip(passes,results):
+                self.assertTrue(result['passed'],result['stdout'])
+                self.assertEqual([name],list(json.loads(result['stdout'])))
+                print(result['stdout'],end='')
             self.assertEqual(identities,run.verify_roms(q.ROOT/'roms/mk2'))
         self.assertFalse(cleanup['exists_after'])
 

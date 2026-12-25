@@ -56,6 +56,22 @@ class CppBuildTests(unittest.TestCase):
         self.assertTrue(result['passed'], result['stdout'])
         return result['stdout']
 
+    @unittest.skipUnless(q.SYSTEM == 'windows', 'a junction is a Windows link')
+    def test_cache_size_counts_every_file_and_refuses_a_link(self):
+        import _winapi
+        with q.scratch_tree() as (scratch, _):
+            (scratch / 'cache/a').mkdir(parents=True)
+            (scratch / 'outside').mkdir()
+            (scratch / 'cache/one').write_bytes(b'123')
+            (scratch / 'cache/a/two').write_bytes(b'4567')
+            self.assertEqual(builder.cache_bytes(scratch / 'cache'), 7)
+            _winapi.CreateJunction(str(scratch / 'outside'), str(scratch / 'cache/a/link'))
+            try:
+                with self.assertRaisesRegex(ValueError, 'Linked cache entry'):
+                    builder.cache_bytes(scratch / 'cache')
+            finally:
+                (scratch / 'cache/a/link').rmdir()   # the link alone
+
     def test_parallel_units_preserve_flags_linking_and_same_basename_sources(self):
         result, executable = self.build()
         self.assertTrue(result['passed'], result['stdout'])

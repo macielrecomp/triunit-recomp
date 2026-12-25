@@ -151,7 +151,13 @@ intencional da CPU original exige representação C++ bem definida e prova próp
 reservas de memória couberem em 80% da memória livre; os mais longos começam
 primeiro e três deles são divididos em processos (`SPLIT`). Os que leem o
 relógio ou têm prazo próprio (`CLOCKED`) rodam sozinhos no fim. Medido em
-20/12/2026 (16 threads, 32 GB), com os mesmos testes: de 39 min para 6,7 min.
+20/12/2026 (16 threads, 32 GB), com os mesmos testes: de 39 min para 6,7 min;
+em 25/12/2026, 146 s.
+
+A meta é 180 s (`FAST_LIMIT`). Só um teste que falha reprova a bateria. Acima da
+meta, o resultado sai com `SLOW` e os cinco testes mais longos, na tela e no
+recibo (`time`). Para achar a causa, `TRIUNIT_TIMELINE=<arquivo>` grava uma linha
+por comando: dono, tipo, duração e hora em que terminou.
 
 ### Compilação incremental
 

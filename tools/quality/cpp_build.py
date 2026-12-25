@@ -153,11 +153,10 @@ def cache_bytes(path):
     while pending:
         with os.scandir(pending.pop()) as rows:
             for row in rows:
-                item = Path(row.path)
-                if item.is_symlink() or item.is_junction():
-                    raise ValueError('Linked cache entry: ' + str(item))
+                if row.is_symlink() or row.is_junction():   # the row's own answers: no call per file (10,000 files on every build)
+                    raise ValueError('Linked cache entry: ' + row.path)
                 if row.is_dir(follow_symlinks=False):
-                    pending.append(item)
+                    pending.append(row.path)
                 else:
                     try:
                         total += row.stat(follow_symlinks=False).st_size
