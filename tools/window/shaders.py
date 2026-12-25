@@ -89,7 +89,7 @@ def joined(text: str, start: str, macros: dict[str, str], folder: Path | None = 
 
 def stage_sources() -> dict[str, str]:
     """The texts mk5stagegpu::Pipeline compiles (its Text()): "stage", the passes every stage shares, and "stage-<n>", n
-    the arena: its place in kStage; "plate-<n>", a stage painted from its picture (mk5stagegpu::LoadArt)."""
+    the arena: its place in kStage."""
     table = STAGE.read_text(encoding="utf-8")
     hlsl = STAGE_HLSL.read_text(encoding="utf-8")
 
@@ -99,9 +99,7 @@ def stage_sources() -> dict[str, str]:
     shared = part("kLib") + part("kGround") + joined(table, "inline constexpr char kPrep[]=", {})
     stages = table.split("kStage[kStages+1]=", 1)[1].split("};", 1)[0]
     arenas = re.findall(r"\{(k[A-Z]\w*),|\{\}", stages)[1:]
-    return {"stage": shared} | {f"plate-{n}" if name.endswith("Plate") else f"stage-{n}":
-                                shared + (part("kPlate") if name.endswith("Plate") else "") + part(name) + part("kPasses")
-                                for n, name in enumerate(arenas, 1) if name}
+    return {"stage": shared} | {f"stage-{n}": shared + part(name) + part("kPasses") for n, name in enumerate(arenas, 1) if name}
 
 
 def sources() -> dict[str, str]:
@@ -177,11 +175,11 @@ def variants() -> list[Variant]:
         out += [Variant(f"smaa-{name}.vertex", "smaa", "vertex", vertex, 0), Variant(f"smaa-{name}.fragment", "smaa", "fragment", pixel, 3)]
     # The HDR pass (macOS EDR, edr()): without ARCADE it reads the scene alone; with it (2) the TV frame and the emissive mask too.
     out += [Variant("edr-a0.fragment", "edr", "fragment", "ps", 1, {"MK5_ARCADE": 0}), Variant("edr-a2.fragment", "edr", "fragment", "ps", 3, {"MK5_ARCADE": 2, "MK5_STAGE": 1})]
-    # The MK1 stages painted on the GPU: ten textures, t1's sampler repeats; those painted from a picture, that one too.
+    # The MK1 stages painted on the GPU: ten textures, t1's sampler repeats; those with figures of the ROM's (t10), these too.
     out.append(Variant("stage.vertex", "stage", "vertex", "VS", 0))
     out += [Variant(f"stage-{entry.lower()}.fragment", "stage", "fragment", entry, 10) for entry in ("Lattice", "Masks", "Actors")]
-    out += [Variant(f"{arena}-{entry.lower()}.fragment", arena, "fragment", entry, 11 if arena.startswith("plate-") else 10)
-            for arena in stage_sources() if arena != "stage" for entry in ("Scene", "Floor", "Post")]
+    out += [Variant(f"{arena}-{entry.lower()}.fragment", arena, "fragment", entry, 11 if "register(t10)" in text else 10)
+            for arena, text in stage_sources().items() if arena != "stage" for entry in ("Scene", "Floor", "Post")]
     # MK1 and MK2 Remastered's select screens, painted as one more of them each.
     out += [Variant(f"{name}-{entry.lower()}.fragment", name, "fragment", entry, 10) for name in ("select", "select2") for entry in ("Scene", "Bake", "Floor", "Text", "Post")]
     return out

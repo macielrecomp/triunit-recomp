@@ -46,9 +46,13 @@ class Mk5LiveVideo {
     std::array<Splash,3> splashes;mk5gore::Stamp stamp;std::array<std::vector<mk5gore::Stain>,2> pools;
     std::vector<uint16_t> star,wide_star,wide_under;std::array<bool,2> starred{};
     int Landing(uint32_t source)const;
-    // The Courtyard's monks: which of their six pictures (kMonks, one each kMonkStep) each page's back row has, -1 none (not state).
+    // The Courtyard's monks: which of their nine pictures (kMonks, one each kMonkStep: six that sway, three that clap) each page's back row has;
+    // hosts: the host's on his throne, 6..12 his head's turns, 13..15 his claps. -1 none (not state).
     static constexpr uint32_t kMonks=0x24fe9ba,kMonkStep=0x69d2,kMonkPalette=0xffe82db0;std::array<int8_t,2> monks{-1,-1};
+    static constexpr uint32_t kHost=0x244d17a,kHostStep=0x189c,kHostPalette=0xffea6dc0;static constexpr std::array<uint32_t,3> kHostClaps{0x24628a0,0x24670ac,0x246a1ba};std::array<int8_t,2> hosts{-1,-1};
     void Starred(unsigned y);
+    // The layer's backdrop: the last scenery drawn at each of its words, what a fighter or the HUD there hides (not state).
+    std::vector<uint16_t> wide_scene;
     // 4:3 (the wide frame's draw record names them there): where a fighter's floor shadow was drawn, the pen | 0x8000, until
     // anything else is drawn there (not state).
     std::vector<uint16_t> shaded;
@@ -72,9 +76,10 @@ class Mk5LiveVideo {
     bool wide_walk_drawn=false,wide_walk=false;
     // A staged draw: its registers (VRAM x), its object, whether it is screen-fixed (the HUD) and its scenery layer (the
     // walk's list it belongs to, mk5wide::Band; -1: none).
-    struct WideEntry{std::array<uint16_t,18> regs;uint32_t object;bool fixed;int layer;uint64_t piece=0;   // piece: the draw record's key (not state)
+    struct WideEntry{std::array<uint16_t,18> regs;uint32_t object;bool fixed;int layer;uint64_t piece=0;bool scenery=false;   // piece: the draw record's key; scenery: IsBackdropDma's (not state)
         template<class A> friend void Fields(A& a,WideEntry& e){a(e.regs,e.object,e.fixed,e.layer);}};
     std::vector<WideEntry> wide_staged;size_t wide_cursor=0;
+    std::vector<uint16_t> kept_scene;std::vector<WideEntry> kept_staged;   // as kept_views: a frame undone (F6) gives them back
     // The shadow's draw being staged: a screen-fixed object (the drawer's test); the list's scenery draws wait for its end
     // (wide_plane) so the layer's art is measured whole (mk5wide::MeasureBand).
     bool wide_hud=false;int wide_layer=0;int16_t wide_camera=0;int wide_slot=-1;   // the waiting list's camera x and far plane slot (-1: none)
@@ -124,8 +129,9 @@ private:
           v.commands,v.completions,v.pixels_written,v.shift_loads,v.shift_stores,v.look_boxes,v.look_wide_boxes);
         v.WideFields(a);
         const std::array<uint64_t,2> moment{v.pixels_written,v.shift_loads};
-        if constexpr(A::reading){for(auto& p:v.pools)p.clear();v.page_views=v.kept_views_at==moment?v.kept_views:PageViews{};}   // another fight's
-        else{v.kept_views=v.page_views;v.kept_views_at=moment;}
+        if constexpr(A::reading){for(auto& p:v.pools)p.clear();const bool kept=v.kept_views_at==moment;v.page_views=kept?v.kept_views:PageViews{};   // another fight's
+            if(!v.wide_scene.empty()){if(kept){v.wide_scene=v.kept_scene;v.wide_staged=v.kept_staged;}else v.wide_scene=v.wide.pens;}}
+        else{v.kept_views=v.page_views;v.kept_views_at=moment;v.kept_scene=v.wide_scene;v.kept_staged=v.wide_staged;}
     }
     // Widescreen state (W4), with a presence mark: a session without the layer drops a file's, one with it starts over from
     // VRAM when the file has none. The shadow pass never spans a ContinueMain call: its own per-pass values are not state.
@@ -184,6 +190,7 @@ public:
     uint8_t BloodFloor(size_t index)const{return blood_floor.empty()?0:blood_floor[index];}
     const std::vector<mk5gore::Stain>& Pools(unsigned page)const{return pools[page];}
     int Monks(unsigned page)const{return monks[page];}
+    int Host(unsigned page)const{return hosts[page];}
     const mk5gore::Stamp* Stamps()const{return &stamp;}
     bool Shaded(size_t index)const{return index<shaded.size()&&shaded[index]==(m.vram[index]|0x8000u);}
     bool Star(size_t index)const{return index<star.size()&&star[index]==(m.vram[index]|0x8000u);}
@@ -191,6 +198,7 @@ public:
     // shadow (its pens: the first palette's 1 to 15).
     bool BeforeStain(size_t index)const{return !backdrop.empty()&&!(backdrop[index]&backdrop_owner)&&m.vram[index]>15&&!Star(index);}
     // The pen under a splash's flat picture on the wide layer, -1: none there.
+    int WideScene(size_t at)const{return at<wide_scene.size()?int(wide_scene[at]):-1;}
     int WideUnder(size_t at)const{return at<wide_star.size()&&wide_star[at]&&wide_star[at]==wide.pens[at]?int(wide_under[at]):-1;}
     void Update();
     uint16_t Read(unsigned offset)const;
@@ -237,7 +245,7 @@ public:
     void WideListCamera(int16_t camera,int slot){wide_camera=camera;wide_slot=slot;}   // the list that starts: its camera x and far slot
     void WideWhole(){wide.Whole();}
     mk5wide::Layer<uint8_t>& WideLayerState(){return wide;}   // the shadow pass's scrolls (mk5wide::Layer::PlaneScroll)
-    bool ShadowWrite(unsigned offset,uint16_t value);
+    bool ShadowWrite(uint32_t pc,unsigned offset,uint16_t value);
     uint16_t ShadowRead(unsigned offset)const{const auto v=shadow_regs.at(offset==0?1:offset);return offset<=1?uint16_t(v&0x7fff):v;}
     void WideEnd(bool complete){wide_plane.clear();wide_walk_drawn=complete;shadow_active=false;
         if(complete)WideFixedBackdrops();

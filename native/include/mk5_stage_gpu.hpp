@@ -3,6 +3,7 @@
 #include "mk5_scalefx.hpp"
 #endif
 #include "mk5_draw_record.hpp"
+#include "mk5_stage_art.hpp"
 #include "mk5_stage_bicubic.hpp"
 #include "mk5_stage_gpu_shader.hpp"
 #include "mk5_select_shader.hpp"
@@ -12,8 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
+#include <future>
 #include <string>
 #include <thread>
 // An MK1 stage painted on the GPU (22/12/2026): the frame's arcade scenery and its kinds (mk5stage::StagePass) become soft
@@ -25,29 +25,18 @@ namespace mk5stagegpu {
 inline constexpr unsigned kWide=534,kHeight=254,kStages=19;   // 1..7 MK1's, mk5select::kArena, then mk5stage::kStages2 + mk2art::Stage
 // A stage: its shader and what each mk5art::Kind is to it, a nibble a kind: 0 sky, 1 far, 2 trees, 3 temple, 4 floor,
 // 5 flags, 6 cloud, 7 moon, 8 and 9 its own two, 10 solid. nullptr: none.
-// art: the size of the picture it is painted from (LoadArt), 0: none; without the file the stage stays the arcade's.
+// art: the size of its figures from the ROM (mk5stageart::Build), 0: none.
 // floor: how its rows go with the camera: the camera at which the sheet was drawn, its first row and that row's pace (1 at the fighters' feet).
 struct Stage{const char* source;uint64_t kinds;float floor[3];unsigned art[2]={};};
 constexpr uint64_t Slots(std::initializer_list<std::pair<unsigned,unsigned>> list){uint64_t v=0xaaaaaaaaaaaaaaaaull;for(const auto& [k,s]:list)v=(v&~(uint64_t(15)<<(4*k)))|uint64_t(s)<<(4*k);return v;}
 constexpr uint64_t kLayers=Slots({{1,0},{2,1},{3,2},{4,3},{5,4},{6,5},{7,6},{8,7},{9,8},{10,9}});   // MK2's kinds are the slots, plus one (mk2art::Layer)
-inline constexpr Stage kStage[kStages+1]={{},{kCourtyardPlate,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{2432,1328}},{kPalacePlate,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,.86f},{4688,1952}},
-    {kPit,Slots({{1,0},{2,1},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThronePlate,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f},{4032,1616}},
-    {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrinePlate,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f},{5248,2160}},
-    {kMightPlate,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1},{2160,1040}},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}}};
-// The pictures some of MK1's stages are painted from, made on this machine and kept out of the repository: <folder>/<arena>.art,
-// the folder in MK1_STAGE_ART: "TUSA", width, height and 0 (32-bit words), then the rows, RGBA, colour times cover.
-struct Art{unsigned width=0,height=0;std::vector<uint8_t> rgba;explicit operator bool()const{return !rgba.empty();}};
-inline Art LoadArt(unsigned arena){
-    const auto& of=kStage[arena];if(!of.art[0])return {};
-#ifdef _WIN32
-    const wchar_t* folder=_wgetenv(L"MK1_STAGE_ART");if(!folder||!*folder)return {};const std::filesystem::path at=std::filesystem::path(folder)/(std::to_string(arena)+".art");
-#else
-    const char* folder=std::getenv("MK1_STAGE_ART");if(!folder||!*folder)return {};const std::filesystem::path at=std::filesystem::u8path(folder)/(std::to_string(arena)+".art");
-#endif
-    std::ifstream in(at,std::ios::binary);uint32_t head[4]{};if(!in)return {};
-    if(!in.read(reinterpret_cast<char*>(head),sizeof head)||head[0]!=0x41535554||head[1]!=of.art[0]||head[2]!=of.art[1]){std::fprintf(stderr,"mk5 stage gpu: the picture of stage %u is of another version\n",arena);return {};}
-    Art a{head[1],head[2],{}};a.rgba.resize(size_t(a.width)*a.height*4);if(!in.read(reinterpret_cast<char*>(a.rgba.data()),std::streamsize(a.rgba.size())))return {};
-    return a;}
+inline constexpr Stage kStage[kStages+1]={{},{kCourtyard,Slots({{1,0},{2,1},{4,3},{6,4},{5,5},{9,8},{10,9}}),{366,206,1},{1600,1888}},{kPalace,Slots({{1,0},{2,1},{3,2},{4,3},{6,4},{5,5},{7,9}}),{407,186,1},{1600,1656}},
+    {kPit,Slots({{1,0},{2,1},{6,4},{12,6},{11,7}}),{368,204,.95f}},{kThrone,Slots({{1,0},{2,0},{4,1},{15,2},{13,3},{6,4},{9,5},{12,6},{11,7},{5,8},{10,9}}),{507,158,.576f},{1600,2172}},
+    {kLair,Slots({{1,0},{7,0},{4,2},{13,3},{8,3},{6,4},{10,5}}),{437,157,.311f}},{kShrine,Slots({{1,0},{2,1},{3,2},{9,3},{6,4},{5,5},{11,7},{10,8}}),{444,190,.86f},{448,80}},
+    {kMight,Slots({{1,0},{11,7},{5,5},{6,4}}),{0,214,1}},{},{},{kDeadPool,kLayers,{393,176,1}},{kTomb,kLayers,{855,203,.75f}},{kWasteland,kLayers,{460,210,.815f}},{kTower,kLayers,{361,183,.75f}},{kForest,kLayers,{452,220,1}},{kArmory,kLayers,{512,192,.688f}},{kPortal,kLayers,{419,212,.75f}},{kKahn,kLayers,{364,212,.82f}},{kPit2,kLayers,{400,210,1}},{kLair2,kLayers,{457,156,.516f}}};
+// A stage's figures, from the ROM the game gave (mk5stage::gpu_program); empty: it has none, or the game gave no ROM.
+using mk5stageart::Art;
+inline Art LoadArt(unsigned arena){return kStage[arena].art[0]&&mk5stage::gpu_program&&mk5stage::gpu_graphics?mk5stageart::Build(arena,{*mk5stage::gpu_program,*mk5stage::gpu_graphics}):Art{};}
 inline constexpr unsigned kArtMips=4;
 inline constexpr char kPrep[]=R"HLSL(
 Texture2D<uint> tKind:register(t9);
@@ -80,7 +69,7 @@ inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool 
     if(mk5select::Is(s.arena)){c[7]=1;const uint32_t eight=large;std::memcpy(c+10,&eight,4);return;}   // the fighters' picture only (Actors)
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.fade;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
-    c[11]=kStage[s.arena].floor[0];c[12]=s.arena==1?s.crowd:s.strike;c[13]=float(s.arena==1||s.arena==4?s.seat:s.bolt);c[14]=float(s.shape);c[15]=float(s.fall);
+    c[11]=kStage[s.arena].floor[0];c[12]=s.arena==1||s.arena==4?s.crowd:s.strike;c[13]=float(s.arena==1||s.arena==4?s.seat:s.bolt);c[14]=float(s.shape);c[15]=float(s.fall);
     const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);c[22]=s.gore?1.f:0.f;c[23]=fl[1];}   // the scroll of row y: [16] + [17] y
 // A shadow is the scene's own (MK1: the record names its pixels, a fixed one is a sign's letters; MK2's pens named them): its fighter's layer leaves it out.
 inline void TakeShadows(mk5stage::StagePass& stage,std::vector<uint64_t>& opaque_order,const mk5draw::Frame& f){
@@ -135,9 +124,16 @@ class Pipeline{
     decltype(mk5select::Screen::sheet) held_{};std::vector<unsigned> parts_;bool stone_=false,lettered_=false;std::array<int,4> cursors_{};   // the select screen: its sheet's parts, those still to be copied, whether baked_ holds its lit stone and text_ its letters
     ComPtr<ID3D12Resource> colours_,kinds_,upload_;D3D12_PLACED_SUBRESOURCE_FOOTPRINT colour_at_{},kind_at_{};bool fresh_=true,pending_=false;unsigned w_=0,h_=0;float rung_=1;
     float constants_[kConstants]{};ComPtr<ID3D12QueryHeap> clock_;ComPtr<ID3D12Resource> clocked_;UINT64 frequency_=0;bool timed_=false;
-    static std::string Text(const char* stage,bool plate=false){return std::string(kLib)+kGround+kPrep+(plate?kPlate:"")+(stage?std::string(stage)+kPasses:std::string());}
+    static std::string Text(const char* stage){return std::string(kLib)+kGround+kPrep+(stage?std::string(stage)+kPasses:std::string());}
     ComPtr<ID3D12PipelineState> Make(const std::string& text,const char* entry,std::initializer_list<DXGI_FORMAT> formats){
-        const auto one=[&](const char* name,const char* model){ComPtr<ID3DBlob> code,error;const HRESULT hr=mk5shader::compile(text.data(),text.size(),"stage",nullptr,name,model,D3DCOMPILE_OPTIMIZATION_LEVEL3,&code,&error);
+        // Some take many seconds the first time: on a thread of its own, behind the game's, and left behind when the window closes.
+        struct Job{std::string text;ComPtr<ID3DBlob> code,error;};
+        const auto one=[&](const char* name,const char* model){
+            const auto job=std::make_shared<Job>(Job{text,{},{}});std::packaged_task<HRESULT()> work([job,name,model]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+                return mk5shader::compile(job->text.data(),job->text.size(),"stage",nullptr,name,model,D3DCOMPILE_OPTIMIZATION_LEVEL3,&job->code,&job->error);});
+            auto done=work.get_future();std::thread(std::move(work)).detach();
+            while(done.wait_for(std::chrono::milliseconds(20))!=std::future_status::ready)if(stop_)throw std::runtime_error("the window closed");
+            const HRESULT hr=done.get();const auto &code=job->code,&error=job->error;
             if(FAILED(hr))throw std::runtime_error(std::string("MK5 stage shader ")+name+": "+(error?std::string(static_cast<const char*>(error->GetBufferPointer()),error->GetBufferSize()):"compile failure"));
             return code;};
         const auto vs=one("VS","vs_5_0"),ps=one(entry,"ps_5_0");D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};d.pRootSignature=root_.Get();d.VS={vs->GetBufferPointer(),vs->GetBufferSize()};d.PS={ps->GetBufferPointer(),ps->GetBufferSize()};
@@ -153,7 +149,7 @@ class Pipeline{
     D3D12_CPU_DESCRIPTOR_HANDLE Rtv(unsigned k)const{auto at=rtv_->GetCPUDescriptorHandleForHeapStart();at.ptr+=size_t(k)*rtv_stride_;return at;}
     static Input In(const Image& i){return {i.at.Get(),i.format,0,i.mips};}
     static Input In(const Image& i,unsigned mip){return {i.at.Get(),i.format,mip,1};}
-    // A stage's picture into a texture of its own and an upload buffer, which the stage's first frame copies (on a maker's thread: its targets' descriptors are apart).
+    // A stage's figures into a texture of its own and an upload buffer, which the stage's first frame copies (on a maker's thread: its targets' descriptors are apart).
     void MakePlate(unsigned arena,const Art& a){
         constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM;auto& p=plate_[arena];const auto d=Desc(a.width,a.height,kArtMips,rgba,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),one=Desc(a.width,a.height,1,rgba,D3D12_RESOURCE_FLAG_NONE);UINT64 bytes=0;device_->GetCopyableFootprints(&one,0,1,0,&p.from,nullptr,nullptr,&bytes);
         unsigned nth=0;for(unsigned k=1;k<arena;++k)nth+=kStage[k].art[0]!=0;
@@ -197,15 +193,14 @@ public:
             const auto text=Text(nullptr);lattice_=Make(text,"Lattice",{DXGI_FORMAT_R16_UNORM});masks_=Make(text,"Masks",{rgba,rgba,rgba,rgba});actors_=Make(text,"Actors",{rgba});down4_=Make(text,"Down4",{rgba,rgba,rgba,rgba});down_hdr_=Make(text,"Down",{half});down_=Make(text,"Down",{rgba});sheet_down_=Make(text,"Down",{DXGI_FORMAT_B8G8R8A8_UNORM});
             const auto arrived=[&](unsigned arena){ready_.fetch_or(1u<<(arena-1),std::memory_order_release);ready(1u<<(arena-1));};
             for(const unsigned k:{mk5select::kArena,mk5select::kArena2})if(mk5stage::Wanted(k)){MakeSelect(k);arrived(k);}   // first: a game shows it before any stage
-            for(unsigned k=1;k<=kStages&&!stop_;++k)if(kStage[k].source&&mk5stage::Wanted(k)){
-                const bool plate=kStage[k].art[0]!=0;
-                if(plate)try{const Art a=LoadArt(k);if(!a)throw std::runtime_error("its file is missing");MakePlate(k,a);}
-                    catch(const std::exception& e){plate_[k]={};std::fprintf(stderr,"mk5 stage gpu: no picture for stage %u, the arcade's own shows: %s\n",k,e.what());continue;}
-                const auto t=Text(kStage[k].source,plate);auto& s=stage_[k];std::exception_ptr failed;
-                const auto apart=[&](auto&& f){return std::thread([&failed,f]{try{f();}catch(...){failed=std::current_exception();}});};   // three compiles side by side
-                auto x=apart([&]{s.scene=Make(t,"Scene",{half});}),y=apart([&]{s.floor=Make(t,"Floor",{half});});try{s.post=Make(t,"Post",{rgba});}catch(...){failed=std::current_exception();}
-                x.join();y.join();if(failed)std::rethrow_exception(failed);arrived(k);}
-        }catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());}});
+            std::atomic<unsigned> next{1};
+            const auto stages=[&]{for(unsigned k;!stop_&&(k=next++)<=kStages;)if(kStage[k].source&&mk5stage::Wanted(k))try{   // a stage that fails stays the arcade's own
+                if(kStage[k].art[0]){const Art a=LoadArt(k);if(!a)throw std::runtime_error("the game gave no ROM");MakePlate(k,a);}
+                const auto t=Text(kStage[k].source);auto& s=stage_[k];s.scene=Make(t,"Scene",{half});s.floor=Make(t,"Floor",{half});s.post=Make(t,"Post",{rgba});arrived(k);
+            }catch(const std::exception& e){if(!stop_)std::fprintf(stderr,"mk5 stage gpu: stage %u: %s\n",k,e.what());}};
+            std::vector<std::thread> more;for(unsigned n=std::clamp(std::thread::hardware_concurrency()/3,2u,4u);--n;)more.emplace_back(stages);   // several at a time
+            stages();for(auto& t:more)t.join();
+        }catch(const std::exception& e){if(!stop_)std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());}});
     }
     void MakeSelect(unsigned arena){
         constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;const std::string t=std::string(mk5select::kHead)+(arena==mk5select::kArena2?mk5select::kShader2:mk5select::kShader);

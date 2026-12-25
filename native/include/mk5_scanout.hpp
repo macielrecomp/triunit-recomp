@@ -59,7 +59,8 @@ class Mk5Scanout {
     bool wide_present=false;
     std::vector<int16_t> wide_source_work,wide_source;
     std::vector<uint32_t> wide_blood_work,wide_blood;
-    std::vector<uint32_t> wide_look_work,wide_look;   // a kRaw pixel's stage look (mk5_look.hpp): its colour | 0xff000000, 0: none
+    std::vector<uint32_t> wide_look_work,wide_look;   // a pixel's scenery under what is drawn there: its colour | how it is taken, 0: none
+    static constexpr uint32_t kShown=0x80000000u,kBehind=0x40000000u;   // in its place; behind it (wide_art: its kind)
     std::vector<uint8_t> wide_emit_work,wide_emit;   // a layer pixel's emissive pen (as emissive_work; empty: none), not state
     // Composed when first asked for (wide_stale), so a frame nobody presents (run-ahead's held real frame, a run-ahead
     // snapshot's load) is never composed.
@@ -77,9 +78,9 @@ class Mk5Scanout {
           s.backdrop_work,s.backdrop_complete,s.blood_cover,s.fighter_work,s.fighter_complete,s.blood_shade,s.frame_shade,
           s.fighter_blood,s.look_arena,s.look_sky);
         if constexpr(A::reading)s.look_read=false;
-        // The emissive mask of the frame in progress: the frame ahead swaps the buffer away (line()), so run-ahead's snapshot
-        // holds it; a save state does not, and the next line starts it over. The monks' age: a frame seen twice counts once.
-        if(a.snapshot)a(s.emissive_seen,s.emissive_work,s.monks.pose,s.monks.from,s.monks.age);
+        // The masks (emissive, kinds) of the frame in progress: the frame ahead swaps the buffer away (line()), so run-ahead's snapshot
+        // holds them; a save state does not, and the next line starts them over. The monks' age: a frame seen twice counts once.
+        if(a.snapshot)a(s.emissive_seen,s.emissive_work,s.wide_emit_work,s.art_work,s.wide_art_work,s.monks.pose,s.monks.from,s.monks.age);
         else if constexpr(A::reading)s.emissive_seen=false;
         s.WideFields(a);
     }

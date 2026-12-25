@@ -247,13 +247,15 @@ inline void DrawRain4x(std::vector<uint32_t>& image,unsigned width,unsigned heig
 inline constexpr uint8_t kStageFront=0x10,kStageShadow=0x20;
 struct StagePass { unsigned arena=0;int world=0,wall=0,seat=0;uint32_t tick=0;float fade=1,light=1;int fall=0,bolt=0;uint32_t shape=0;float strike=0,crowd=0;bool gore=false;std::vector<uint32_t> colours;std::vector<uint8_t> kinds;mk5select::Screen select;
                    explicit operator bool()const{return arena!=0;} };   // world: the world column of the wide frame's column 0 (in 4:3 too); wall: the back wall's scroll there; fall: how far
-                   // the view is moved down; gore: the colours' high byte holds the floor's blood (mk5_gore.hpp); strike: the Pit's lightning now, its column and shape; crowd: the Courtyard's monks, 0..6 round their six poses
+                   // the view is moved down; gore: the colours' high byte holds the floor's blood (mk5_gore.hpp); strike: the Pit's lightning now, its column and shape; crowd: the Courtyard's monks, 0..6 round their six poses, then 6..8 as they clap; the Throne Room's host, 6..12 his head's turns, 13..15 his claps
 // gpu_width: the columns of the frames the game's window may paint so (MK1 Remastered's: 534, or 400 in 4:3; set before the window opens; 0: none). gpu_stages: those it
 // is ready for (bit arena - 1); the others, and all before that, stay the arcade's own.
 // gpu_slow: this machine's GPU does not keep up with them (mk5stagegpu::Guard): the arcade's own scenery from then on.
 // gpu_wanted: the arenas the game shows, the only ones made ready (MK1's: its six and its select screen).
 inline uint32_t gpu_wanted=0x17f;inline constexpr unsigned kStages2=9;   // MK2's arenas follow this one
 inline bool Wanted(unsigned arena){return gpu_wanted>>(arena-1)&1;}
+// gpu_program, gpu_graphics: the player's ROM, which MK1's figures are cut from (mk5_stage_art.hpp): set before the window opens, alive until it is gone.
+inline const std::vector<uint8_t> *gpu_program=nullptr,*gpu_graphics=nullptr;
 inline unsigned gpu_width=0;inline std::atomic<uint32_t> gpu_stages{0};inline std::atomic<bool> gpu_slow{false};
 // What a stage draws over its 4x scenery, under the fighters.
 struct Dressing { RainFall rain;StagePass stage; };

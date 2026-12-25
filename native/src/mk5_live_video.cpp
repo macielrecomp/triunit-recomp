@@ -353,7 +353,10 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
             wide.Author(merge||e.booked?wide.book.Add(e):vram_author);
         }
     }
-    if(scenery&&!d.fill&&d.source>=kMonks&&d.source<kMonks+6*kMonkStep&&(d.source-kMonks)%kMonkStep==0&&WidePalette((r[8]>>8)&0x7f)==kMonkPalette)monks[r[5]>>8&1]=int8_t((d.source-kMonks)/kMonkStep);
+    if(scenery&&!d.fill&&d.source>=kMonks&&d.source<kMonks+9*kMonkStep&&(d.source-kMonks)%kMonkStep==0&&WidePalette((r[8]>>8)&0x7f)==kMonkPalette)monks[r[5]>>8&1]=int8_t((d.source-kMonks)/kMonkStep);
+    if(scenery&&!d.fill&&d.source>=kHost&&d.source<=kHostClaps[2]&&WidePalette((r[8]>>8)&0x7f)==kHostPalette){
+        const uint32_t turn=d.source-kHost;const auto clap=std::find(kHostClaps.begin(),kHostClaps.end(),d.source);
+        if(clap!=kHostClaps.end())hosts[r[5]>>8&1]=int8_t(13+(clap-kHostClaps.begin()));else if(turn<7*kHostStep&&turn%kHostStep==0)hosts[r[5]>>8&1]=int8_t(6+turn/kHostStep);}
     // The buffers read once (the byte stores below would have them read again per pixel); vram.at keeps its range check.
     uint16_t* const vram=m.vram.data();const size_t vram_size=m.vram.size();
     uint8_t* const blood_out=blood_layer.empty()?nullptr:blood_layer.data();uint16_t* const scene=backdrop.empty()?nullptr:backdrop.data();
@@ -363,6 +366,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     if(flat)Starred(r[5]);
     if(!wide.Enabled()&&scene&&shaded.empty())shaded.resize(vram_size);
     uint16_t* const shade=wide.Enabled()||shaded.empty()?nullptr:shaded.data();const uint16_t cast=actor&&(caller==0xffc7a670||caller==0xffc7a5a0)?0x8000:0;   // the walk's two shadow calls (the second: the Pit's); a sign's letters, drawn so too, come from elsewhere
+    uint16_t* const behind=scenery&&!wide_scene.empty()?wide_scene.data():nullptr;
     Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
         if(dest>=vram_size)(void)m.vram.at(dest);
         vram[dest]=pen;if(flat)star[dest]=uint16_t(pen|0x8000);if(record)wide.book.Write(true,dest,vram_author);
@@ -378,14 +382,14 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
             const int column=int(dest&511);const auto at=wide.At(dest);
             if(at>=0 && (!merge || (column>=mk5wide::kMargin && column<mk5wide::kMargin+mk5wide::kVisible))){
                 const uint8_t under=owner?uint8_t(layer.fixed[size_t(at)]&mk5wide::Layer<uint8_t>::kActor):0;   // a shadow under a fighter
-                const uint16_t before=wide.pens[size_t(at)];layer(size_t(at),pen,!world);if(flat)WideStar(size_t(at),before);
+                const uint16_t before=wide.pens[size_t(at)];layer(size_t(at),pen,!world);if(flat)WideStar(size_t(at),before);if(behind)behind[at]=wide.pens[size_t(at)];
                 layer.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
         }
     });
 }
 // The shadow pass's DMA registers: a command is staged for the wide layer, with no timing, no interrupt and no effect on
 // VRAM or the Remastered layers. False when the board's DMA would refuse the command.
-bool Mk5LiveVideo::ShadowWrite(unsigned offset,uint16_t value){
+bool Mk5LiveVideo::ShadowWrite(uint32_t pc,unsigned offset,uint16_t value){
     unsigned index=offset;if(offset==12 || offset==13)index=(shadow_regs[15]&32)?offset:offset+4;
     if(index>=shadow_regs.size())return false;
     if(index!=1 || !(value&0x8000)){shadow_regs[index]=value;return true;}
@@ -400,7 +404,8 @@ bool Mk5LiveVideo::ShadowWrite(unsigned offset,uint16_t value){
             wide.Book(slot,pointer,[&](uint32_t bit){const size_t at=(bit-0xff800000u)/8;return uint16_t((*wide_rom)[at]|(*wide_rom)[at+1]<<8);});
         }
     }
-    const WideEntry e{r,cpu.a[0],wide_hud,wide_hud?-1:wide_layer};
+    const auto caller=ObjectDrawReturn(pc);
+    const WideEntry e{r,cpu.a[0],wide_hud,wide_hud?-1:wide_layer,0,!wide_hud && !FighterOwner(caller) && IsBackdropDma(caller)};
     if(wide_hud){WideStage(e);WideRing(e,wide_staged);}else{wide_plane.push_back(e);WideRing(e,wide_plane);}
     return true;
 }
@@ -503,9 +508,10 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
             rec.layer=true;rec.booked=wide.booked[slot];rec.piece=e.piece;wide.Author(wide.book.Add(rec));
         }
         const auto layer=wide.Pens((r[8]>>8)&0x7f);const size_t size=wide.pens.size();
+        uint16_t* const behind=e.scenery&&!wide_scene.empty()?wide_scene.data():nullptr;
         Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
             if(dest>=size)return;
-            const uint16_t before=wide.pens[dest];layer(dest,pen,e.fixed);if(flat)WideStar(dest,before);if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
+            const uint16_t before=wide.pens[dest];layer(dest,pen,e.fixed);if(flat)WideStar(dest,before);if(behind)behind[dest]=wide.pens[dest];if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
     };
     if((wide.whole || unmade) && !e.fixed){r[16]=0;r[17]=mk5wide::kLayerWidth-1;blit();return;}
     const bool ring=unmade&&(e.object==mk5widescreen::kRingCopy||std::any_of(wide_wrap.begin(),wide_wrap.end(),[&](const WideWrapPart& w){return w.object==e.object;}));
@@ -632,6 +638,8 @@ uint32_t Mk5LiveVideo::FillXY(ResetTrace& s){
         std::copy(di.shiftreg.begin(),di.shiftreg.end(),m.vram.begin()+index);
         if(wide.book.On())std::fill_n(wide.book.vram.begin()+index,di.shiftreg.size(),mk5draw::kClear);
         wide.Mirror(m.vram,index,di.shiftreg.size());wide.MarkCleared(index);
+        if(wide.Enabled() && !backdrop.empty()){wide_scene.resize(wide.pens.size());const auto from=wide.pens.begin()+(index>>9)*mk5wide::kLayerWidth;
+            std::copy_n(from,(di.shiftreg.size()>>9)*mk5wide::kLayerWidth,wide_scene.begin()+(from-wide.pens.begin()));}
         if(!blood_layer.empty())std::fill_n(blood_layer.begin()+index,di.shiftreg.size(),0);
         if(!backdrop.empty()){
             std::transform(di.shiftreg.begin(),di.shiftreg.end(),backdrop.begin()+index,

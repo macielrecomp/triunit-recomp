@@ -104,6 +104,10 @@ int main(int argc, char** argv) try {
         check(run({15, 15, 15, 70, 70, 70, 15, 15, 15}) == 6, "art: a scene still bare is waited for");
         check(run({60, 60, 60, 60, 60, 60}, mk5look::Arena::pit) == 3, "art: the Pit's sky is no bare scene");
         check(run({15, -1, -1, -1, -1, -1}) == 3, "art: no painted stage, no more waiting");
+        {   // a palette given back keeps its kind; a slot with a new owner and another arena do not
+            mk5art::Frame was, now; was.arena = now.arena = mk5look::Arena::shrine; was.kind[3] = was.kind[4] = mk5art::kSolid;
+            const auto pointer = [](unsigned s) { return s == 4 ? 1u : 0u; }; now.Leftovers(was, pointer); check(now.kind[3] == mk5art::kSolid && !now.kind[4], "art: a slot given back keeps its kind");
+            mk5art::Frame other; other.arena = mk5look::Arena::palace; other.Leftovers(was, pointer); check(!other.kind[3], "art: not from another arena"); }
         mk5art::Rebuild r; const auto m = mask(15); r.Frame(5, mk5look::Arena::lair, m.data(), n); check(!r.keeping, "art: a fight's own frames are all shown");
         // 4:3: the video's own mark of a fighter's shadow (kAir over the scenery, under the fighter's layer)
         std::vector<uint32_t> shown(n, 0u); std::vector<uint8_t> kinds(n, uint8_t(mk5art::kGround * 17)), covered(n, 0); kinds[n - 9] = uint8_t(mk5art::kGround << 4 | mk5art::kAir); covered[n - 9] = 1;
@@ -150,6 +154,25 @@ int main(int argc, char** argv) try {
             mk5stage::StagePass pass; pass.arena = arena; pass.bolt = 438; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, 1);
             check(c[13] == (arena == 3 ? 438.f : 0.f), "stage gpu: the seat at rest");
         }
+    }
+    {   // the crowd: six pictures that sway into each other, three that clap; the host's turns and claps
+        Mk5Scanout::Monks m; const auto see = [&](int p) { m.See(p); return m.At(); };
+        see(4); check(see(5) > 4 && m.At() < 5, "crowd: a sway goes over to the next"); check(see(6) == 6 && see(7) == 7 && see(8) == 8 && see(0) == 0, "crowd: a clap comes at once, and so does the sway after it");
+        see(8); check(see(3) == 3, "crowd: the last clap is no neighbour of the fourth sway"); see(12); check(see(13) == 13 && see(6) == 6, "crowd: the host's pictures change at once");
+        for (const unsigned arena : {1u, 3u, 4u}) { mk5stage::StagePass pass; pass.arena = arena; pass.crowd = 13; pass.strike = .5f; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, 1); check(c[12] == (arena == 3 ? .5f : 13.f), "stage gpu: the crowd's picture, the Pit's lightning"); }
+    }
+    {   // the figures cut from the ROM: each of the size its shader counts on, and none of its pieces empty
+        check(!mk5stagegpu::LoadArt(1), "stage art: none before the game gives its ROM");
+        mk5stage::gpu_program = &program.bytes; mk5stage::gpu_graphics = &graphics.graphics;
+        const auto inked = [](const mk5stagegpu::Art& a, unsigned x, unsigned y, unsigned w, unsigned h) { size_t n = 0; for (unsigned v = y; v < y + h; ++v) for (unsigned u = x; u < x + w; ++u) n += a.rgba[(size_t(v) * a.width + u) * 4 + 3] > 127; return n * 100 / (size_t(w) * h); };
+        for (unsigned k = 1; k <= 7; ++k) {
+            const auto a = mk5stagegpu::LoadArt(k); const auto& of = mk5stagegpu::kStage[k].art; check(a.width == of[0] && a.height == of[1] && a.rgba.size() == size_t(a.width) * a.height * 4, "stage art: the size its shader counts on");
+            if (k == 1) for (unsigned i = 0; i < 9; ++i) check(inked(a, 4 + 388 * (i % 4), 1324 + 188 * (i / 4), 380, 180) > 40, "stage art: the monks");
+            if (k == 2) check(inked(a, 4, 4, 760, 1016) > 40 && inked(a, 196, 1028, 328, 416) > 10, "stage art: the gate, the robed guard");
+            if (k == 4) check(inked(a, 944, 4, 304, 468) > 40 && inked(a, 628, 1312, 304, 468) > 40 && inked(a, 404, 1788, 592, 368) > 20, "stage art: the host, the dragon");
+            if (k == 6) for (unsigned i = 0; i < 7; ++i) check(i == 5 ? !inked(a, 64 * i, 0, 64, 80) : inked(a, 64 * i, 0, 64, 80) > 25, "stage art: the statues' heads");
+        }
+        mk5stage::gpu_program = mk5stage::gpu_graphics = nullptr;
     }
     {   // a far part the game wraps: its copies one ring length away, where they reach the layer, whole though the game cut the part
         Rig v(program, graphics, true, 0); auto& video = *v.video; video.wide_wrap = {{0x1234, 512, 0}};

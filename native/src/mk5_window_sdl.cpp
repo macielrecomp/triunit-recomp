@@ -223,7 +223,7 @@ struct Mk5Window::Impl {
         bool sheet_fresh=false,stone=false,lettered=false;std::array<int,4> cursors{};unsigned rw=0,rh=0;   // its sheet, whether the levels are due, baked holds its lit stone and text its letters
         std::thread maker;std::atomic<uint32_t> ready{0};std::atomic<bool> stop{false};
         SDL_GPUTexture *noise=nullptr,*figures=nullptr,*scene=nullptr,*floor=nullptr,*out=nullptr,*colours=nullptr,*kinds=nullptr;std::array<SDL_GPUTexture*,4> prep{};
-        std::array<SDL_GPUTexture*,mk5stagegpu::kStages+1> art{};   // a stage's picture (mk5stagegpu::LoadArt), nullptr: it has none
+        std::array<SDL_GPUTexture*,mk5stagegpu::kStages+1> art{};   // a stage's picture of figures (mk5stagegpu::LoadArt), nullptr: it has none
         SDL_GPUSampler *clamp=nullptr,*wrap=nullptr;SDL_GPUTransferBuffer* upload=nullptr;
         unsigned width=0,height=0,pw=0,ph=0,ow=0,oh=0;float rung=1;std::atomic<unsigned> step{0};bool noise_ready=false,due=false;uint64_t frames=0;   // due: the pass is not in `out` yet
         mk5stage::StagePass pass;
@@ -452,9 +452,9 @@ struct Mk5Window::Impl {
                 const auto arrived=[&](unsigned arena){g.ready.fetch_or(1u<<(arena-1),std::memory_order_release);mk5stage::gpu_stages.fetch_or(1u<<(arena-1));};
                 for(const unsigned k:{mk5select::kArena,mk5select::kArena2})if(mk5stage::Wanted(k)){const std::string name=k==mk5select::kArena2?"select2-":"select-";g.select={make(name+"scene","Scene",half),make(name+"floor","Floor",half),make(name+"text","Text",rgba),make(name+"post","Post",rgba),make(name+"bake","Bake",half,3)};arrived(k);}
                 for(unsigned k=1;k<=gpu::kStages&&!g.stop;++k)if(gpu::kStage[k].source&&mk5stage::Wanted(k)){
-                    if(gpu::kStage[k].art[0])try{const gpu::Art a=gpu::LoadArt(k);if(!a)throw std::runtime_error("its file is missing");g.art[k]=picture_of(a);}
-                        catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: no picture for stage %u, the arcade's own shows: %s\n",k,e.what());continue;}
-                    const std::string name=(g.art[k]?"plate-":"stage-")+std::to_string(k);const unsigned n=g.art[k]?11:10;
+                    if(gpu::kStage[k].art[0])try{const gpu::Art a=gpu::LoadArt(k);if(!a)throw std::runtime_error("the game gave no ROM");g.art[k]=picture_of(a);}
+                        catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: no figures for stage %u, the arcade's own shows: %s\n",k,e.what());continue;}
+                    const std::string name="stage-"+std::to_string(k);const unsigned n=g.art[k]?11:10;
                     g.stage[k]={make(name+"-scene","Scene",half,1,n),make(name+"-floor","Floor",half,1,n),make(name+"-post","Post",rgba,1,n)};
                     arrived(k);}
             }catch(const std::exception& e){std::fprintf(stderr,"mk5 stage gpu: %s\n",e.what());}

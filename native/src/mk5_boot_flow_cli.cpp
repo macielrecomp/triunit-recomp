@@ -224,7 +224,7 @@ int Mk5BootFlowCli(int argc,wchar_t** argv,bool remastered,Mk5StateHost host){
         // Widescreen (MK1_WIDESCREEN=1, Remastered window only): the shadow pass's 512 columns, shown 4:3 x 512/400.
         const char* widescreen_flag=std::getenv("MK1_WIDESCREEN");
         const bool widescreen=remastered && o.visual && widescreen_flag && std::string(widescreen_flag)=="1";
-        mk5stage::gpu_width=widescreen?534:remastered && o.visual?400:0;
+        mk5stage::gpu_width=widescreen?534:remastered && o.visual?400:0;mk5stage::gpu_program=&p.bytes;mk5stage::gpu_graphics=glyph_bank?&glyph_bank->graphics:nullptr;
         std::unique_ptr<Mk5Window> prepared_window;
         if(o.visual)prepared_window=widescreen?std::make_unique<Mk5Window>(false,mk5wide::kAcross,mk5wide::kDown):std::make_unique<Mk5Window>();
         error=3;Mk5MemoryBuffers m;Mk5BoardState f;f.cmos=c;auto& s=f.check.cpu;

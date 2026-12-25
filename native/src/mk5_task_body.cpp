@@ -336,7 +336,7 @@ void Mk5TaskBodyRunner::write(uint32_t pc,uint32_t a,unsigned width,uint32_t v){
             return;
         }
         if(video && a>=0x01a80000 && a<0x01a80100 && !(a&15) && (width==16 || width==32)){
-            for(unsigned b=0;b<width;b+=16)if(!video->ShadowWrite((a+b-0x01a80000)/16,uint16_t(v>>b)))shadow_refused=true;
+            for(unsigned b=0;b<width;b+=16)if(!video->ShadowWrite(pc,(a+b-0x01a80000)/16,uint16_t(v>>b)))shadow_refused=true;
             return;
         }
         throw TaskBodyStop::Untranslated;

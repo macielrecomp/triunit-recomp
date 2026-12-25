@@ -107,6 +107,10 @@ struct Frame {
     // The throne's statues: one kind for the CPU's passes, three for the GPU's (the dragons' gold, the disc behind the throne, the block).
     uint8_t Named(uint32_t palette) const { return gpu && arena == mk5look::Arena::throne ? palette == 0xffe92810 ? kCloud : palette == 0xffe93030 ? kMoon : OfPalette(arena, palette) : OfPalette(arena, palette); }
     uint8_t Booked(uint32_t palette, unsigned index) const { return uint8_t(index == 0x3f && palette == 0xffe9f870u ? uint8_t(kAir) : Named(palette)); }   // a pen the wide layer booked
+    // A slot the game has given back still colours what the page shows of it: a piece past the arcade's edge, in the wide margin,
+    // for a frame after its palette went (it flashed in the arcade's colours, before the scenery).
+    template <class Pointer> void Leftovers(const Frame& last, Pointer&& pointer) {
+        if (arena == last.arena) for (unsigned s = 0; s < 128; ++s) if (!pointer(s)) kind[s] = last.kind[s]; }
 };
 // The back wall's (the Courtyard: the parapet's) column at the wide frame's column 0, by the scroll of its plane on the page shown (measured against
 // its landmarks: the same in every frame, wide and 4:3).
