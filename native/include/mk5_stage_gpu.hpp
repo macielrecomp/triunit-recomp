@@ -45,7 +45,7 @@ uint slot(int2 p){uint k=tKind.Load(int3(at(p),0))&15;return (uKinds[k>>3]>>((k&
 struct Prep{float4 a:SV_Target0,b:SV_Target1,c:SV_Target2,d:SV_Target3;};
 // For a stage's relief: the logarithm of the art's light; and that light, the third slot's share alone
 float2 Light(float3 c,float wall){float l=dot(sat(c),float3(.3,.59,.11));return float2((log(l+.06)+2.82)/2.9,l*wall);}
-Prep Masks(float4 sp:SV_Position){float2 p=sp.xy*SZ/res-.5;int2 b=int2(floor(p));
+Prep Masks(float4 sp:SV_Position){float2 p=(sp.xy/res-uGrid.zw)/uGrid.xy*SZ-.5;int2 b=int2(floor(p));
     // One kind all round (most of the frame): what the sums below give, without them
     uint every=47,any_=0;[loop]for(int v=-2;v<=3;++v)[loop]for(int u=-2;u<=3;++u){uint k=tKind.Load(int3(at(b+int2(u,v)),0))&47;every&=k;any_|=k;}
     [branch]if(every==any_){uint s=slot(b);Prep o;float3 c=0;if(s!=0){float2 f=p-b;float3 l=tAlb.Load(int3(at(b),0)).rgb,r=tAlb.Load(int3(at(b+int2(1,0)),0)).rgb,x=tAlb.Load(int3(at(b+int2(0,1)),0)).rgb,y=tAlb.Load(int3(at(b+int2(1,1)),0)).rgb;c=lerp(lerp(l,r,f.x),lerp(x,y,f.x),f.y)/max(uLight,.05);}
@@ -61,8 +61,12 @@ float4 Actors(float4 sp:SV_Position):SV_Target{int2 p=int2(sp.xy);float4 f=0;[un
 Prep Down4(float4 sp:SV_Position){float2 u=sp.xy/res;Prep o;o.a=tAlb.SampleLevel(S,u,0);o.b=tFront.SampleLevel(S,u,0);o.c=tM0.SampleLevel(S,u,0);o.d=tM1.SampleLevel(S,u,0);return o;}
 float4 Down(float4 sp:SV_Position):SV_Target{return tAlb.SampleLevel(S,sp.xy/res,0);}
 )HLSL";
+inline unsigned Rung(unsigned size,float rung){return std::max(1u,unsigned(float(size)*rung+.5f));}
+// The masks' size: 4x, in whole blocks of its smallest level (the 6th), and one block more: the corner moves within it with the scenery (Constants).
+inline constexpr unsigned kGrid=32;
+inline unsigned Grid(unsigned size,float rung){return (Rung(size*4,rung)+2*kGrid-1)/kGrid*kGrid;}
 // The passes' constants (cbuffer U) but the first two, a pass's own: its target's size.
-inline constexpr unsigned kConstants=24;
+inline constexpr unsigned kConstants=28;
 // The arenas painted here: the stages above and the select screen (mk5_select.hpp), whose passes are its own.
 inline constexpr bool Painted(unsigned arena){return (arena<=kStages&&kStage[arena].source)||mk5select::Is(arena);}
 inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool actors,bool large,float rung){
@@ -70,7 +74,9 @@ inline void Constants(float* c,const mk5stage::StagePass& s,unsigned width,bool 
     const uint64_t kinds=kStage[s.arena].kinds;const uint32_t words[3]={uint32_t(kinds),uint32_t(kinds>>32),uint32_t(large)};
     c[2]=float(s.world);c[3]=float(s.tick)/54.7f;c[4]=float(s.wall);c[5]=s.light;c[6]=s.fade;c[7]=actors?1.f:0.f;std::memcpy(c+8,words,sizeof words);
     c[11]=kStage[s.arena].floor[0];c[12]=s.arena==1||s.arena==4?s.crowd:s.strike;c[13]=float(s.arena==1||s.arena==4?s.seat:s.bolt);c[14]=s.arena==1?float(s.head):float(s.shape);c[15]=float(s.fall);
-    const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);c[22]=s.gore?1.f:0.f;c[23]=fl[1];}   // the scroll of row y: [16] + [17] y
+    const auto& fl=kStage[s.arena].floor;const float gone=float(s.world)-fl[0],slope=gone*(1-fl[2])/(239-fl[1]);c[16]=gone*fl[2]-slope*fl[1];c[17]=slope;c[18]=float(width);c[19]=float(kHeight);c[20]=float(kWide-width)/2;c[21]=std::log2(rung);c[22]=s.gore?1.f:0.f;c[23]=fl[1];   // the scroll of row y: [16] + [17] y
+    const float n=4*rung,gw=float(Grid(width,rung)),gh=float(Grid(kHeight,rung));const auto turn=[](float t){t=std::fmod(t,float(kGrid));return t<0?t+kGrid:t;};
+    c[24]=width*n/gw;c[25]=kHeight*n/gh;c[26]=turn(s.world*n)/gw;c[27]=turn(-s.fall*n)/gh;}
 // A shadow is the scene's own (MK1: the record names its pixels, a fixed one is a sign's letters; MK2's pens named them): its fighter's layer leaves it out.
 inline void TakeShadows(mk5stage::StagePass& stage,std::vector<uint64_t>& opaque_order,const mk5draw::Frame& f){
     if(stage.arena<=mk5stage::kStages2&&f.serial&&f.writer.size()==stage.kinds.size())for(size_t i=0;i<f.writer.size();++i)
@@ -92,7 +98,6 @@ static_assert(GuardAt(1)==kLateFrames&&!GuardAt(2)&&!GuardAt(3));
 // the full one), the fighters and the HUD as sharp as before. Ten late frames beyond those in time: down to the rung whose
 // pixels fit in kAimUs; 300 in a row that would fit there one rung up (5.5 s): back up. A GPU never late stays at the full size.
 inline constexpr float kRungs[]={1,.75f,.5625f,.42f};inline constexpr unsigned kLastRung=unsigned(std::size(kRungs))-1,kAimUs=10000,kStepFrames=10,kCalmFrames=300;
-inline unsigned Rung(unsigned size,float rung){return std::max(1u,unsigned(float(size)*rung+.5f));}
 struct Ladder{
     unsigned rung=0,late=0,calm=0,least=0;Guard guard;   // least: the fastest of the late frames counted
     constexpr float At(unsigned us,unsigned to)const{const float r=kRungs[to]/kRungs[rung];return float(us)*r*r;}
@@ -182,7 +187,7 @@ public:
         D3D12_STATIC_SAMPLER_DESC s[2]{};for(unsigned k=0;k<2;++k){s[k].Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;s[k].AddressU=s[k].AddressV=s[k].AddressW=k?D3D12_TEXTURE_ADDRESS_MODE_WRAP:D3D12_TEXTURE_ADDRESS_MODE_CLAMP;s[k].ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;s[k].MaxLOD=D3D12_FLOAT32_MAX;s[k].ShaderRegister=k;s[k].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;}
         const D3D12_ROOT_SIGNATURE_DESC d{2,p,2,s,D3D12_ROOT_SIGNATURE_FLAG_NONE};ComPtr<ID3DBlob> blob,error;check(D3D12SerializeRootSignature(&d,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&error));check(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root_)));
         constexpr auto rgba=DXGI_FORMAT_R8G8B8A8_UNORM,half=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        Target(lat_,1024,1024,1,DXGI_FORMAT_R16_UNORM);for(auto& i:prep_)Target(i,width_*4,kHeight*4,6,rgba);Target(fig_,width_*2,kHeight*2,6,rgba);
+        Target(lat_,1024,1024,1,DXGI_FORMAT_R16_UNORM);for(auto& i:prep_)Target(i,Grid(width_,1),Grid(kHeight,1),6,rgba);Target(fig_,width_*2,kHeight*2,6,rgba);
         const auto small=[&](unsigned w,unsigned h2,DXGI_FORMAT f){return Texture(Desc(w,h2,1,f,D3D12_RESOURCE_FLAG_NONE),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);};
         colours_=small(width_,kHeight,DXGI_FORMAT_B8G8R8A8_UNORM);kinds_=small(width_,kHeight,DXGI_FORMAT_R8_UINT);
         const auto cd=colours_->GetDesc(),kd=kinds_->GetDesc();UINT64 a=0,b=0;device->GetCopyableFootprints(&cd,0,1,0,&colour_at_,nullptr,nullptr,&a);a=(a+511)&~UINT64(511);device->GetCopyableFootprints(&kd,0,1,a,&kind_at_,nullptr,nullptr,&b);
@@ -249,9 +254,9 @@ public:
     // The picture's size on the screen and the ladder's rung: true when the output is a new resource (its view must be made again).
     bool Resize(unsigned w,unsigned h,float rung){
         if(out_.at&&w_==w&&h_==h&&rung_==rung)return false;
-        if(rung_!=rung)for(auto& i:prep_)Target(i,Rung(width_*4,rung),Rung(kHeight*4,rung),6,DXGI_FORMAT_R8G8B8A8_UNORM);
+        if(rung_!=rung)for(auto& i:prep_)Target(i,Grid(width_,rung),Grid(kHeight,rung),6,DXGI_FORMAT_R8G8B8A8_UNORM);
         w_=w;h_=h;rung_=rung;w=Rung(w,rung);h=Rung(h,rung);   // the scene no finer than its masks: Post brings it to the output's size
-        const unsigned ph=std::min(h,prep_[0].height),pw=ph==h?w:std::max(1u,w*ph/h);unsigned mips=1;while(mips<9&&(std::max(pw,ph)>>mips))++mips;
+        const unsigned ph=std::min(h,Rung(kHeight*4,rung)),pw=ph==h?w:std::max(1u,w*ph/h);unsigned mips=1;while(mips<9&&(std::max(pw,ph)>>mips))++mips;
         Target(a_,pw,ph,mips,DXGI_FORMAT_R16G16B16A16_FLOAT);Target(b_,pw,ph,mips,DXGI_FORMAT_R16G16B16A16_FLOAT);Target(out_,w,h,1,DXGI_FORMAT_R8G8B8A8_UNORM);Target(text_,w,h,1,DXGI_FORMAT_R8G8B8A8_UNORM);stone_=lettered_=false;
         rock_.width=0;return true;}
     // actors: the 4x picture with coverage in its alpha (scene_base); large: the 8x fighters, or nullptr.

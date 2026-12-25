@@ -2,8 +2,16 @@
 // The HLSL of the MK1 stages (and MK2's Wasteland, Dead Pool, Tomb, Tower, Forest, Armory, Portal, Kahn's Arena and the Lair, 23/12/2026) painted on the GPU (mk5_stage_gpu.hpp; the user's sheets of 22/12/2026).
 namespace mk5stagegpu {
 inline constexpr char kLib[] = R"HLSL(
-cbuffer U:register(b0){float2 res;float cam;float tim;float uWall;float uLight;float uFade;float uActors;uint2 uKinds;uint uLarge;float uHome;float4 uMore;float2 uFloor;float2 uSize;float uOff;float uLess;float uGore;float uGround;}   // uLess: log2 of the ladder's rung, 0 at the full size: a level of a smaller picture is that much finer
-#define SMP(t,u,l) t.SampleLevel(S,u,(l)+uLess)
+cbuffer U:register(b0){float2 res;float cam;float tim;float uWall;float uLight;float uFade;float uActors;uint2 uKinds;uint uLarge;float uHome;float4 uMore;float2 uFloor;float2 uSize;float uOff;float uLess;float uGore;float uGround;float4 uGrid;}   // uLess: log2 of the ladder's rung, 0 at the full size: a level of a smaller picture is that much finer
+// The masks' pictures (tAlb, tM0..2) lie on a grid that goes with the scenery (uGrid: the frame's size and corner in it), or their small levels would beat as it moves
+#define GRID(u) ((u)*uGrid.xy+uGrid.zw)
+#define AT_tAlb(u) GRID(u)
+#define AT_tM0(u) GRID(u)
+#define AT_tM1(u) GRID(u)
+#define AT_tM2(u) GRID(u)
+#define AT_tA(u) (u)
+#define AT_tArt(u) (u)
+#define SMP(t,u,l) t.SampleLevel(S,AT_##t(u),(l)+uLess)
 Texture2D tAlb:register(t0);Texture2D tFront:register(t1);Texture2D tM0:register(t2);Texture2D tM1:register(t3);Texture2D tM2:register(t4);Texture2D tFig:register(t5);
 Texture2D tA:register(t6);Texture2D tB:register(t7);SamplerState S:register(s0);Texture2D<float> tN:register(t8);SamplerState SWr:register(s1);
 #define SZ uSize   // the frame: 534 columns, or the 4:3 one's 400 from column uOff of those

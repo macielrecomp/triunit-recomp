@@ -244,6 +244,10 @@ int Mk5LiveVideo::Landing(uint32_t source)const{
     for(size_t k=0;k<splashes.size();++k)if(splashes[k].source==source)return int(k);
     return -1;
 }
+bool Mk5LiveVideo::Past(const std::array<uint16_t,18>& r,unsigned high)const{
+    const unsigned end=(r[5]&255)+high,edge=lip[r[5]>>8&1];   // from 256 on: a draw that starts above the screen
+    return edge && end>edge && end<256 && WidePalette((r[8]>>8)&0x7f)==kBloodPalette;
+}
 void Mk5LiveVideo::Starred(unsigned y){
     starred[y>>8&1]=true;
     if(wide.Enabled() && wide_star.size()!=wide.pens.size()){wide_star.assign(wide.pens.size(),0);wide_under.assign(wide.pens.size(),0);}
@@ -274,6 +278,7 @@ void Mk5LiveVideo::DrawBlood(const ResetTrace& s,bool arena_visible){
     const auto page_x=uint16_t(s.a[5]),page_y=uint16_t(s.a[5]>>16);
     if(page_y!=0 && page_y!=256)return;
     auto& pool=pools[page_y?1:0];pool.clear();
+    lip[page_y?1:0]=std::exchange(bridge[page_y?1:0],false)?unsigned(std::max(0,kBridgeEdge-int(int16_t(s.a[4]>>16)))):0;
     if(std::exchange(starred[page_y?1:0],false)){
         std::fill_n(star.begin()+page_y*512,256*512,uint16_t(0));
         if(!wide_star.empty())std::fill_n(wide_star.begin()+page_y*mk5wide::kLayerWidth,256*mk5wide::kLayerWidth,uint16_t(0));
@@ -360,6 +365,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
             wide.Author(merge||e.booked?wide.book.Add(e):vram_author);
         }
     }
+    if(scenery&&!d.fill&&WidePalette((r[8]>>8)&0x7f)==kBridgePalette)bridge[r[5]>>8&1]=true;
     if(scenery&&!d.fill&&d.source>=kMonks&&d.source<kMonks+9*kMonkStep&&(d.source-kMonks)%kMonkStep==0&&WidePalette((r[8]>>8)&0x7f)==kMonkPalette)monks[r[5]>>8&1]=int8_t((d.source-kMonks)/kMonkStep);
     if(scenery&&!d.fill&&d.source>=kHost&&d.source<=kHostClaps[2]&&WidePalette((r[8]>>8)&0x7f)==kHostPalette){
         const uint32_t turn=d.source-kHost;const auto clap=std::find(kHostClaps.begin(),kHostClaps.end(),d.source);
@@ -370,16 +376,17 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
     const bool record=wide.book.On();const auto layer=wide.Pens((r[8]>>8)&0x7f);
     const int landing=d.fill||owner?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
     if(landing>=0){const int x=r[4]&0x3ff;Pool(landing,x>=768?x-1024:x,r[5],(r[1]&16)!=0);}
-    if(flat)Starred(r[5]);
+    const bool past=!d.fill&&!owner&&!scenery&&scene&&!star.empty()&&Past(r,d.height);if(flat||past)Starred(r[5]);
     if(!wide.Enabled()&&scene&&shaded.empty())shaded.resize(vram_size);
     uint16_t* const shade=wide.Enabled()||shaded.empty()?nullptr:shaded.data();const uint16_t cast=actor&&(caller==0xffc7a670||caller==0xffc7a5a0)?0x8000:0;   // the walk's two shadow calls (the second: the Pit's); a sign's letters, drawn so too, come from elsewhere
     uint16_t* const behind=scenery&&!wide_scene.empty()?wide_scene.data():nullptr;
     Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
         if(dest>=vram_size)(void)m.vram.at(dest);
-        vram[dest]=pen;if(flat)star[dest]=uint16_t(pen|0x8000);if(record)wide.book.Write(true,dest,vram_author);
-        fighters.Write(draw,dest,uint16_t(pen|(scenery?backdrop_owner:0)),owner?BloodPixel(dest):0);
+        const bool hide=flat||(past&&Bare(dest)),shadow=past&&hide&&Shaded(dest);   // a fighter there keeps his own pixel (below)
+        vram[dest]=pen;if(hide)star[dest]=uint16_t(pen|0x8000);if(record)wide.book.Write(true,dest,vram_author);
+        if(!past||hide)fighters.Write(draw,dest,uint16_t(pen|(scenery?backdrop_owner:0)),owner?BloodPixel(dest):0);
         if(blood_out)blood_out[dest]=0;
-        if(shade)shade[dest]=cast?uint16_t(pen|cast):uint16_t(0);
+        if(shade)shade[dest]=cast||shadow?uint16_t(pen|0x8000):uint16_t(0);
         if(scene){
             if(scenery)scene[dest]=pen|backdrop_owner;
             else scene[dest]&=~backdrop_owner;
@@ -389,7 +396,7 @@ void Mk5LiveVideo::Write(uint32_t pc,unsigned offset,uint16_t value){
             const int column=int(dest&511);const auto at=wide.At(dest);
             if(at>=0 && (!merge || (column>=mk5wide::kMargin && column<mk5wide::kMargin+mk5wide::kVisible))){
                 const uint8_t under=owner?uint8_t(layer.fixed[size_t(at)]&mk5wide::Layer<uint8_t>::kActor):0;   // a shadow under a fighter
-                const uint16_t before=wide.pens[size_t(at)];layer(size_t(at),pen,!world);if(flat)WideStar(size_t(at),before);if(behind)behind[at]=wide.pens[size_t(at)];
+                const uint16_t before=wide.pens[size_t(at)];const bool hide=flat||(past&&WideBare(size_t(at)));layer(size_t(at),pen,!world);if(hide)WideStar(size_t(at),before);if(behind)behind[at]=wide.pens[size_t(at)];
                 layer.fixed[size_t(at)]|=uint8_t(actor|under|(owner?mk5wide::Layer<uint8_t>::kFighter:0));}
         }
     });
@@ -504,7 +511,7 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
     constexpr int first=mk5wide::kWideMargin,last=first+mk5wide::kVisible;
     const int landing=d.fill?-1:Landing(d.source);const bool flat=landing==int(splashes.size())-1;
     if(landing>=0)Pool(landing,int(r[4])-mk5wide::kExtra+(e.fixed?0:wide.shift),r[5],(r[1]&16)!=0);
-    if(flat)Starred(r[5]);
+    const bool past=!d.fill&&!e.scenery&&Past(r,d.height);if(flat||past)Starred(r[5]);
     const bool actor=mk5wide::Layer<uint8_t>::ActorDraw(r[1]);
     // The draw record: each part drawn is the draw at its layer x within that part's clip.
     const auto blit=[&]{
@@ -518,7 +525,7 @@ void Mk5LiveVideo::WideOutside(const WideEntry& e,bool unmade){
         uint16_t* const behind=e.scenery&&!wide_scene.empty()?wide_scene.data():nullptr;
         Blit(r,d,gfx,[&](size_t dest,uint16_t pen){
             if(dest>=size)return;
-            const uint16_t before=wide.pens[dest];layer(dest,pen,e.fixed);if(flat)WideStar(dest,before);if(behind)behind[dest]=wide.pens[dest];if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
+            const uint16_t before=wide.pens[dest];const bool hide=flat||(past&&WideBare(dest));layer(dest,pen,e.fixed);if(hide)WideStar(dest,before);if(behind)behind[dest]=wide.pens[dest];if(actor)layer.fixed[dest]|=mk5wide::Layer<uint8_t>::kActor;},mk5wide::kLayerWidth);
     };
     if((wide.whole || unmade) && !e.fixed){r[16]=0;r[17]=mk5wide::kLayerWidth-1;blit();return;}
     const bool ring=unmade&&(e.object==mk5widescreen::kRingCopy||std::any_of(wide_wrap.begin(),wide_wrap.end(),[&](const WideWrapPart& w){return w.object==e.object;}));

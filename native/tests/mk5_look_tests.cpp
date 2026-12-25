@@ -166,9 +166,18 @@ int main(int argc, char** argv) try {
     }
     {   // the host's head: to the fighters wherever they are, a turn at a time, still for a small step back and forth
         Mk5Scanout::Gaze g; const auto see = [&](float off, int n) { int moved = 0; for (int i = 0; i < n; ++i) { const int was = g.turn; g.See(off); moved += g.turn != was; check(std::abs(g.turn - was) < 2, "gaze: a turn at a time"); } return moved; };
-        see(0, 40); check(g.Head() == 0, "gaze: before him"); see(-400, 40); check(g.Head() == 3, "gaze: far to the left"); see(400, 40); check(g.Head() == 6, "gaze: far to the right"); see(50, 40); check(g.Head() == 4, "gaze: a step aside");
-        int moved = 0; for (int i = 0; i < 200; ++i) moved += see(72.f + (i & 1 ? 8.f : -8.f), 1); check(moved == 0, "gaze: still at a turn's edge");
+        see(0, 40); check(g.Head() == 0, "gaze: before him"); see(-400, 40); check(g.Head() == 3, "gaze: far to the left"); see(400, 40); check(g.Head() == 6, "gaze: far to the right"); see(30, 40); check(g.Head() == 0, "gaze: a step aside is before him still"); see(100, 40); check(g.Head() == 4, "gaze: beside him"); see(230, 40); check(g.Head() == 5, "gaze: farther");
+        int moved = 0; for (int i = 0; i < 200; ++i) moved += see(163.f + (i & 1 ? 8.f : -8.f), 1); check(moved == 0, "gaze: still at a turn's edge");
         mk5stage::StagePass pass; pass.arena = 1; pass.head = 5; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, 1); check(c[14] == 5.f, "stage gpu: the Courtyard's head");
+    }
+    {   // the masks' grid goes with the scenery: a place of it is at the same point of a block whatever the camera and the view's height, at every rung
+        for (const float rung : mk5stagegpu::kRungs) for (int k = 0; k < 40; ++k) {
+            mk5stage::StagePass pass; pass.arena = 6; pass.world = 30 + 7 * k; pass.fall = k % 18; float c[mk5stagegpu::kConstants]{}; mk5stagegpu::Constants(c, pass, 534, true, false, rung);
+            const float w = float(mk5stagegpu::Grid(534, rung)), h = float(mk5stagegpu::Grid(mk5stagegpu::kHeight, rung)), n = 4 * rung, block = mk5stagegpu::kGrid;
+            const float x = ((400.f - pass.world) / 534 * c[24] + c[26]) * w - 400 * n, y = ((120.f + pass.fall) / mk5stagegpu::kHeight * c[25] + c[27]) * h - 120 * n;
+            check(std::abs(std::remainder(x, block)) < .02f && std::abs(std::remainder(y, block)) < .02f, "stage gpu: the masks' blocks stand still in the scenery");
+            check(c[24] + c[26] <= 1 && c[25] + c[27] <= 1 && c[26] >= 0 && c[27] >= 0 && int(w) % 32 == 0 && int(h) % 32 == 0, "stage gpu: the frame lies whole in the masks' grid");
+        }
     }
     {   // the figures cut from the ROM: each of the size its shader counts on, and none of its pieces empty
         check(!mk5stagegpu::LoadArt(1), "stage art: none before the game gives its ROM");
@@ -193,6 +202,12 @@ int main(int argc, char** argv) try {
         check(to.size() == 1 && x() == -32 && to[0].regs[0] == 0 && to[0].object == mk5widescreen::kRingCopy && video.wide_ring == 1, "ring: the copy a length to the left, whole, no object's");
         to.clear(); e.fixed = false; e.regs[1] = 0; video.WideRing(e, to); check(to.size() == 1 && to[0].regs[0] == 5 && !to[0].object, "ring: an uncut part keeps its skip");
         to.clear(); e.object = 0x9999; video.WideRing(e, to); check(to.empty(), "ring: a part of no ring has no copy");
+    }
+    {   // a drop of blood is past the Pit's bridge once its last row is below the front edge; nothing else is, and in no other arena
+        Rig v(program, graphics, true, 0); auto& video = *v.video; std::array<uint16_t, 18> r{}; r[8] = 5 << 8; v.Hold(5, Mk5LiveVideo::kBloodPalette); video.lip = {221, 0};
+        const auto past = [&](unsigned row) { r[5] = uint16_t(row); return video.Past(r, 10); };
+        check(!past(207) && !past(211) && past(212) && past(218), "pit: the drop past the bridge's edge"); check(!past(250), "pit: a drop above the screen"); check(!past(256 + 218), "pit: no bridge on the other page");
+        v.Hold(5, Mk5LiveVideo::kBridgePalette); check(!past(218), "pit: only blood is hidden");
     }
     {   // under the life bars the scenery is the column's own, from above and below, each to the middle; never the neighbour's
         constexpr unsigned w = 400, h = 254; std::vector<uint32_t> shown(w * h, 0x00112233u); std::vector<uint8_t> mask(w * h, uint8_t(mk5art::kAir * 17));

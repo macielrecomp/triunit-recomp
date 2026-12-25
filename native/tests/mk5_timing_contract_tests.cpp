@@ -19,6 +19,8 @@ int main() {
         need(mk5timing::ProducerInterval(6400, true, -1) == 6400 && mk5timing::ProducerInterval(6400, false, 100) == 6400, "no output clock: native");
         need(mk5timing::ProducerDeadline(110, 120, 10, false) == 120, "exact standalone boundary");
         need(mk5timing::ProducerDeadline(110, 121, 10, false) == 131, "late standalone rebase");
+        static_assert(!mk5timing::MayTear(1,true,false,true)&&mk5timing::MayTear(1,true,false,false));   // VRR: at the monitor's top rate, never; following the game, yes
+        static_assert(mk5timing::MayTear(2,true,false,true)&&!mk5timing::MayTear(2,true,true,false)&&!mk5timing::MayTear(2,false,false,false)&&!mk5timing::MayTear(0,true,false,false));
         mk5timing::Cadence cadence;
         cadence.interval = 10;
         cadence.presented(100);

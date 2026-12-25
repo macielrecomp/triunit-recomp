@@ -2019,7 +2019,7 @@ struct Mk5Window::Impl {
         present(!picture_new);if(!repaint)picture_new=false;
     }
     void present(bool repeat){
-        const bool adaptive=sync_mode!=0&&tearing&&!exclusive;
+        const bool adaptive=mk5timing::MayTear(sync_mode,tearing,exclusive,ahead);
         const auto before=GetTickCount64();HRESULT hr=swap->Present(adaptive?0:1,adaptive?DXGI_PRESENT_ALLOW_TEARING:0);last_present_result=uint32_t(hr);
         max_present_ms=std::max<uint64_t>(max_present_ms.load(),GetTickCount64()-before);
         if(hr==DXGI_STATUS_OCCLUDED){++occluded_presents;occluded_retry=GetTickCount64()+kOccludedRetryMs;repaint=true;return;}

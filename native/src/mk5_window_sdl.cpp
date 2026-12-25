@@ -434,7 +434,7 @@ struct Mk5Window::Impl {
         namespace gpu=mk5stagegpu;constexpr auto rgba=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,half=SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
         stage_gpu=std::make_unique<StageGpu>();auto& g=*stage_gpu;const unsigned w=mk5stage::gpu_width,h=gpu::kHeight;
         try{
-            g.noise=target_of(SDL_GPU_TEXTUREFORMAT_R16_UNORM,1024,1024);for(auto*& t:g.prep)t=target_of(rgba,w*4,h*4,6);g.figures=target_of(rgba,w*2,h*2,6);
+            g.noise=target_of(SDL_GPU_TEXTUREFORMAT_R16_UNORM,1024,1024);for(auto*& t:g.prep)t=target_of(rgba,mk5stagegpu::Grid(w,1),mk5stagegpu::Grid(h,1),6);g.figures=target_of(rgba,w*2,h*2,6);
             g.colours=texture_of(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,w,h,"stage colours");g.kinds=texture_of(SDL_GPU_TEXTUREFORMAT_R8_UINT,w,h,"stage kinds");g.upload=upload_of(size_t(w)*h*5);
             for(auto** made:{&g.clamp,&g.wrap}){
                 SDL_GPUSamplerCreateInfo s{};s.min_filter=s.mag_filter=SDL_GPU_FILTER_LINEAR;s.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;s.max_lod=1000;
@@ -485,8 +485,8 @@ struct Mk5Window::Impl {
     // The picture's size (mk5_stage_gpu.hpp Resize): the scene no finer than its masks, Post brings it to the screen's size.
     void size_stage(unsigned w,unsigned h){
         auto& g=*stage_gpu;const float rung=mk5stagegpu::kRungs[g.step];if(g.out&&g.width==w&&g.height==h&&g.rung==rung)return;
-        const unsigned mw=mk5stagegpu::Rung(mk5stage::gpu_width*4,rung),mh=mk5stagegpu::Rung(mk5stagegpu::kHeight*4,rung);
-        if(g.rung!=rung)for(auto*& t:g.prep){if(t){SDL_ReleaseGPUTexture(device,t);}t=nullptr;t=target_of(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,mw,mh,6);}
+        const unsigned mh=mk5stagegpu::Rung(mk5stagegpu::kHeight*4,rung);
+        if(g.rung!=rung)for(auto*& t:g.prep){if(t){SDL_ReleaseGPUTexture(device,t);}t=nullptr;t=target_of(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,mk5stagegpu::Grid(mk5stage::gpu_width,rung),mk5stagegpu::Grid(mk5stagegpu::kHeight,rung),6);}
         g.width=w;g.height=h;g.rung=rung;g.ow=w=mk5stagegpu::Rung(w,rung);g.oh=h=mk5stagegpu::Rung(h,rung);
         for(auto** t:{&g.scene,&g.floor,&g.out,&g.text,&g.rock,&g.baked[0],&g.baked[1],&g.baked[2]}){if(*t){SDL_ReleaseGPUTexture(device,*t);}*t=nullptr;}
         constexpr auto half=SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -533,7 +533,7 @@ struct Mk5Window::Impl {
             draw(1,g.rock,g.rw,g.rh,g.text,nullptr);mips(g.rock);draw(3,g.out,g.ow,g.oh,g.text,g.rock);g.due=false;++g.frames;return;
         }
         const auto& of=g.stage[s.arena];
-        draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},mk5stagegpu::Rung(w*4,g.rung),mk5stagegpu::Rung(h*4,g.rung),{g.colours});for(auto* t:g.prep)mips(t);
+        draw_into(g.masks,{g.prep[0],g.prep[1],g.prep[2],g.prep[3]},mk5stagegpu::Grid(w,g.rung),mk5stagegpu::Grid(h,g.rung),{g.colours});for(auto* t:g.prep)mips(t);
         draw_into(g.actors,{g.figures},w*2,h*2,{stage_texture,large?large_texture:nullptr});mips(g.figures);
         const auto scene=[&](SDL_GPUGraphicsPipeline* state,SDL_GPUTexture* to,unsigned tw,unsigned th,SDL_GPUTexture* a,SDL_GPUTexture* b){
             if(auto* art=g.art[s.arena])draw_into(state,{to},tw,th,{g.prep[0],g.colours,g.prep[1],g.prep[2],g.prep[3],g.figures,a,b,g.noise,nullptr,art});

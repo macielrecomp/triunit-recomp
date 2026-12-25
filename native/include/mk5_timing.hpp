@@ -32,6 +32,10 @@ struct Cadence {
  bool due(uint64_t now)const{return now>=next;}
  void presented(uint64_t now){if(!next)next=now+interval;else if(due(now))next+=((now-next)/interval+1)*interval;}
 };
+// Whether a present may replace the picture while the monitor draws it (sync: 0 V-SYNC, 1 VRR, 2 IMMEDIATE). In VRR the monitor waits
+// for a frame only below its top rate; a window repeating at that rate (ahead) put each new frame in the middle of the drawing, a cut
+// across the screen 55 times a second. There the change waits for the end of the drawing, one refresh at most.
+constexpr bool MayTear(int sync,bool supported,bool exclusive,bool ahead){return sync!=0&&supported&&!exclusive&&!(sync==1&&ahead);}
 // One logical processor: its physical core, its kind (the higher, the faster), its cache, and how busy it was over a frame (0 to 1).
 struct LogicalCpu {unsigned core=0,kind=0,cache=0;double busy=0;};
 // The physical core the game's thread is to have for itself: the one it has (own; -1 none yet) unless something else was busy there

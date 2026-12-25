@@ -46,6 +46,11 @@ class Mk5LiveVideo {
     std::array<Splash,3> splashes;mk5gore::Stamp stamp;std::array<std::vector<mk5gore::Stain>,2> pools;
     std::vector<uint16_t> star,wide_star,wide_under;std::array<bool,2> starred{};
     int Landing(uint32_t source)const;
+    // The Pit's bridge ends at its front edge: a drop of blood falling past it (one frame, before the splash takes its place)
+    // is not shown over the scenery there, as the flat splash. lip: the edge's row on each page as DrawBlood finds it (kBridgeEdge: its row in the world, 221 on a screen at rest), 0 in
+    // any other arena; bridge: its floor was drawn on the page.
+    static constexpr uint32_t kBridgePalette=0xffe8c440,kBloodPalette=0xffea7c00;static constexpr int kBridgeEdge=266;
+    std::array<bool,2> bridge{};std::array<unsigned,2> lip{};bool Past(const std::array<uint16_t,18>& r,unsigned high)const;
     // The Courtyard's monks: which of their nine pictures (kMonks, one each kMonkStep: six that sway, three that clap) each page's back row has;
     // hosts: the host's on his throne, 6..12 his head's turns, 13..15 his claps. -1 none (not state).
     static constexpr uint32_t kMonks=0x24fe9ba,kMonkStep=0x69d2,kMonkPalette=0xffe82db0;std::array<int8_t,2> monks{-1,-1};
@@ -200,6 +205,9 @@ public:
     bool BeforeStain(size_t index)const{return !backdrop.empty()&&!(backdrop[index]&backdrop_owner)&&m.vram[index]>15&&!Star(index);}
     // The pen under a splash's flat picture on the wide layer, -1: none there.
     int WideScene(size_t at)const{return at<wide_scene.size()?int(wide_scene[at]):-1;}
+    // No fighter there: scenery, a shadow on it, or a drop already hidden (Past).
+    bool WideBare(size_t at)const{return WideScene(at)==wide.pens[at]||WideUnder(at)>=0||wide.Shadow(at);}
+    bool Bare(size_t index)const{const auto v=m.vram[index];const auto at=wide.Enabled()?wide.At(index):-1;return v==(backdrop[index]&~backdrop_owner)||Star(index)||Shaded(index)||(at>=0&&wide.pens[size_t(at)]==v&&WideBare(size_t(at)));}
     int WideUnder(size_t at)const{return at<wide_star.size()&&wide_star[at]&&wide_star[at]==wide.pens[at]?int(wide_under[at]):-1;}
     void Update();
     uint16_t Read(unsigned offset)const;

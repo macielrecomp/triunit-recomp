@@ -43,9 +43,9 @@ class Mk5Scanout {
     void ShowSelect(mk5stage::StagePass&,const std::vector<uint32_t>&,unsigned width)const;
     std::vector<mk5gore::Stain> gore,gore_done;void Bleed(int move)const;struct Monks{int pose=-1,from=-1;unsigned age=0;void See(int p);float At()const;} monks;float monks_done=0;
     // The host's head, turned to the fighters: off, how many columns to his right their middle stands on the screen. The
-    // arcade's seven pictures and its step (48 columns a turn), but by where they are, not by where the 4:3 screen is; a
-    // turn at a time, and none for a step back and forth at a turn's edge.
-    struct Gaze{static constexpr float kTurn=48,kPlay=10;static constexpr unsigned kHold=5;int turn=0;unsigned age=kHold;void See(float off);int Head()const{return turn<0?-turn:turn?3+turn:0;}} gaze;int head_done=0;void Look(unsigned page);   // the painted stages' floor blood: of the frame being collected, of the last whole one (not state)
+    // arcade's seven pictures, the one that faces that point: each turns his face some 18 degrees more, and the fighters
+    // stand about 320 columns in front of him. A turn at a time, and none for a step back and forth at a turn's edge.
+    struct Gaze{static constexpr float kTurn=18,kAway=320,kPlay=.1f;static constexpr unsigned kHold=5;int turn=0;unsigned age=kHold;void See(float off);int Head()const{return turn<0?-turn:turn?3+turn:0;}} gaze;int head_done=0;void Look(unsigned page);   // the painted stages' floor blood: of the frame being collected, of the last whole one (not state)
     void ReadLook(unsigned page);
     mk5presentation::FighterCapture fighter_work;
     mk5presentation::FighterFrame fighter_complete;

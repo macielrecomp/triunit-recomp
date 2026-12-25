@@ -268,8 +268,9 @@ float Mk5Scanout::Monks::At()const{
     return float(from)+float(age+1)/7;
 }
 void Mk5Scanout::Gaze::See(float off){
-    ++age;if(age<kHold||std::abs(off-kTurn*float(turn))<=kTurn/2+kPlay)return;
-    const int want=std::clamp(int(std::lround(off/kTurn)),-3,3);if(want!=turn){turn+=want>turn?1:-1;age=0;}
+    const float to=std::atan(off/kAway)*57.29578f/kTurn;
+    ++age;if(age<kHold||std::abs(to-float(turn))<=.5f+kPlay)return;
+    const int want=std::clamp(int(std::lround(to)),-3,3);if(want!=turn){turn+=want>turn?1:-1;age=0;}
 }
 // What the page shows of the Courtyard's and the Throne Room's people: the claps are the game's, the host's head is turned here.
 void Mk5Scanout::Look(unsigned page){

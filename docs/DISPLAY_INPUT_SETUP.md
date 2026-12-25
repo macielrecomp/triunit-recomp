@@ -60,8 +60,10 @@ DISPLAY > SINCRONIZAÇÃO: V-Sync, VRR/Adaptativo ou Imediato. O caminho
 adaptativo usa flip-discard, consulta DXGI_FEATURE_PRESENT_ALLOW_TEARING e
 preserva a flag na criação e no redimensionamento da swapchain. Quando
 suportado, apresenta sem bloqueio VSync com ALLOW_TEARING. Sem suporte,
-volta a VSync. VRR e Imediato compartilham a permissão DXGI; a política final
-continua sob o controle do monitor/Windows/driver.
+volta a VSync. VRR com ALTA FREQUÊNCIA repete a imagem na taxa máxima do monitor,
+onde o VRR já não espera o quadro: ali a troca espera o fim da varredura (sem
+ALLOW_TEARING), senão cada quadro novo cortaria a tela. Imediato aceita o corte;
+a política final continua sob o controle do monitor/Windows/driver.
 
 Ative G-Sync/FreeSync no monitor e no driver e use a taxa desejada no Windows.
 A consulta DXGI confirma suporte ao caminho de apresentação; não confirma
