@@ -24,3 +24,5 @@ native/tests/mk2* -text whitespace=trailing-space,space-before-tab,cr-at-eol
 tools/mk2/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
 tools/quality/run.py -text whitespace=trailing-space,space-before-tab,cr-at-eol
 *.cmd text eol=crlf
+# Not in the release: VirusTotal's sandbox ran this test from the zip, and it builds fake programs in Temp.
+test_*.ps1 export-ignore

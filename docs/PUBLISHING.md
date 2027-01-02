@@ -68,6 +68,11 @@ File modes are kept (`triunit` 0755) and every date is the commit's. The
 macOS assets on every push, named after the tag on a tag push, unpacks each as
 a player gets it and starts it once without ROM files; download them from that
 run and check their SHA-256 against its log. The Windows zip is made locally.
+`.gitattributes` keeps `test_*.ps1` out of every asset (`export-ignore`):
+in v0.53.0 VirusTotal's sandbox ran both `.ps1` files of the zip, and the test
+compiles fake programs in Temp. `portable.ps1` still ships, so the Sigma rules about
+PowerShell started from Temp are expected to stay; without arguments it must do
+nothing. The antivirus detections are of `triunit.exe`, a separate matter.
 `recomplauncher.json` sits at the top of every asset, next to the launcher (it
 is in the tree). When a release changes what the setup produces
 for players who already built (generators, acceptance digests, install

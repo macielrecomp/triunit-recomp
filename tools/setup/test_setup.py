@@ -565,6 +565,8 @@ class ReleaseUpdateTests(unittest.TestCase):
 
 class RequirementsTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform=='win32','Windows PowerShell')
+    @unittest.skipIf(Path(__file__).parents[2].joinpath('triunit-release.json').is_file() and not Path(__file__).with_name('test_portable.ps1').is_file(),
+                     'the release leaves test_portable.ps1 out')
     def test_portable_install_offline(self):
         import subprocess
         shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
