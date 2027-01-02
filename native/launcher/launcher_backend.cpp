@@ -1031,6 +1031,8 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
    else if(section==gameSection&&key=="blood")boolean=&parsed.blood;
    else if(section==gameSection&&key=="violence")boolean=&parsed.violence;
    else if(section==gameSection&&key=="cmoscoinage")boolean=&parsed.cmosCoinage;
+   else if(section==gameSection&&key=="streakinitials")boolean=&parsed.streakInitials;
+   
    else if(section==gameSection&&key=="audiolatency"){target=&parsed.audioLatency;minimum=1;maximum=2;fallback=1;}
    else if(section==gameSection&&key=="remastered")boolean=&parsed.remastered;
    else if(section==gameSection&&gameSection=="mk3"&&key=="engine"){
@@ -1080,7 +1082,7 @@ bool Backend::save(){
   text<<"Remastered="<<int(config.remastered)<<"\r\n";
   if(gameIndex_==2)text<<"Engine="<<config.mk3Engine<<"\r\n";
   text<<"GameVolume="<<config.gameVolume<<"\r\n";
-  text<<"Blood="<<int(config.blood)<<"\r\nViolence="<<int(config.violence)<<"\r\nCmosCoinage="<<int(config.cmosCoinage)<<"\r\n";
+  text<<"Blood="<<int(config.blood)<<"\r\nViolence="<<int(config.violence)<<"\r\nCmosCoinage="<<int(config.cmosCoinage)<<"\r\nStreakInitials="<<int(config.streakInitials)<<"\r\n";
   text<<"AudioLatency="<<config.audioLatency<<"\r\n\r\n[Video.Original]\r\n";writeVideo(text,config.video(false));
   text<<"\r\n[Video.Remastered]\r\n";writeVideo(text,config.video(true));
   writePreferences(path,text.str());
@@ -1251,7 +1253,7 @@ bool Backend::launch(unsigned frames){
   const bool presentation=v.scanlines!=0||v.filter!=0||(v.scalefx&&v.scalefxAmount)||needsModernVideo(v);
   std::vector<std::wstring> args={L"-I",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
   args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
-   L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0"});
+   L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0",L"-StreakInitials",config.streakInitials?L"1":L"0"});
   if(modernVideo)args.insert(args.end(),{
    L"-ScaleMode",std::to_wstring(v.scaleMode),L"-Cas",std::to_wstring(v.cas),L"-Bilateral",std::to_wstring(v.bilateral),
    L"-Smaa",v.smaa?L"1":L"0",L"-GameFullscreen",v.fullscreen?L"1":L"0"});

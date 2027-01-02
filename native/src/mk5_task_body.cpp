@@ -6,6 +6,9 @@
 #include "mk5_hitbox.hpp"
 #include "mk5_widescreen.hpp"
 #include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 
 namespace {
@@ -40,6 +43,91 @@ bool Mk5TaskBodyRunner::pre_interrupt(uint32_t pc){
     // The real walk's first instruction after the shadow pass: counted and checked before the pass.
     if(resume_walk && pc==mk5widescreen::kWalkStart){resume_walk=false;s.next_original_pc=pc;return false;}
     s.next_original_pc=pc;last_pre_pc=pc;++graph_steps;
+    // Option (default off): single-player winning-streak initials.
+    // The original program counts streaks in single player but its post-win
+    // flow skips the initials check unless two humans are playing. When the
+    // option is on, force the two guards only when a qualifying streak ends
+    // (human loss, or the final tower win), restore the streak for the
+    // post-continue check, and keep the table sorted by wins then score.
+    {
+        static const bool streak_initials= []{
+            const char* value=std::getenv("MK1_STREAK_INITIALS");
+            return value && std::strcmp(value,"1")==0;
+        }();
+        if(streak_initials){
+            static bool forced=false;
+            static uint32_t saved_streak1=0,saved_streak2=0;
+            auto ram_word=[&](uint32_t a){return uint32_t(m.ram[(a-0x01000000)/16]);};
+            if(pc==0xffca09e0){
+                const uint32_t streak1=ram_word(0x01051a30);
+                const uint32_t streak2=ram_word(0x01051a40);
+                const uint32_t tower_slot=ram_word(0x01051a10);
+                const bool streak_ended=(s.a[5]==2 && streak1>=6) ||
+                                        (s.a[5]==1 && streak2>=6);
+                const bool tower_complete=tower_slot>=14 &&
+                    ((s.a[5]==1 && streak1>=6) || (s.a[5]==2 && streak2>=6));
+                forced=streak_ended; (void)tower_complete;
+                if(forced){
+                    saved_streak1=streak1;saved_streak2=streak2;
+                    s.status|=uint32_t(0x20000000);
+                }
+            }
+            auto ram32=[&](uint32_t a){
+                return uint32_t(m.ram[(a-0x01000000)/16]) |
+                       (uint32_t(m.ram[(a+16-0x01000000)/16])<<16);
+            };
+            auto write_ram32=[&](uint32_t a,uint32_t v){
+                m.ram[(a-0x01000000)/16]=uint16_t(v);
+                m.ram[(a+16-0x01000000)/16]=uint16_t(v>>16);
+            };
+            // Tower complete: at the end of the credits the game pops a
+            // return address from the A12 stack and jumps to it (Game Over
+            // setup). Push the initials check on top so it runs first and
+            // returns to Game Over setup by itself. The stack-top test is
+            // essential: the same return also closes the story pages.
+            if(pc==0xffdd73e0 && ram32(s.a[12])==0xffca5c90 &&
+               ram_word(0x01051190)==11){
+                const bool p1=ram_word(0x01051200)!=0;
+                const bool p2=ram_word(0x010514e0)!=0;
+                if(p1!=p2){
+                    m.ram[((p1?0x01051a40:0x01051a30)-0x01000000)/16]=0;
+                    s.a[12]-=32;
+                    write_ram32(s.a[12],0xffca2d50);
+                }
+            }
+            if(pc==0xffca5c90 && ram_word(0x01051190)==10)
+                m.ram[(0x01051190-0x01000000)/16]=11;
+            if(pc==0xffca0a40 && forced)s.a[0]=0;
+            if(pc==0xffca2d50 && forced){
+                if(saved_streak1 && !ram_word(0x01051a30))
+                    m.ram[(0x01051a30-0x01000000)/16]=uint16_t(saved_streak1);
+                if(saved_streak2 && !ram_word(0x01051a40))
+                    m.ram[(0x01051a40-0x01000000)/16]=uint16_t(saved_streak2);
+            }
+            if(pc==0xffca31f0 || pc==0xffdef380){
+                // Sort the 15-entry streak table (CMOS words 0xc00, 9 words
+                // per entry: initials, wins, 24-bit score) by wins, then
+                // score, both descending. The original insertion appends
+                // after equal-win entries regardless of score.
+                std::array<std::array<uint16_t,9>,15> entries{};
+                for(unsigned i=0;i<15;++i)
+                    for(unsigned k=0;k<9;++k)
+                        entries[i][k]=f.cmos[0xc00+i*9+k];
+                auto score=[](const std::array<uint16_t,9>& e){
+                    return uint32_t(e[5]&255) | (uint32_t(e[6]&255)<<8) |
+                           (uint32_t(e[7]&255)<<16) | (uint32_t(e[8]&255)<<24);
+                };
+                std::stable_sort(entries.begin(),entries.end(),
+                    [&](const auto& a,const auto& b){
+                        if((a[3]&255)!=(b[3]&255))return (a[3]&255)>(b[3]&255);
+                        return score(a)>score(b);
+                    });
+                for(unsigned i=0;i<15;++i)
+                    for(unsigned k=0;k<9;++k)
+                        f.cmos[0xc00+i*9+k]=entries[i][k];
+            }
+        }
+    }
     video_update();
     // A subroutine run and the quiet task-phase DI handler are one call/event
     // for the budget and the instruction history of the calling graph.

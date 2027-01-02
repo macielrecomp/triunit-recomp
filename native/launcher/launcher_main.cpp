@@ -1401,6 +1401,7 @@ struct App {
             r.push_back({262,L"FREE PLAY",L"Start without coins through the game's own setting.",rowToggle,onOff(),effective.freePlay,ready});
             r.push_back({263,L"BLOOD",L"The cabinet's original blood DIP switch.",rowToggle,onOff(),draft.blood,dips});
             r.push_back({264,L"VIOLENCE",L"The cabinet's original violence DIP switch.",rowToggle,onOff(),draft.violence,dips});
+            if(selected==0)r.push_back({393,L"ENABLE SINGLE-PLAYER HIGHSCORES",L"Record your winning streak against the computer. Off is the arcade.",rowToggle,onOff(),draft.streakInitials,true});
             r.push_back({271,L"RESET HIGH SCORES",L"Resets the records through the original routine; keeps the adjustments.",rowButton,{L"RESET RANKING"},0,backend.rankingAvailable()});
         }else if(category==4){
             r.push_back({fightersControl,L"FIGHTERS AT 8X",backend.fighterShelf(selected).locked?L"Released when the files and this game's poses below are ready.":L"Remastered: the fighters from 8x pictures. Not the scenery.",
@@ -1482,6 +1483,7 @@ struct App {
         case socdControl:draftControls.socd=n;break;
         case runAheadControl:draftControls.runAhead=n;break;
         case trainingControl:draftControls.training=n;break;
+        case 393:draft.streakInitials=n!=0;break;
         default:break;
         }
     }
@@ -1502,7 +1504,8 @@ struct App {
     // preferences or the controls of every game. A failed save puts back what is saved, so the page shows the truth.
     void commit(int id,std::wstring what={}){
         bool saved=true;
-        if(category==controlsTab){saved=backend.saveControls(draftControls);if(!saved)draftControls=backend.loadControls();}
+        if(category==controlsTab){saved=backend.saveControls(draftControls);if(!saved)draftControls=backend.loadControls();
+}
         else if(category>=launcherTab){saved=backend.saveLauncherPreferences(draftLauncher);if(saved){launcher=draftLauncher;borderless(launcher.fullscreen);stretched();}else draftLauncher=launcher;}
         else if(editingGame){
             const auto before=backend.config;
@@ -1522,7 +1525,7 @@ struct App {
         if(category==1){v.sync=d.sync;v.highRefresh=d.highRefresh;v.bezel=d.bezel;v.widescreen=d.widescreen;v.fill=d.fill;v.fullscreen=d.fullscreen;v.hdr=d.hdr;v.hdrPaper=d.hdrPaper;v.hdrPeak=d.hdrPeak;v.hdrHighlights=d.hdrHighlights;
             if(videoRemastered)set(videoArenas,d.paintedStages);}
         if(category==2){draft.gameVolume=c.gameVolume;draft.audioLatency=c.audioLatency;}
-        if(category==3){if(backend.adjustmentsAvailable())draftAdjustments={};draft.blood=c.blood;draft.violence=c.violence;draft.cmosCoinage=c.cmosCoinage;}
+        if(category==3){if(backend.adjustmentsAvailable())draftAdjustments={};draft.blood=c.blood;draft.violence=c.violence;draft.cmosCoinage=c.cmosCoinage;draft.streakInitials=c.streakInitials;}
         if(category==4)draft.video(true).fighters8x=false;
         if(category==launcherTab)draftLauncher={};
         if(category==controlsTab){draftControls={};capture=-1;}
@@ -1644,7 +1647,6 @@ struct App {
             for(int id:controlCells()){const auto [player,column,action]=cell(id);
                 const bool pause=action==mk5controls::Count;const auto& c=draftControls;
                 face(id,cellBox(id),capture==id?L"PRESS...":column?padName(pause?mk5controls::pause_pad(c):c.pad[size_t(player)][action]):keyName(pause?mk5controls::pause_key(c):c.keys[size_t(player)][action]),true,capture==id,11);}
-            g.text(L"SAVE STATES  In the game: F5 saves, F7 loads. Every game and edition; one slot each, in saves.",515,816,11,muted,.2f);
         }
         const auto all=rows();
         for(const auto& r:all){

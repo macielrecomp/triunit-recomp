@@ -126,6 +126,7 @@ def options(argv):
     add('Brightness', int, 100, choices=(80, 90, 100, 110, 120)); add('Bezel', int, 1, choices=(0, 1)); add('HighRefresh', int, 0, choices=(0, 1))
     add('AudioLatency', default='balanced', choices=('low', 'balanced', 'safe')); add('GameVolume', int, 100, bounds=(0, 100))
     add('DswWord', int, 65279, choices=(65279, 48895, 32511, 16127)); add('CmosCoinage', int, 0, choices=(0, 1))
+    add('StreakInitials', int, 0, choices=(0, 1))
     a = p.parse_args(argv)
     if not a.ProjectRoot: p.error('-ProjectRoot is required')
     return a
@@ -141,7 +142,7 @@ def main(argv=None):
                       MK1_MUSIC_DIRECTORY=str(root / 'custom_audio/mk1'), MK1_AUDIO_LATENCY=a.AudioLatency,
                       MK1_GAME_VOLUME=str(a.GameVolume), MK1_CRT_PRESET=a.CrtPreset, MK1_FILTER=a.Filter,
                       MK1_SCALEFX=str(a.ScaleFX), MK1_SCALE_MODE=str(a.ScaleMode), MK1_CAS=str(a.Cas),
-                      MK1_BILATERAL=str(a.Bilateral), MK1_SMAA=str(a.Smaa))
+                      MK1_BILATERAL=str(a.Bilateral), MK1_SMAA=str(a.Smaa), MK1_STREAK_INITIALS=str(a.StreakInitials))
     visual = dict(game_mode=a.GameMode, renderer='D3D12-DXGI-flip' if WINDOWS else 'SDL_GPU', mode=a.VisualMode, scalefx=a.ScaleFX, filter=a.Filter,
                   scale_mode=a.ScaleMode, cas=a.Cas, bilateral=a.Bilateral, smaa=a.Smaa, fullscreen=a.GameFullscreen,
                   crt_preset=a.CrtPreset, sync=a.SyncMode, color=a.ColorMode, brightness=a.Brightness, bezel=a.Bezel,

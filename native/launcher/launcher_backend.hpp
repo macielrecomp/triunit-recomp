@@ -56,6 +56,7 @@ struct Config {
  int fps=60,uiVolume=0,gameVolume=100,audioLatency=1;
  int mk3Engine=1; // [MK3] Engine: saved MK3 card choice (see Backend::mk3Engine); absent, 0 or invalid -> 1, native Original
  bool blood=true,violence=true,cmosCoinage=false,remastered=false,reducedMotion=false,vsync=true,fullscreen=true,videoEffects=false;
+ bool streakInitials=false; // [MK1] single-player winning-streak initials (default off: arcade behaviour)
  std::array<VideoConfig,2> videos{}; // [Video.Original] / [Video.Remastered]; for MK3 the profile of each edition (mk3Engine 1 / 2)
  VideoConfig& video(bool remastered){return videos[remastered];}
  const VideoConfig& video(bool remastered)const{return videos[remastered];}
