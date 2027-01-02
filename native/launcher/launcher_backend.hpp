@@ -56,6 +56,7 @@ struct Config {
  int fps=60,uiVolume=0,gameVolume=100,audioLatency=1;
  int mk3Engine=1; // [MK3] Engine: saved MK3 card choice (see Backend::mk3Engine); absent, 0 or invalid -> 1, native Original
  bool blood=true,violence=true,cmosCoinage=false,remastered=false,reducedMotion=false,vsync=true,fullscreen=true,videoEffects=false;
+ bool saveOnExit=false; // save state automatically when quitting with ESC
  std::array<VideoConfig,2> videos{}; // [Video.Original] / [Video.Remastered]; for MK3 the profile of each edition (mk3Engine 1 / 2)
  VideoConfig& video(bool remastered){return videos[remastered];}
  const VideoConfig& video(bool remastered)const{return videos[remastered];}
@@ -90,7 +91,7 @@ public:
  LauncherPreferences loadLauncherPreferences(const Config& legacy)const;
  bool saveLauncherPreferences(const LauncherPreferences&)const;
  // Player controls of every game (build/native/launcher-profile/controls.cfg); absent or invalid: the original layout.
- mk5controls::Config loadControls()const;bool saveControls(const mk5controls::Config&)const;
+ mk5controls::Config loadControls()const;bool saveControls(const mk5controls::Config&)const;bool saveSaveOnExitAll(bool)const;
  GameAdjustments adjustments;
  bool refreshAdjustments(bool read=true);bool adjustmentsAvailable()const;
  bool rankingAvailable()const;int coinagePresets()const; // presets of the loaded ROM table (58, MK3 61); 0 without adjustments

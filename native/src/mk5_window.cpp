@@ -699,7 +699,26 @@ struct Mk5Window::Impl {
         if(message==WM_SYSKEYDOWN && key==VK_RETURN && (value&(1LL<<29))){if(!(value&(1LL<<30)))self->toggle=true;return 0;}
         if(message==WM_SYSCOMMAND && (key&0xfff0)==SC_KEYMENU)return 0;
         if(message==WM_KEYDOWN || message==WM_KEYUP || message==WM_SYSKEYUP){
-            if(key==VK_ESCAPE && message==WM_KEYDOWN){SendMessageW(window,WM_CLOSE,0,0);return 0;}
+            if(key==VK_ESCAPE && message==WM_KEYDOWN){
+                ++self->pause_presses;   // pause the fight behind the question
+                if(MessageBoxW(window,L"Quit game?",L"TriUnit Recomp",MB_YESNO|MB_ICONQUESTION)==IDYES){
+                    const char* save_on_exit=std::getenv("MK_SAVE_ON_EXIT");
+                    if(save_on_exit && std::strcmp(save_on_exit,"1")==0){
+                        ++self->pause_presses;   // resume: the save is taken at a frame boundary
+                        {std::lock_guard<std::mutex> lock(self->request_mutex);
+                         self->state_requests.push_back(Mk5Window::StateRequest::Save);}
+                        for(int waited=0;waited<3000;waited+=50){   // until the game thread takes the save
+                            {std::lock_guard<std::mutex> lock(self->request_mutex);
+                             if(self->state_requests.empty())break;}
+                            Sleep(50);
+                        }
+                        Sleep(200);   // and writes it
+                    }
+                    self->close_requested=true;
+                    SendMessageW(window,WM_CLOSE,0,0);
+                }else ++self->pause_presses;   // resume
+                return 0;
+            }
             if((key==VK_F5 || key==VK_F7) && message==WM_KEYDOWN){
                 std::lock_guard<std::mutex> lock(self->request_mutex);
                 if(!(value&(1LL<<30)) && self->state_requests.size()<16)

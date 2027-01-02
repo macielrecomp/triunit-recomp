@@ -1419,6 +1419,7 @@ struct App {
         }else if(category==controlsTab){
             r.push_back({socdControl,L"OPPOSITE DIRECTIONS (SOCD)",L"An arcade lever cannot hold both: neutral is the original.",rowSegments,{L"NEUTRAL",L"LAST INPUT WINS"},draftControls.socd,true});
             r.push_back({runAheadControl,L"RUN-AHEAD",L"Shows the next frame: one frame less input lag. Off is the arcade.",rowToggle,onOff(L"1 FRAME"),draftControls.runAhead,true});
+            r.push_back({394,L"SAVE STATE ON EXIT",L"Save automatically when you quit with ESC. Load with F7.",rowToggle,onOff(),draft.saveOnExit,true});
             r.push_back({trainingControl,L"TRAINING MODE",L"Shows each player's inputs and the game's hit boxes over the image.",rowToggle,onOff(),draftControls.training,true});
         }else r.push_back({230,L"LOGS",L"Opens the collection's logs folder: the launcher, the setup and every game.",rowButton,{L"OPEN LOGS"},0,true});
         // What the game's picture leaves without effect: said on its row, the value kept for where it acts.
@@ -1482,6 +1483,7 @@ struct App {
         case socdControl:draftControls.socd=n;break;
         case runAheadControl:draftControls.runAhead=n;break;
         case trainingControl:draftControls.training=n;break;
+        case 394:draft.saveOnExit=n!=0;break;
         default:break;
         }
     }
@@ -1502,7 +1504,8 @@ struct App {
     // preferences or the controls of every game. A failed save puts back what is saved, so the page shows the truth.
     void commit(int id,std::wstring what={}){
         bool saved=true;
-        if(category==controlsTab){saved=backend.saveControls(draftControls);if(!saved)draftControls=backend.loadControls();}
+        if(category==controlsTab){saved=backend.saveControls(draftControls);if(!saved)draftControls=backend.loadControls();
+            if(id==394){backend.config=draft;saved=backend.save()&&backend.saveSaveOnExitAll(draft.saveOnExit)&&saved;draft=backend.config;}}
         else if(category>=launcherTab){saved=backend.saveLauncherPreferences(draftLauncher);if(saved){launcher=draftLauncher;borderless(launcher.fullscreen);stretched();}else draftLauncher=launcher;}
         else if(editingGame){
             const auto before=backend.config;
@@ -1644,7 +1647,6 @@ struct App {
             for(int id:controlCells()){const auto [player,column,action]=cell(id);
                 const bool pause=action==mk5controls::Count;const auto& c=draftControls;
                 face(id,cellBox(id),capture==id?L"PRESS...":column?padName(pause?mk5controls::pause_pad(c):c.pad[size_t(player)][action]):keyName(pause?mk5controls::pause_key(c):c.keys[size_t(player)][action]),true,capture==id,11);}
-            g.text(L"SAVE STATES  In the game: F5 saves, F7 loads. Every game and edition; one slot each, in saves.",515,816,11,muted,.2f);
         }
         const auto all=rows();
         for(const auto& r:all){

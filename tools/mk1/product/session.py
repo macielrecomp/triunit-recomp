@@ -126,6 +126,7 @@ def options(argv):
     add('Brightness', int, 100, choices=(80, 90, 100, 110, 120)); add('Bezel', int, 1, choices=(0, 1)); add('HighRefresh', int, 0, choices=(0, 1))
     add('AudioLatency', default='balanced', choices=('low', 'balanced', 'safe')); add('GameVolume', int, 100, bounds=(0, 100))
     add('DswWord', int, 65279, choices=(65279, 48895, 32511, 16127)); add('CmosCoinage', int, 0, choices=(0, 1))
+    add('SaveOnExit', int, 0, choices=(0, 1))
     a = p.parse_args(argv)
     if not a.ProjectRoot: p.error('-ProjectRoot is required')
     return a
@@ -136,7 +137,7 @@ def main(argv=None):
     root = Path(os.path.abspath(a.ProjectRoot))
     unlinked(root, root); unlinked(HERE, HERE)
     if a.VisualMode == 'original': a.Filter, a.CrtPreset = 'nearest', 'off'
-    os.environ.update(MK1_SYNC=a.SyncMode, MK1_COLOR=a.ColorMode, MK1_BRIGHTNESS=str(a.Brightness), MK1_BEZEL=str(a.Bezel),
+    os.environ.update(MK_SAVE_ON_EXIT=str(getattr(a,"SaveOnExit",0)), MK1_SYNC=a.SyncMode, MK1_COLOR=a.ColorMode, MK1_BRIGHTNESS=str(a.Brightness), MK1_BEZEL=str(a.Bezel),
                       MK1_HIGH_REFRESH=str(a.HighRefresh), MK1_FULLSCREEN=str(a.GameFullscreen), MK1_MUSIC_MODE=a.GameMode,
                       MK1_MUSIC_DIRECTORY=str(root / 'custom_audio/mk1'), MK1_AUDIO_LATENCY=a.AudioLatency,
                       MK1_GAME_VOLUME=str(a.GameVolume), MK1_CRT_PRESET=a.CrtPreset, MK1_FILTER=a.Filter,

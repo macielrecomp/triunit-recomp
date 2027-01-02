@@ -305,7 +305,7 @@ std::vector<wchar_t> nativeEnvironment(const mklauncher::Config& c,const VideoCo
   values[L"MK1_SCALE_MODE"]=std::to_wstring(v.scaleMode);values[L"MK1_CAS"]=std::to_wstring(v.cas);
   values[L"MK1_BILATERAL"]=std::to_wstring(v.bilateral);values[L"MK1_SMAA"]=v.smaa?L"1":L"0";
  }
- values[L"MK1_GAME_VOLUME"]=std::to_wstring(c.gameVolume);
+ values[L"MK1_GAME_VOLUME"]=std::to_wstring(c.gameVolume);values[L"MK_SAVE_ON_EXIT"]=c.saveOnExit?L"1":L"0";
  values[L"MK1_SYNC"]=std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync];values[L"MK1_COLOR"]=std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color];
  values[L"MK1_BRIGHTNESS"]=std::to_wstring(v.brightness);values[L"MK1_BEZEL"]=v.bezel?L"1":L"0";values[L"MK1_HIGH_REFRESH"]=v.highRefresh?L"1":L"0";values[L"MK1_FULLSCREEN"]=v.fullscreen?L"1":L"0";
  values[L"MK1_HDR"]=v.hdr?L"auto":L"off";values[L"MK1_HDR_PAPER_WHITE"]=v.hdrPaper?std::to_wstring(v.hdrPaper):L"auto";
@@ -995,6 +995,27 @@ bool Backend::saveControls(const mk5controls::Config& controls)const{
  try{writePreferences(root_/controlsFile,"Controls="+mk5controls::format(controls)+"\r\n");return true;}
  catch(const std::exception& error){std::clog<<"controls save failed: "<<error.what()<<'\n';return false;}
 }
+bool Backend::saveSaveOnExitAll(bool on)const{
+ // SAVE STATE ON EXIT is one choice for every game: write it into each
+ // game's profile, creating the key where an older profile lacks it.
+ bool ok=true;
+ for(int game=0;game<3;++game){
+  try{
+   const auto path=root_/profileStage(game)/L"profile/launcher.ini";
+   if(!fs::exists(path))continue;
+   auto text=smallFile(path,65536);
+   const std::string key="SaveOnExit=";const auto at=text.find(key);
+   if(at==std::string::npos){
+    const std::string header="["+std::string(std::array<const char*,3>{"MK1","MK2","MK3"}[size_t(game)])+"]";
+    const auto section=text.find(header);const auto eol=text.find('\n',section);
+    if(section!=std::string::npos&&eol!=std::string::npos)
+     text.insert(eol+1,key+(on?"1":"0")+"\r\n");
+   }else text[at+key.size()]=on?'1':'0';
+   writePreferences(path,text);
+  }catch(...){ok=false;}
+ }
+ return ok;
+}
 bool Backend::saveLauncherPreferences(const LauncherPreferences& preferences)const{
  if(!validFps(preferences.fps)||preferences.musicVolume<0||preferences.musicVolume>100)return false;
  try{
@@ -1031,6 +1052,8 @@ bool Backend::readSettings(const fs::path& path,const std::string& gameSection,i
    else if(section==gameSection&&key=="blood")boolean=&parsed.blood;
    else if(section==gameSection&&key=="violence")boolean=&parsed.violence;
    else if(section==gameSection&&key=="cmoscoinage")boolean=&parsed.cmosCoinage;
+   
+   else if(section==gameSection&&key=="saveonexit")boolean=&parsed.saveOnExit;
    else if(section==gameSection&&key=="audiolatency"){target=&parsed.audioLatency;minimum=1;maximum=2;fallback=1;}
    else if(section==gameSection&&key=="remastered")boolean=&parsed.remastered;
    else if(section==gameSection&&gameSection=="mk3"&&key=="engine"){
@@ -1080,7 +1103,7 @@ bool Backend::save(){
   text<<"Remastered="<<int(config.remastered)<<"\r\n";
   if(gameIndex_==2)text<<"Engine="<<config.mk3Engine<<"\r\n";
   text<<"GameVolume="<<config.gameVolume<<"\r\n";
-  text<<"Blood="<<int(config.blood)<<"\r\nViolence="<<int(config.violence)<<"\r\nCmosCoinage="<<int(config.cmosCoinage)<<"\r\n";
+  text<<"Blood="<<int(config.blood)<<"\r\nViolence="<<int(config.violence)<<"\r\nCmosCoinage="<<int(config.cmosCoinage)<<"\r\nSaveOnExit="<<int(config.saveOnExit)<<"\r\n";
   text<<"AudioLatency="<<config.audioLatency<<"\r\n\r\n[Video.Original]\r\n";writeVideo(text,config.video(false));
   text<<"\r\n[Video.Remastered]\r\n";writeVideo(text,config.video(true));
   writePreferences(path,text.str());
@@ -1251,7 +1274,7 @@ bool Backend::launch(unsigned frames){
   const bool presentation=v.scanlines!=0||v.filter!=0||(v.scalefx&&v.scalefxAmount)||needsModernVideo(v);
   std::vector<std::wstring> args={L"-I",script.wstring(),L"-ProjectRoot",root_.wstring(),L"-WindowFrames",std::to_wstring(frames),L"-GameMode",config.remastered?L"remastered":L"original",L"-VisualMode",presentation?L"presentation":L"original",L"-Filter",filters[v.filter],L"-CrtPreset",preset.crt,L"-SyncMode",std::array<const wchar_t*,3>{L"vsync",L"vrr",L"immediate"}[v.sync],L"-ColorMode",std::array<const wchar_t*,3>{L"original",L"arcade",L"warm"}[v.color],L"-Brightness",std::to_wstring(v.brightness),L"-Bezel",v.bezel?L"1":L"0",L"-HighRefresh",v.highRefresh?L"1":L"0",L"-AudioLatency",std::array<const wchar_t*,3>{L"low",L"balanced",L"safe"}[config.audioLatency]};
   args.insert(args.end(),{L"-ScaleFX",std::to_wstring(v.scalefx?v.scalefxAmount:0),
-   L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0"});
+   L"-GameVolume",std::to_wstring(config.gameVolume),L"-DswWord",std::to_wstring((0xfeff&~0xc000)|(config.blood?0x4000:0)|(config.violence?0x8000:0)),L"-CmosCoinage",config.cmosCoinage?L"1":L"0",L"-SaveOnExit",config.saveOnExit?L"1":L"0"});
   if(modernVideo)args.insert(args.end(),{
    L"-ScaleMode",std::to_wstring(v.scaleMode),L"-Cas",std::to_wstring(v.cas),L"-Bilateral",std::to_wstring(v.bilateral),
    L"-Smaa",v.smaa?L"1":L"0",L"-GameFullscreen",v.fullscreen?L"1":L"0"});
