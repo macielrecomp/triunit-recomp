@@ -58,7 +58,10 @@ inline std::array<std::array<std::array<float,4>,2>,large_scale> Taps(){
 // skin was left all but white. Here, as a picture is read, each pixel of the arcade's gets its own colour back where the picture's
 // mean is more than kKept away, spread by the cubic and never past the colours around it, the whites as FighterTones has them. On the
 // store's thread, some 5 ms for a body. A portrait (no empty pixel) is left alone.
+// A face is some 16 pixels wide: the networks draw it as a mask, two eyes one bar, a mouth one block. Among skin (kFaceReach pixels
+// around) the picture stays close to the arcade's own pixels enlarged; clothes and metal keep its smooth edges.
 inline constexpr float kKept=.05f*255;
+inline constexpr int kFaceReach=4;
 inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsigned width,unsigned height){
     constexpr int margin=fighter_margin,scale=large_scale,ring=2;
     const int w=int(width)+2*margin,h=int(height)+2*margin,W=w*scale,s=w+2*ring;
@@ -94,6 +97,20 @@ inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsig
         low[i]=high[i]=target[i];for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u)if(const size_t j=at(x+u,y+v);in[j])for(int c=0;c<3;++c){
             low[i][c]=std::min(low[i][c],target[j][c]);high[i][c]=std::max(high[i][c],target[j][c]);}
     });
+    // 1: a skin tone, .5: a white, which light on skin is too. What is thick (a 3x3 block) is cloth, hair or metal: it and the plain skin
+    // beside it keep the smooth edge; what is thin is an eye, a nostril, a scar. sure: red by three steps of the arcade's 32, which the greys of a
+    // fan are not; paler ones and whites count in full only with a tenth of it around. Hot, bright and deep at once: fire or yellow cloth, never
+    // skin, and a layer two fifths hot has no face (a fire has 48% or more, the reddest body seen 35%). face: how much of a face is around.
+    std::vector<float> skin(area),face(area);std::vector<uint8_t> thick(area),sure(area);size_t hot=0,solid=0;
+    body([&](size_t i,int,int){const auto& p=own[i];const float hi=p[0],lo=std::min(p[1],p[2]);++solid;if(hi>200&&lo<.45f*hi){++hot;return;}
+        skin[i]=hi>100&&hi>=p[1]&&p[1]>=p[2]-8&&hi-lo>.05f*hi&&lo>.25f*hi&&p[1]>.45f*hi?1.f:std::min(hi,lo)>204?.5f:0.f;sure[i]=skin[i]==1&&hi-lo>20;});
+    const auto around=[&](size_t i,auto&& is){int n=0;for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u)n+=is(size_t(ptrdiff_t(i)+v*s+u));return n;};
+    body([&](size_t i,int,int){if(around(i,[&](size_t j){return in[j]&&!skin[j];})==9)around(i,[&](size_t j){thick[j]=1;return 0;});});
+    if(hot*5<=solid*2)body([&](size_t i,int x,int y){
+        if(thick[i]||(around(i,[&](size_t j){return thick[j];})&&!around(i,[&](size_t j){return in[j]&&!skin[j]&&!thick[j];})))return;
+        float flesh=0,pale=0,n=0;
+        for(int v=std::max(0,y-kFaceReach);v<=std::min(h-1,y+kFaceReach);++v)for(int u=std::max(0,x-kFaceReach);u<=std::min(w-1,x+kFaceReach);++u){const size_t j=at(u,v);(sure[j]?flesh:pale)+=skin[j];n+=in[j];}
+        face[i]=std::clamp(((flesh+pale*std::min(1.f,flesh/(.1f*n)))/n-.15f)*5,0.f,1.f);});
     // What to add per pixel so that its mean at 8x comes within kKept: the cubic's own mean over a pixel and its neighbours.
     const auto taps=Taps();float mean[5]={};for(int k=0;k<scale;++k)for(int j=0;j<4;++j)mean[j+(k<scale/2?0:1)]+=taps[k][0][j]/scale;
     for(int round=0;round<4;++round){
@@ -133,13 +150,9 @@ inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsig
             // A correct mean can hide a displaced edge. Bound each interior texel against the original grid.
             const size_t j=at(left,from+1);
             const bool inside=in[j]&&in[j+1]&&in[j+s]&&in[j+s+1];
-            float keep=1;
-            if(!repaired.empty()){
-                const auto phase=[](int p){return ((p+scale/2)%scale+.5f)/scale;};
-                const float u=phase(x),v=phase(y);
-                const auto weight=[&](size_t k){return (1-u)*repaired[k]+u*repaired[k+1];};
-                keep-=(1-v)*weight(j)+v*weight(j+s);
-            }
+            const auto phase=[](int p){return ((p+scale/2)%scale+.5f)/scale;};
+            const auto between=[&,u=phase(x),v=phase(y)](const auto& of){return (1-v)*((1-u)*of[j]+u*of[j+1])+v*((1-u)*of[j+s]+u*of[j+s+1]);};
+            const float keep=repaired.empty()?1:1-between(repaired),near_skin=between(face);
             const Colour *a=&row[left+ring-1],*g=&guide[left+ring-1];
             const auto& t=taps[x%scale][0];
             const auto cubic=[&](const Colour* r,int c){return (r[0][c]*t[0]+r[1][c]*t[1]+r[2][c]*t[2]+r[3][c]*t[3])*alpha;};
@@ -148,7 +161,7 @@ inline void KeepArcade(LargeFighter& art,const std::vector<uint32_t>& argb,unsig
                 float value=more<0?std::max(was+more,std::min(was,low[i][c]*alpha)):std::min(was+more,std::max(was,high[i][c]*alpha));
                 if(inside||(!repaired.empty()&&repaired[i]&&in[i])){
                     const float ref=std::clamp(cubic(g,c),low[i][c]*alpha,high[i][c]*alpha);
-                    const float reach=(16+.20f*(high[i][c]-low[i][c]))*alpha;
+                    const float reach=(16-14*near_skin+(.20f-.18f*near_skin)*(high[i][c]-low[i][c]))*alpha;
                     value=ref+keep*std::clamp(value-ref,-reach,reach);
                 }
                 out|=uint32_t(std::clamp(value,0.f,float(p>>24))+.5f)<<(16-8*c);}
@@ -258,11 +271,12 @@ inline std::shared_ptr<const LargeFighter> StandIn(const FighterLayer& layer){
 // than one of them.
 template<class Store> LargeFighters FindAll(Store& store,const std::vector<FighterLayer>& layers){
     LargeFighters large(layers.size());const unsigned count=unsigned(layers.size());unsigned fresh=0;
-    const auto find=[&](unsigned i){if(layers[i].smooth)large[i]=store.Find(layers[i],!layers[i].cut);};
-    for(const auto& l:layers)fresh+=l.smooth&&store.New(l);
-    if(fresh<2){for(unsigned i=0;i<count;++i)find(i);return large;}
-    mk5stage::ForRows(count,find,1);
+    const auto first=[&](unsigned i){if(!layers[i].mask.empty())for(unsigned j=0;j<i;++j)if(!layers[j].mask.empty()&&layers[j].pixels==layers[i].pixels)return j;return i;};   // a pose's pieces (JoinPieces) have one picture, asked for and counted once
+    const auto find=[&](unsigned i){if(layers[i].smooth&&first(i)==i)large[i]=store.Find(layers[i],!layers[i].cut);};
+    for(unsigned i=0;i<count;++i)fresh+=layers[i].smooth&&first(i)==i&&store.New(layers[i]);
+    if(fresh>1)mk5stage::ForRows(count,find,1);
     for(unsigned i=0;i<count;++i)if(!large[i])find(i);   // the same picture twice: the other thread's was not ready
+    for(unsigned i=0;i<count;++i)if(const unsigned j=first(i);j!=i)large[i]=large[j];
     return large;
 }
 
@@ -303,7 +317,8 @@ inline std::vector<uint8_t> LargeLayers(const std::vector<FighterLayer>& layers,
 
 // The arcade draws some poses in pieces cut from one picture, and one with something drawn in between (a knife, a bolt) came as
 // a layer each: made larger alone, they met with a line across a face. Pieces touch along a cut and do not lie over each
-// other, as two fighters do: here they are one layer again. What was in front of a piece stays in front of it.
+// other, as two fighters do: here they are one layer again. With something lying over or under them in between (a blast on a big
+// body, a bolt leaving the hands) each stays in its place, and all show their part (mask) of the whole pose's picture.
 inline constexpr size_t kPiecesMost=32;   // of a frame's layers: Test Your Might has 18, the two actors' pieces in turns
 inline void JoinPieces(FighterFrame& frame,unsigned width,unsigned height){
     auto& layers=frame.layers;auto& order=frame.opaque_order;if(layers.size()<2||layers.size()>kPiecesMost||order.size()!=size_t(width)*height)return;
@@ -316,24 +331,64 @@ inline void JoinPieces(FighterFrame& frame,unsigned width,unsigned height){
                 over+=solid(b,x,y);beside+=solid(b,x,y-1)+solid(b,x,y+1)+solid(b,x-1,y)+solid(b,x+1,y);}
         return std::make_pair(over,beside);
     };
-    for(size_t i=0;i+1<layers.size();++i)for(size_t j=i+1;j<layers.size();++j){
-        auto& a=layers[i];auto& b=layers[j];if(!a.smooth||!b.smooth||a.thrown||b.thrown||b.order<a.order+2)continue;   // one after the other: two actors
-        const auto [over,beside]=meet(a,b);if(beside<8||over*16>beside)continue;   // pieces of one picture have a pixel in common at most
-        bool between=false;std::vector<size_t> over_a;   // thrown over the first piece alone: it goes in front of the whole
-        for(size_t k=i+1;k<j;++k)if(meet(a,layers[k]).first){if(layers[k].thrown&&!meet(b,layers[k]).first)over_a.push_back(k);else between=true;}
-        if(between)continue;
-        for(int y=std::max(0,a.y-fighter_margin);y<std::min(int(height),a.y+int(a.height)+fighter_margin);++y)
-            for(int x=std::max(0,a.x-fighter_margin);x<std::min(int(width),a.x+int(a.width)+fighter_margin);++x)
-                if(auto& o=order[size_t(y)*width+x];o>=a.order&&o<b.order&&!solid(b,x,y))o=b.order;
-        FighterLayer whole;whole.x=std::min(a.x,b.x);whole.y=std::min(a.y,b.y);whole.smooth=true;whole.order=b.order;whole.cut=a.cut||b.cut;
+    // A skull leaving its halo: its first piece came in the still halo's layer, and the next goes on from there, colour for colour across a
+    // level cut. What only lies over a glow has an outline of its own there.
+    const auto goes_on=[&](const FighterLayer& under,const FighterLayer& above){
+        const auto at=[](const FighterLayer& l,int x,int y){return l.pixels[size_t(y-l.y)*l.width+unsigned(x-l.x)];};
+        for(const int v:{-1,1}){int cut=0,near_by=0;
+            for(int y=above.y;y<above.y+int(above.height);++y)for(int x=above.x;x<above.x+int(above.width);++x)if(solid(above,x,y)&&!solid(above,x,y+v)&&solid(under,x,y+v)){
+                const uint32_t p=at(above,x,y),q=at(under,x,y+v);int far_off=0;for(int c=0;c<24;c+=8)far_off=std::max(far_off,std::abs(int(p>>c&255)-int(q>>c&255)));
+                ++cut;near_by+=far_off<=40;}
+            if(near_by>=8&&near_by*8>=cut*5)return true;}
+        return false;
+    };
+    struct Pose{FighterLayer whole;std::vector<size_t> pieces;};std::vector<Pose> poses;   // whole: empty until there are two pieces
+    for(size_t i=0;i<layers.size();++i)if(layers[i].smooth)poses.push_back({{},{i}});
+    const auto picture=[&](const Pose& p)->const FighterLayer&{return p.pieces.size()>1?p.whole:layers[p.pieces[0]];};
+    for(size_t i=0;i+1<poses.size();++i)for(size_t j=i+1;j<poses.size();++j){
+        const auto& a=picture(poses[i]);const auto& b=picture(poses[j]);if(std::max(a.order,b.order)<std::min(a.order,b.order)+2)continue;   // one after the other: two actors
+        const auto [over,beside]=meet(a,b);const bool same=a.owner&&a.owner==b.owner;
+        const bool on=over&&same&&a.thrown&&b.thrown&&(a.order<b.order?goes_on(a,b):goes_on(b,a));
+        if(a.thrown!=b.thrown||(a.thrown&&(!same||(over&&!on))))continue;   // what is thrown comes in pieces too (a blade); its glow and its trail lie over each other: they stay apart
+        if(!on&&(beside<(same?1:8)||over*(same?4:16)>beside))continue;   // pieces of one picture have a pixel in common at most; told whose they are, a foot or a hand hangs by a few, and a trail of shadows still lies over itself
+        FighterLayer whole;whole.x=std::min(a.x,b.x);whole.y=std::min(a.y,b.y);whole.smooth=true;whole.thrown=a.thrown;whole.light=a.light&&b.light;whole.owner=a.owner==b.owner?a.owner:uint8_t(0);whole.order=std::max(a.order,b.order);whole.cut=a.cut||b.cut;
         whole.width=unsigned(std::max(a.x+int(a.width),b.x+int(b.width))-whole.x);whole.height=unsigned(std::max(a.y+int(a.height),b.y+int(b.height))-whole.y);
         whole.pixels.assign(size_t(whole.width)*whole.height,0);
-        for(const auto* l:{&a,&b})for(unsigned y=0;y<l->height;++y)for(unsigned x=0;x<l->width;++x)
+        for(const auto* l:{a.order<b.order?&a:&b,a.order<b.order?&b:&a})for(unsigned y=0;y<l->height;++y)for(unsigned x=0;x<l->width;++x)
             if(const uint32_t p=l->pixels[size_t(y)*l->width+x])whole.pixels[size_t(l->y-whole.y+int(y))*whole.width+unsigned(l->x-whole.x)+x]=p;
-        for(const size_t k:over_a)layers[k].order=whole.order+1;
-        const uint64_t top=whole.order;b=std::move(whole);std::stable_partition(layers.begin()+ptrdiff_t(i)+1,layers.begin()+ptrdiff_t(j)+1,[&](const FighterLayer& l){return l.order<=top;});
-        layers.erase(layers.begin()+ptrdiff_t(i));j=i;   // the new layer against every other again
+        auto& to=poses[i];to.whole=std::move(whole);to.pieces.insert(to.pieces.end(),poses[j].pieces.begin(),poses[j].pieces.end());std::sort(to.pieces.begin(),to.pieces.end());
+        poses.erase(poses.begin()+ptrdiff_t(j));j=i;   // the larger pose against every other again
     }
+    std::vector<uint8_t> gone(layers.size());std::vector<std::pair<size_t,FighterLayer>> joined;   // put in place at the end: the tests read the layers as they came
+    for(const auto& pose:poses){
+        const auto& pieces=pose.pieces;const auto& whole=pose.whole;if(pieces.size()<2)continue;
+        bool between=false;
+        for(size_t k=pieces.front()+1;k<pieces.back()&&!between;++k)
+            between=!std::binary_search(pieces.begin(),pieces.end(),k)&&meet(whole,layers[k]).first;
+        if(!between){
+            for(size_t n=0;n+1<pieces.size();++n){const auto& a=layers[pieces[n]];
+                for(int y=std::max(0,a.y-fighter_margin);y<std::min(int(height),a.y+int(a.height)+fighter_margin);++y)
+                    for(int x=std::max(0,a.x-fighter_margin);x<std::min(int(width),a.x+int(a.width)+fighter_margin);++x)
+                        if(auto& o=order[size_t(y)*width+x];o>=a.order&&o<whole.order&&std::none_of(pieces.begin()+ptrdiff_t(n)+1,pieces.end(),[&](size_t k){return layers[k].order>o&&solid(layers[k],x,y);}))o=whole.order;
+                gone[pieces[n]]=1;}
+            joined.emplace_back(pieces.back(),whole);continue;
+        }
+        if(!whole.owner&&std::any_of(pieces.begin(),pieces.end(),[&](size_t k){return layers[k].owner!=0;}))continue;   // told to be of two: a blow between two actors
+        // Whose each pixel is: the piece's that has it, the last one's of two; outside the cut-out, the nearest piece's.
+        const int w=int(whole.width)+2*fighter_margin,h=int(whole.height)+2*fighter_margin;std::vector<uint8_t> own(size_t(w)*unsigned(h)),next;
+        for(size_t n=0;n<pieces.size();++n){const auto& l=layers[pieces[n]];
+            for(unsigned y=0;y<l.height;++y)for(unsigned x=0;x<l.width;++x)if(l.pixels[size_t(y)*l.width+x]>>24)
+                own[size_t(l.y-whole.y+fighter_margin+int(y))*unsigned(w)+unsigned(l.x-whole.x+fighter_margin)+x]=uint8_t(n+1);}
+        for(int round=0;round<fighter_margin;++round){next=own;
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(auto& to=next[size_t(y)*unsigned(w)+unsigned(x)];!to)
+                for(int v=std::max(0,y-1);v<=std::min(h-1,y+1);++v)for(int u=std::max(0,x-1);u<=std::min(w-1,x+1);++u)to=std::max(to,own[size_t(v)*unsigned(w)+unsigned(u)]);
+            own.swap(next);}
+        for(size_t n=0;n<pieces.size();++n){const auto& l=layers[pieces[n]];FighterLayer part=whole;part.order=l.order;part.light=l.light;part.mask.resize(own.size());
+            for(size_t i=0;i<own.size();++i)part.mask[i]=own[i]==n+1;
+            joined.emplace_back(pieces[n],std::move(part));}
+    }
+    for(auto& [at,layer]:joined)layers[at]=std::move(layer);
+    for(size_t i=layers.size();i--;)if(gone[i])layers.erase(layers.begin()+ptrdiff_t(i));
 }
 
 // A layer without a dark pixel is a light, not a body (a thrown hat's trail, the emperor's flash; the lightest body has 6% of
@@ -414,6 +469,7 @@ inline void ComposeFighters8x(const FighterFrame& frame,unsigned width,unsigned 
                 const auto* source=art.pixels.data()+size_t(y-y0)*art.width;
                 for(int x=std::max(left,x0),to=std::min(right,x0+int(art.width));x<to;x+=scale){   // an original pixel's width: all of them empty, solid or behind, most times
                     if(order[x/scale]>=layer.order)continue;
+                    if(!layer.mask.empty()&&!layer.mask[size_t((y-y0)/scale)*(layer.width+2*margin)+unsigned((x-x0)/scale)])continue;
                     const auto* from=source+(x-x0);uint32_t any=0,all=~0u;for(int k=0;k<scale;++k){any|=from[k];all&=from[k];}
                     if(!any)continue;
                     tile.cells[size_t(band)*unsigned(across)+unsigned((x-left)/cell)]=1;auto* into=dest+(x-left);

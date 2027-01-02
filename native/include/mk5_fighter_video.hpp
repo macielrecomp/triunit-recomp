@@ -65,6 +65,8 @@ public:
     // so the column alone does not tell them apart.
     // kThrown: of an owner past 32 bits, what a fighter throws (FighterLayer::thrown).
     static constexpr uint16_t kLeft=stride,kRight=2*stride,kThrown=4*stride;
+    // Above them, whose the texel is: four bits of the owner, enough to tell a frame's few actors apart (JoinPieces).
+    static constexpr uint16_t Tag(uint64_t owner){return uint16_t(((uint32_t(owner)*2654435761u>>4)*15u>>28)+1)<<12;}   // 1 to 15: 0 is not told
     void Write(DrawToken& draw,size_t pixel,uint16_t pen,uint32_t covered_blood=0,uint16_t side=0){
         if(!enabled())return;
         if(!draw.order){
@@ -79,7 +81,7 @@ public:
         if(covered_blood)opaque_blood_[pixel]=covered_blood;
         auto& row=rows_[pixel/stride];
         if(row.texels.size()==row_limit)row.overflow=true;
-        if(!row.overflow)row.texels.push_back({draw.order,uint16_t(pixel%stride|side|(draw.owner>>32?kThrown:0)),uint16_t(pen&0x7fff)});
+        if(!row.overflow)row.texels.push_back({draw.order,uint16_t(pixel%stride|side|(draw.owner>>32?kThrown:0)|Tag(draw.owner)),uint16_t(pen&0x7fff)});
     }
 
     // Write for `count` pixels side by side of a draw without an actor: their pens' low 15 bits | flag.
@@ -123,8 +125,8 @@ class FighterCapture {
         int left,right;
         unsigned top,bottom;
         std::vector<Sample> samples;
-        bool thrown=false;
-        template<class A> friend void Fields(A& a,Layer& l){a(l.left,l.right,l.top,l.bottom,l.samples);if constexpr(kStateArchive<A>)if(a.snapshot)a(l.thrown);}   // a file keeps its layout: one frame without it
+        bool thrown=false;uint8_t owner=0;
+        template<class A> friend void Fields(A& a,Layer& l){a(l.left,l.right,l.top,l.bottom,l.samples);if constexpr(kStateArchive<A>)if(a.snapshot)a(l.thrown,l.owner);}   // a file keeps its layout: one frame without it
     };
     unsigned width_=0,height_=0,rows_=0;
     int reach_=fighter_margin;   // of the last line (not state)
@@ -197,7 +199,7 @@ public:
             if(!side&&x>=int(width_)+reach)continue;
             if(!last||of!=texel.order){
                 const auto [at,fresh]=layers_.try_emplace(of=texel.order);last=&at->second;
-                if(fresh)*last={x,x+1,y,y+1,Take(spare_samples_),(texel.x&FighterSurface::kThrown)!=0};
+                if(fresh)*last={x,x+1,y,y+1,Take(spare_samples_),(texel.x&FighterSurface::kThrown)!=0,uint8_t(texel.x>>12)};
             }
             auto& layer=*last;
             layer.left=std::min(layer.left,x);layer.right=std::max(layer.right,x+1);
@@ -230,7 +232,7 @@ public:
         for(const auto& [order,layer]:layers_){
             if(!CanContribute(layer,order))continue;
             const unsigned width=unsigned(layer.right-layer.left),height=layer.bottom-layer.top;
-            FighterLayer pose{layer.left,int(layer.top),width,height,true,Take(spare_pixels_),order};pose.thrown=layer.thrown;
+            FighterLayer pose{layer.left,int(layer.top),width,height,true,Take(spare_pixels_),order};pose.thrown=layer.thrown;pose.owner=layer.owner;
             // Cut at what the capture keeps, or at the picture's own sides (MK2's board draws nothing past them).
             pose.cut=layer.left<=-reach_||layer.left==0||layer.right==int(width_)||layer.right>=int(width_)+reach_||layer.top==0||layer.bottom>=height_;
             pose.pixels.assign(size_t(width)*height,0);

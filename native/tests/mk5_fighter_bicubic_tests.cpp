@@ -140,7 +140,25 @@ static void check_pieces(){
     for(int n=0;n<3;++n){auto g=apart;g.layers.pop_back();if(n==0)g.layers[1].order=6;if(n==1)g.layers[1].y=5;if(n==2)g.layers[1].x=16;   // the next draw; over each other; 2 pixels of a cut
         const auto before=g.opaque_order;JoinPieces(g,W,H);if(g.layers.size()!=2||g.opaque_order!=before)throw std::runtime_error("two actors were joined");}
     auto g=apart;g.layers.pop_back();g.layers.insert(g.layers.begin()+1,box(10,3,4,2,0xfff0f0ffu,6));g.layers[1].thrown=true;JoinPieces(g,W,H);   // a knife over the head alone
-    if(g.layers.size()!=2||g.layers[0].thrown||g.layers[0].order!=7||!g.layers[1].thrown||g.layers[1].order!=8)throw std::runtime_error("a knife kept a pose apart");
+    const auto& l=g.layers;if(l.size()!=3||l[0].order!=5||!l[1].thrown||l[1].order!=6||!l[1].mask.empty()||l[2].order!=7||l[0].pixels!=l[2].pixels||l[0].width!=l[2].width||l[0].height!=13)throw std::runtime_error("a knife kept a pose apart");
+    for(size_t i=0;i<l[0].mask.size();++i)if(l[0].mask[i]&&l[2].mask[i])throw std::runtime_error("two pieces show one pixel");
+    LargeFighters large;for(const auto& q:l){auto art=std::make_shared<LargeFighter>();art->width=(q.width+4)*8;art->height=(q.height+4)*8;art->pixels.assign(size_t(art->width)*art->height,q.thrown?0xfff0f0ffu:0xff333333u);large.push_back(art);}
+    std::vector<LargeTile> tiles;ComposeFighters8x(g,W,H,large,LargeLayers(l,large),tiles);   // the knife over the head, under the body, and nothing missing at the cut
+    if(LargePixel(tiles,11*8+4,4*8+4)!=0xfff0f0ffu||LargePixel(tiles,11*8+4,6*8)!=0xff333333u||LargePixel(tiles,17*8,6*8-1)!=0xff333333u||LargePixel(tiles,17*8,6*8)!=0xff333333u)throw std::runtime_error("a knife between two pieces");
+    for(const bool same:{true,false}){auto q=apart;q.layers.pop_back();q.layers[1].x=16;q.layers[0].owner=3;q.layers[1].owner=same?3:5;JoinPieces(q,W,H);   // 2 pixels of a cut, told whose
+        if(q.layers.size()!=(same?1u:2u))throw std::runtime_error("whose a small piece is");}
+    for(const bool same:{true,false}){auto q=apart;q.layers.pop_back();q.layers[0].owner=3;q.layers[1].owner=same?3:5;q.layers.insert(q.layers.begin()+1,box(10,3,4,2,0xfff0f0ffu,6));q.layers[1].thrown=true;JoinPieces(q,W,H);   // a knife between two actors
+        if(q.layers.size()!=3||q.layers[0].mask.empty()==same)throw std::runtime_error("a blow joined two actors");}
+    for(int n=0;n<4;++n){auto q=apart;q.layers.pop_back();auto &a=q.layers[0],&b=q.layers[1];a.thrown=b.thrown=true;a.owner=b.owner=3;   // a blade in two pieces; of two owners; its glow over it; a hand that holds it
+        if(n==1)b.owner=5;
+        if(n==2){b.y=5;std::fill(b.pixels.begin(),b.pixels.end(),0xff90b0f0u);}   // a colour of its own where it ends
+        if(n==3)b.thrown=false;
+        MarkLights(q,false);JoinPieces(q,W,H);
+        if(q.layers.size()!=(n?2u:1u)||!q.layers[0].thrown||!q.layers[0].light)throw std::runtime_error("the pieces of what is thrown");}
+    for(const bool on:{true,false}){auto q=apart;q.layers.pop_back();auto &a=q.layers[0],&b=q.layers[1];   // what leaves a halo, its first piece in the halo's layer; a bolt of another colour over a glow
+        a=box(4,2,10,12,0xfff0e0a0u,5);b=box(4,6,12,5,on?0xfff8f0b0u:0xff900000u,7);a.thrown=b.thrown=true;a.owner=b.owner=3;JoinPieces(q,W,H);
+        if(q.layers.size()!=(on?1u:2u)||(on&&(q.layers[0].width!=12||q.layers[0].height!=12||q.layers[0].pixels[4*12]!=0xfff8f0b0u||q.layers[0].pixels[0]!=0xfff0e0a0u)))throw std::runtime_error("what leaves a halo");}
+    for(uint64_t n=1;n<100000;++n)if(!(FighterSurface::Tag(n)>>12)||FighterSurface::Tag(n)&0xfff)throw std::runtime_error("an actor not told");
 }
 static void check_large(){
     using namespace mk5presentation;
@@ -300,7 +318,7 @@ void check_keep(){
     auto flipped=face;Turn(flipped,n);
     auto expected=FighterTones(face,n,n);Turn(expected,n);
     if(FighterTones(flipped,n,n)!=expected)throw std::runtime_error("lighting changed with facing");
-    // Two dark pixels under a highlight. Even a baked-in black oval with a white rim must not survive.
+    // Two dark pixels under a highlight, a nose's shadow: a baked-in black oval with a white rim must not survive, the shadow must.
     face[7*n+8]=white;face[8*n+7]=face[8*n+8];
     pose.pixels=face;
     art.pixels.assign(size_t(wide)*wide,skin);
@@ -313,8 +331,28 @@ void check_keep(){
         const auto cached=art.pixels[84*wide+x]>>16&255;
         const auto fresh=instant->pixels[84*wide+x]>>16&255;
         const auto fallback=small[42*(wide/2)+x/2]>>16&255;
-        if(cached<130||cached>205||fresh<130||fresh>205||fallback<130||fallback>205||std::abs(int(cached)-int(fresh))>12)
-            throw std::runtime_error("enclosed shadow became a hole or retained a ring");
+        const bool edge=x<76||x>=84;   // towards the skin beside it
+        const auto wrong=[&](unsigned v){return v<20||v>(edge?205u:90u);};
+        if(wrong(cached)||wrong(fresh)||wrong(fallback)||std::abs(int(cached)-int(fresh))>20)
+            throw std::runtime_error("a nose's shadow was painted over, became a hole or retained a ring");
+    }
+    // A shirt's slanted edge on skin: the picture's smooth line stays, no stairs of the arcade's pixels.
+    std::vector<uint32_t> strap(n*n,skin);strap[n-1]=0;
+    for(unsigned y=0;y<n;++y)for(unsigned x=0;x<y;++x)strap[y*n+x]=0xff0046ff;
+    for(unsigned y=0;y<wide;++y)for(unsigned x=0;x<wide;++x)art.pixels[size_t(y)*wide+x]=x<y?0xff0046ffu:skin;
+    const auto smooth=art.pixels;KeepArcade(art,strap,n,n);
+    float moved=0;for(unsigned y=56;y<104;++y)for(unsigned x=y-4;x<y+4;++x)moved+=std::abs(int(art.pixels[size_t(y)*wide+x]>>16&255)-int(smooth[size_t(y)*wide+x]>>16&255))/384.f;
+    if(moved>50)throw std::runtime_error("stairs on a shirt's edge");
+    // No skin, so their smooth slant stays too: a fan's slats, white, dark and the greys between them, red by a step; a fire; yellow cloth.
+    for(const auto& bands:{std::array<uint32_t,3>{0xff100808u,0xff6b636bu,white},{0xffff6b00u,0xffffad4au,0xffffff94u},{0xffefb54au,0xff100808u,0xffffde5au}}){
+        std::vector<uint32_t> slats(n*n);
+        const auto band=[&](float d){return bands[d<2?0:d<3?1:2];};
+        for(unsigned y=0;y<n;++y)for(unsigned x=0;x<n;++x)slats[y*n+x]=band(float((x+y)%5));
+        slats[n-1]=0;
+        for(unsigned y=0;y<wide;++y)for(unsigned x=0;x<wide;++x)art.pixels[size_t(y)*wide+x]=band(std::fmod((x+y)/8.f+.5f,5.f));
+        const auto drawn=art.pixels;KeepArcade(art,slats,n,n);
+        moved=0;for(unsigned y=56;y<104;++y)for(unsigned x=56;x<104;++x)for(int c=0;c<24;c+=8)moved+=std::abs(int(art.pixels[size_t(y)*wide+x]>>c&255)-int(drawn[size_t(y)*wide+x]>>c&255))/6912.f;
+        if(moved>7.5f)throw std::runtime_error("what has no skin was taken for a face");
     }
     // One black column stopping at a cheek must taper into it, on either side of the screen.
     std::vector<uint32_t> side(n*n,skin);

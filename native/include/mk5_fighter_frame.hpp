@@ -11,6 +11,8 @@ struct FighterLayer {
     bool light=false;   // the presenter's (mk5_fighter_8x.hpp MarkLights)
     bool thrown=false;   // what a fighter throws, no part of him
     bool cut=false;   // a side of the picture cut it (FighterCapture): another pose at every step
+    uint8_t owner=0;   // whose it is, as four bits (FighterSurface::Tag); 0: not told
+    std::vector<uint8_t> mask={};   // a piece of a pose whose pixels are the whole pose's (JoinPieces): per pixel, fighter_margin of border, not zero where this piece shows it; empty: everywhere
     template<class A> friend void Fields(A& a,FighterLayer& l){a(l.x,l.y,l.width,l.height,l.smooth,l.pixels,l.order);}
 };
 

@@ -133,6 +133,9 @@ int main(){
             all.push_back(all[0]);all.push_back(all[1]);all[1].smooth=false;
             LargeStore store(folder,read);const auto large=FindAll(store,all);verify(large.size()==8&&!large[1],"a layer that is no fighter has none");
             for(size_t k=0;k<8;++k)if(k!=1){const auto one=StandIn(all[k]);verify(large[k]&&one&&large[k]->pixels==one->pixels,"every new layer has its own picture");}
+            std::vector<FighterLayer> parts(3,all[3]);for(auto& l:parts)l.mask.assign(1,1);
+            struct Count{unsigned n=0;std::shared_ptr<const LargeFighter> Find(const FighterLayer&,bool){++n;return std::make_shared<LargeFighter>();}bool New(const FighterLayer&){return true;}}count;
+            const auto shared=FindAll(count,parts);verify(count.n==1&&shared[0]&&shared[0]==shared[1]&&shared[0]==shared[2],"a pose's pieces ask for its picture once");
         }
         {
             // A folder half full loses the layers the tool never draws (seen in fewer than kRareFrames frames), not the others.

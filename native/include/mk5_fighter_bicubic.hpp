@@ -54,34 +54,23 @@ inline std::vector<uint32_t> FighterTones(const std::vector<uint32_t>& own,unsig
                 }
             }
         }
-        // A thin shadow between skin tones needs enough reflected light to keep its shape at large scales.
+        // A thin shadow between skin tones needs some reflected light to keep its shape at large scales, and no more: an eye, a nostril is one.
         const auto pale=[&](size_t j){return kind[j]==Skin||kind[j]==White;};
-        float shadow=0;bool enclosed=false;
+        float shadow=0;
         if(kind[i]==Dark){
             const auto across=[&](unsigned at,unsigned size,unsigned step){
                 if(!at||at+1>=size)return 0.f;
-                if(pale(i-step)&&pale(i+step))return .40f;
-                if(at>1&&at+2<size&&kind[i-step]&&kind[i+step]&&pale(i-2*step)&&pale(i+2*step))return .20f;
+                if(pale(i-step)&&pale(i+step))return .20f;
+                if(at>1&&at+2<size&&kind[i-step]&&kind[i+step]&&pale(i-2*step)&&pale(i+2*step))return .10f;
                 return 0.f;
             };
             shadow=std::max(across(unsigned(x),width,1),across(unsigned(y),height,width));
-            // A short, enclosed dash under a highlight becomes a cavity when enlarged as solid black.
-            if(y>0&&y+1<int(height)&&x>0&&x+1<int(width)&&pale(i-width)&&pale(i+width)){
-                const size_t a=i-(kind[i-1]==Dark),b=i+(kind[i+1]==Dark);
-                enclosed=b-a<=1&&a>size_t(y)*width&&b+1<size_t(y+1)*width&&pale(a-1)&&pale(b+1)&&
-                         pale(a-width)&&pale(b-width)&&pale(a+width)&&pale(b+width)&&
-                         (kind[a-width]==White||kind[b-width]==White);
-            }
         }
         if(!shadow && kind[i]!=White && !(kind[i]==Skin && (own[i]>>16&255)>231))continue;
         float count[5]={},skin[3]={};
         for(int v=std::max(0,y-reach);v<=std::min(int(height)-1,y+reach);++v)for(int u=std::max(0,x-reach);u<=std::min(int(width)-1,x+reach);++u){
             const size_t j=size_t(v)*width+unsigned(u);count[kind[j]]+=1;if(kind[j]==Skin)for(int c=0;c<3;++c)skin[c]+=float(own[j]>>(16-8*c)&255);}
         if(count[Skin]<4||count[Skin]<=count[Other])continue;
-        if(enclosed){
-            shadow=.84f;
-            if(repairs)repairs->filled.push_back(i);
-        }
         const float share=std::min(1.f,2*(count[Skin]-count[Other])/count[Skin]);
         const float peak=std::clamp((count[White]-1)*.5f,0.f,1.f)*share;
         const float tint=kind[i]==White?.68f*share:0;
@@ -185,6 +174,7 @@ inline void ComposeFighters4x(std::vector<uint32_t>& image,unsigned width,unsign
         const int first=std::max(0,top),last=std::min(h,bottom);
         if(first<last)mk5stage::ForRows(unsigned(last-first),[&](unsigned row){const int y=first+int(row);
             for(int x=std::max(0,left);x<std::min(w,left+stride);++x){
+                if(!layer.mask.empty()&&!layer.mask[size_t((y-top)/scale)*(layer.width+2*fighter_margin)+unsigned((x-left)/scale)])continue;
                 const auto source=layer.smooth?scaled[size_t(y-top)*stride+x-left]:
                     layer.pixels[size_t((y-top)/scale)*layer.width+(x-left)/scale];
                 const auto alpha=source>>24;
