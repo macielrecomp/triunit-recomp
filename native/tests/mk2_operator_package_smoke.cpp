@@ -49,6 +49,10 @@ int wmain(int argc,wchar_t** argv){try{
  fs::create_hard_link(roms/L"uj12.l31",localRoms/L"uj12.l31");fs::create_hard_link(roms/L"ug12.l31",localRoms/L"ug12.l31");
  const auto product=root/L"build/native/mk2-native-v1/product",profile=product/L"profiles/player";
  fs::create_directories(product);mk2::PrepareCmosProfile(profile,factorySeed);
+ // The launcher offers MK2 only with the setup record of its executable: the real one goes along (generated/mk2/<sha>/).
+ const auto record=mklauncher::readSetup(source,L"mk2");need(record.finished,"finished MK2 setup record required");
+ const auto built=root/L"generated/mk2"/record.directory.filename();fs::create_directories(built);
+ fs::copy_file(record.directory/L"setup.json",built/L"setup.json");fs::create_hard_link(record.executable,built/record.executable.filename());
  if(savedCredits){
   need(originalUser.size()==16384&&originalUser[540]>0,"saved-credit smoke requires actual persisted credits");
   mk2::CompareAndSwapCmosProfile(profile,originalUser,mk2::LoadCmosProfile(profile).sha256);

@@ -30,7 +30,7 @@ def main(installation_root=q.ROOT):
             sources=[root/'native/tests/mk2_operator_package_smoke.cpp',root/'native/launcher/launcher_backend.cpp',root/'native/launcher/launcher_renderer.cpp']
             backend=backend_arguments(root)
             provenance=[*sources,*[Path(value) for value in backend if str(value).endswith('.cpp')],
-                        root/'native/launcher/launcher_backend.hpp',root/'native/launcher/launcher_main.cpp',root/'native/runtime/mk2_music_manifest.hpp',root/'native/include/mk5_operator_settings.hpp',root/'native/include/mk5_video_presets.hpp']
+                        root/'native/launcher/launcher_backend.hpp',root/'native/launcher/launcher_setup.hpp',root/'native/launcher/launcher_main.cpp',root/'native/runtime/mk2_music_manifest.hpp',root/'native/include/mk5_operator_settings.hpp',root/'native/include/mk5_video_presets.hpp']
             receipt['source_sha256']={path.relative_to(root).as_posix():q.sha(path) for path in provenance}
             receipt['compiler_path']=str(q.DEFAULT_CC);receipt['compiler_sha256']=q.sha(q.DEFAULT_CC)
             compiled=q.command([q.DEFAULT_CC,'-std=c++17','-O2','-static','-municode','-Wall','-Wextra','-Werror',
