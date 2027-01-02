@@ -556,9 +556,7 @@ def run(rom_directory,window=False,reference_frames=False,settings=None,audio=Fa
                 presentation=observed["presentation"]
                 clean_host_stop=through=='cmos-host' and observed['host_controls']['stop_requested'] is True
                 gpu_frames=presentation["gpu_validation_frames"]
-                fighter_frames=presentation["bicubic_fighter_validation_frames"]
                 if (presentation["renderer"]!="D3D12-DXGI-flip" or
-                    gpu_frames>2+fighter_frames or fighter_frames>1 or
                     (not gpu_frames and not clean_host_stop) or presentation["gpu_validation_mismatches"]):
                     raise RuntimeError("Shared DX12 shader validation incomplete or mismatched")
                 if selected is not None:

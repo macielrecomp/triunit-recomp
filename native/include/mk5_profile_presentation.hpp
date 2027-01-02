@@ -2,6 +2,8 @@
 // The CMOS profile guard shared by the native games: a session's NVRAM is written only after the shared D3D12
 // presenter showed it (flip-model renderer, displayed frames, a successful last Present) and its GPU pixel
 // validation, when enabled, matched. A negative HRESULT is FAILED().
+// The mismatches decide: each pixel is judged against its own limit there. How many frames were validated and the largest
+// error are for the log: the 8x pictures add frames, a blended edge adds a code and ARCADE's search slack adds some near black.
 #include <charconv>
 #include <cstdint>
 #include <stdexcept>
@@ -28,12 +30,9 @@ inline void ValidateProfilePresentation(const std::string& json,bool clean_host_
         throw std::runtime_error("native profile shared SDL_GPU presentation failed or is incomplete");
 #else
     const auto frames=ProfilePresentationValue<uint64_t>(json,"gpu_validation_frames");
-    const auto fighter_frames=ProfilePresentationValue<uint64_t>(json,"bicubic_fighter_validation_frames");
     if(json.find("\"renderer\":\"D3D12-DXGI-flip\"")==std::string::npos ||
-       (frames>2+fighter_frames || fighter_frames>1 || (validate_pixels && !frames && !clean_host_stop)) ||
+       (validate_pixels && !frames && !clean_host_stop) ||
        ProfilePresentationValue<uint64_t>(json,"gpu_validation_mismatches") ||
-       ProfilePresentationValue<uint64_t>(json,"gpu_validation_max_error")>
-            ProfilePresentationValue<uint64_t>(json,"gpu_validation_tolerance") ||
        (!clean_host_stop && !ProfilePresentationValue<uint64_t>(json,"displayed_frames")) ||
        int32_t(ProfilePresentationValue<int64_t>(json,"last_present_hresult"))<0)
         throw std::runtime_error("native profile shared DX12 presentation failed or is incomplete");

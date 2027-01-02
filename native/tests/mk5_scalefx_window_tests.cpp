@@ -10,6 +10,7 @@
 #include "mk5_wide.hpp"
 #include "mk5_hdr.hpp"
 #include "mk5_bezel.hpp"
+#include "mk5_profile_presentation.hpp"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <cmath>
@@ -17,6 +18,18 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+// The guard that writes the CMOS: an MK2 session with the scenery at 8x validates three frames, and a blended edge is one
+// code off with no mismatch. It is saved; a mismatch, no validated frame, no frame shown or a failed Present is not.
+static void profile_guard(){
+ const auto saved=[](int frames,int mismatches,int shown,int present){
+  const std::string report="{\"renderer\":\"D3D12-DXGI-flip\",\"displayed_frames\":"+std::to_string(shown)+",\"last_present_hresult\":"+std::to_string(present)+
+   ",\"gpu_validation_tolerance\":0,\"gpu_validation_frames\":"+std::to_string(frames)+",\"gpu_validation_mismatches\":"+std::to_string(mismatches)+
+   ",\"gpu_validation_max_error\":1,\"bicubic_fighter_validation_frames\":0}";
+  try{ValidateProfilePresentation(report,false,true);return true;}catch(const std::runtime_error&){return false;}
+ };
+ if(!saved(3,0,729,0))throw std::runtime_error("Profile guard refused a validated 8x session");
+ if(saved(3,1,729,0)||saved(0,0,729,0)||saved(3,0,0,0)||saved(3,0,729,-1))throw std::runtime_error("Profile guard saved a failed session");
+}
 // A BGRA picture as a PNG file, written with WIC.
 static void write_png(const std::filesystem::path& path,unsigned w,unsigned h,std::vector<uint32_t> art){
  using Microsoft::WRL::ComPtr;
@@ -259,6 +272,7 @@ int main(int argc,char** argv){try{
   std::cout<<"PASS widescreen 534-column frame at 16:9 and stretched over the window, the scenery at 8x\n";return 0;
  }
  if(group=="fighter"){
+  profile_guard();
   using namespace mk5presentation;
   const auto fetch=[](int,int,unsigned){return 0.f;};
   const mk5crt::Settings phosphor{};
