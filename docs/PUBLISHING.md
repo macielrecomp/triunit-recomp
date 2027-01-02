@@ -67,7 +67,12 @@ File modes are kept (`triunit` 0755) and every date is the commit's. The
 `platforms` workflow (`.github/workflows/platforms.yml`) builds the Linux and
 macOS assets on every push, named after the tag on a tag push, unpacks each as
 a player gets it and starts it once without ROM files; download them from that
-run and check their SHA-256 against its log. The Windows zip is made locally.
+run and check their SHA-256 against its log. The published Windows zip is made
+locally with MSYS2 g++. On a tag push (or by hand) the `Windows release candidate`
+workflow (`.github/workflows/windows-release-candidate.yml`) also builds one, for
+code signing later: it is unsigned and is not the published asset. It uses the
+WinLibs g++ of `portable.ps1`, so its `triunit.exe` has other bytes than the local
+one. The suite that needs the ROMs still runs on the PC, before the tag.
 `.gitattributes` keeps `test_*.ps1` out of every asset (`export-ignore`):
 in v0.53.0 VirusTotal's sandbox ran both `.ps1` files of the zip, and the test
 compiles fake programs in Temp. `portable.ps1` still ships, so the Sigma rules about
